@@ -1,3 +1,4 @@
+import{orderedPeers}from'./peer-order.mjs';
 import{observeIncident,manuallyStopped}from'./incidents.mjs';
 import{subscriptionSettings}from'./line-catalog.mjs';
 import{enqueueEvent}from'./bark.mjs';
@@ -8,7 +9,7 @@ export function connectionStates(store,system){
  const handshake=p=>Number.isFinite(p.handshakeAt)&&p.handshakeAt<=now&&now-p.handshakeAt<=180000;
  const tunnelReady=!!(network?.up&&network.protected===true&&peers.length&&peers.every(handshake));
  const config=store.get('network-config');let names=[];try{names=JSON.parse(store.unseal(config)).peers||[];}catch{}
- const upstream=names.map(peer=>{const observed=peers.find(p=>p.publicKey===peer.publicKey);return{id:peer.publicKey,name:peer.name||peer.address,status:system&&(blocked||system.networkDesired===false&&!network?.up)?'stopped':system&&network?.up&&network.protected===true&&observed&&handshake(observed)?'normal':system?'disconnected':'unknown',handshakeAt:observed?.handshakeAt||null};});
+ const upstream=orderedPeers(store,names).map(peer=>{const observed=peers.find(p=>p.publicKey===peer.publicKey);return{id:peer.publicKey,name:peer.name||peer.address,status:system&&(blocked||system.networkDesired===false&&!network?.up)?'stopped':system&&network?.up&&network.protected===true&&observed&&handshake(observed)?'normal':system?'disconnected':'unknown',handshakeAt:observed?.handshakeAt||null};});
  const lines=Object.entries(subscriptionSettings(store).names).map(([id,name])=>{
   const profile=system?.profiles?.[id],wanted=system?.desired?.[id],transition=['activating','deactivating','reloading'].includes(profile?.state);
   let status=!profile?'unknown':transition?'pending':profile.active?'normal':wanted&&!blocked?'error':'stopped';

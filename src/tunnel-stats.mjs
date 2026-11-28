@@ -1,3 +1,4 @@
+import{orderedPeers}from'./peer-order.mjs';
 import{isIP}from'node:net';
 import{publicKey}from'./core-config.mjs';
 
@@ -18,7 +19,7 @@ export function peerView(store){
  const encoded=store.get('network-config');if(!encoded)return{configured:false,peers:[]};
  const config=JSON.parse(store.unseal(encoded)),status=store.get('network-status'),totals=store.get('tunnel-totals')||{},now=store.clock();
  const fresh=status&&now-status.at<=20000&&now>=status.at;
- return{configured:true,up:fresh?status.up:null,peers:config.peers.map(peer=>{
+ return{configured:true,up:fresh?status.up:null,peers:orderedPeers(store,config.peers).map(peer=>{
   const sample=totals[peer.publicKey],known=fresh&&status.up&&sample&&now-sample.at<=20000&&now>=sample.at;
   let publicIPv4=peer.publicIPv4||peer.endpointIPv4||status?.peers?.find(p=>p.publicKey===peer.publicKey)?.publicIPv4;
   if(!publicIPv4)try{const links=JSON.parse(store.unseal(store.get('notification-peers')));publicIPv4=new URL(links.find(p=>p.publicKey===peer.publicKey)?.target?.url).hostname;}catch{}

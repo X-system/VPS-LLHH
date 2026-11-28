@@ -219,3 +219,9 @@ test('紧急更新由后端锁定，重登录和管理器断线不能绕过；�
  assert.equal((await f.auth('api/users')).status,423);assert.equal((await f.auth('api/settings',{method:'POST',data:{serverName:'bypass'}})).status,423);assert.equal((await f.auth('api/updates')).status,200);assert.equal((await f.auth('api/updates/logs')).status,200);assert.equal((await f.auth('api/updates',{method:'POST',data:{action:'cancel'}})).status,423);
  await f.login();assert.equal((await f.auth('api/users')).status,423);offline=true;await new Promise(r=>setTimeout(r,550));assert.equal((await f.auth('api/users')).status,423);assert.equal((await(await f.auth('api/updates')).json()).required,true);offline=false;view={required:false,hasUpdate:false};await new Promise(r=>setTimeout(r,550));assert.equal((await f.auth('api/users')).status,200);
 });
+
+
+test('出口排序接口要求会话和CSRF，拒绝过期或重复列表，只保存显示顺序',async t=>{
+ const f=await fixture(t);assert.equal((await f.request('api/peers/order',{method:'PUT',headers:{'Content-Type':'application/json'},body:'{"order":[]}'})).status,401);const session=await f.login();f.app.store.set('settings',{...f.app.store.get('settings'),role:'exit'});const config=f.app.store.seal(JSON.stringify({peers:[{publicKey:'a'},{publicKey:'b'}]}));f.app.store.set('network-config',config);
+ assert.equal((await f.request('api/peers/order',{method:'PUT',headers:{Cookie:session.cookie,'Content-Type':'application/json'},body:'{"order":["b","a"]}'})).status,403);assert.equal((await f.auth('api/peers/order',{method:'PUT',data:{order:['b','a']}})).status,200);assert.deepEqual(f.app.store.get('peer-display-order'),['b','a']);assert.equal(f.app.store.get('network-config'),config);assert.equal((await f.auth('api/peers/order',{method:'PUT',data:{order:['a']}})).status,409);assert.equal((await f.auth('api/peers/order',{method:'PUT',data:{order:['a','a']}})).status,400);assert.deepEqual(f.app.store.get('peer-display-order'),['b','a']);
+});

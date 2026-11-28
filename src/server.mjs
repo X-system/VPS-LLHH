@@ -1,3 +1,4 @@
+import{savePeerOrder}from'./peer-order.mjs';
 import{createLoginProtection}from'./login-protection.mjs';
 import{updateActive,updatePage,updatePageCss}from'./update-page.mjs';
 import{delegateNotification,notificationRelayStatus}from'./notification-relay.mjs';
@@ -40,7 +41,7 @@ import{connectionStates}from'./line-state.mjs';
 import{notificationSettingsView,saveNotificationProfile,setNotificationEnabled,notificationTestMessage}from'./alert-settings.mjs';
 
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
-const assets = new Map([['', ['index.html','text/html; charset=utf-8']],...['app.js','ui-alert-settings.mjs','ui-updates.mjs','presence.mjs','ui-kit.mjs','ui-help.mjs','ui-pages.mjs','ui-config.mjs','ui-mobile.mjs','ui-monitor.mjs','ui-feedback.mjs','ui-health.mjs','ui-user-details.mjs','ui-first-user.mjs','ui-request.mjs','ui-onboarding.mjs','ui-pairing.mjs','ui-service-settings.mjs'].map(name=>[name,[name,'text/javascript; charset=utf-8']]),...['style.css','ui-style.css','ui-mobile.css','ui-monitor.css','ui-feedback.css','ui-health.css'].map(name=>[name,[name,'text/css; charset=utf-8']]),['login-background.png',['login-background.png','image/png']]]);
+const assets = new Map([['', ['index.html','text/html; charset=utf-8']],...['app.js','ui-alert-settings.mjs','ui-updates.mjs','presence.mjs','ui-kit.mjs','ui-help.mjs','ui-pages.mjs','ui-peer-order.mjs','ui-config.mjs','ui-mobile.mjs','ui-monitor.mjs','ui-feedback.mjs','ui-health.mjs','ui-user-details.mjs','ui-first-user.mjs','ui-request.mjs','ui-onboarding.mjs','ui-pairing.mjs','ui-service-settings.mjs'].map(name=>[name,[name,'text/javascript; charset=utf-8']]),...['style.css','ui-style.css','ui-mobile.css','ui-monitor.css','ui-feedback.css','ui-health.css'].map(name=>[name,[name,'text/css; charset=utf-8']]),['login-background.png',['login-background.png','image/png']]]);
 const DAY = 86400_000;
 const appVersion=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
 
@@ -329,6 +330,7 @@ export async function createApp(options = {}) {
         return json(res,200,{links,subscriptionName:title,subscriptionUrl:subscriptionAddress(origin,credentials.subscription,title),enabled:user.enabled});
       }
       if(req.method==='GET'&&suffix==='api/network')return json(res,200,networkView(store));
+      if(req.method==='PUT'&&suffix==='api/peers/order')return json(res,200,savePeerOrder(store,await body(req)));
       if(req.method==='GET'&&suffix==='api/peers')return json(res,200,peerView(store));
       if(req.method==='GET'&&suffix==='api/relay')return json(res,200,relayView(store));
       if(req.method==='POST'&&suffix==='api/uninstall'){
