@@ -154,8 +154,30 @@ INSTALL_ARGS=()
 [[ $RESTORE == 0 ]] || INSTALL_ARGS+=(--restore)
 [[ $EXISTING_ACTION != overwrite ]] || INSTALL_ARGS+=(--reinstall)
 if [[ $EXISTING_ACTION == fresh ]];then
+ llhh_environment nftables iproute2 util-linux xz-utils
  llhh_step '清除旧面板及其数据'
- /usr/local/lib/vps-panel/runtime/bin/node /usr/local/lib/vps-panel/app/src/uninstall.mjs --purge-data
+ UNINSTALL_NODE=/usr/local/lib/vps-panel/runtime/bin/node
+ if [[ ! -x $UNINSTALL_NODE ]] || [[ $("$UNINSTALL_NODE" -p 'process.versions.node.split(".")[0]' 2>/dev/null) != 24 ]];then
+  llhh_step '准备清理残缺安装所需的运行环境'
+  python3 - "$STAGE/source/config/releases.json" "$STAGE/uninstall-node.json" <<'RUNTIME'
+import json,sys,re
+item=json.load(open(sys.argv[1]))['node']
+assert re.fullmatch(r'https://nodejs.org/dist/v24\.[0-9]+\.[0-9]+/node-v24\.[0-9]+\.[0-9]+-linux-x64.tar.xz',item['url'])
+assert re.fullmatch(r'[a-f0-9]{64}',item['sha256'])
+json.dump(item,open(sys.argv[2],'w'))
+RUNTIME
+  NODE_URL=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["url"])' "$STAGE/uninstall-node.json")
+  curl --proto '=https' --tlsv1.2 -fSL --retry 3 --connect-timeout 15 --max-time 180 "$NODE_URL" -o "$STAGE/uninstall-node.tar.xz"
+  python3 - "$STAGE/uninstall-node.json" "$STAGE/uninstall-node.tar.xz" <<'RUNTIME_CHECK'
+import json,sys,hashlib
+assert hashlib.sha256(open(sys.argv[2],'rb').read()).hexdigest()==json.load(open(sys.argv[1]))['sha256'],'运行环境校验失败'
+RUNTIME_CHECK
+  mkdir "$STAGE/uninstall-runtime"
+  tar -xJf "$STAGE/uninstall-node.tar.xz" --strip-components=1 -C "$STAGE/uninstall-runtime"
+  UNINSTALL_NODE="$STAGE/uninstall-runtime/bin/node"
+ fi
+ # Use the newly verified cleanup program, not a broken installer left on disk.
+ "$UNINSTALL_NODE" "$STAGE/source/src/uninstall.mjs" --purge-data
  for path in /usr/local/lib/vps-panel /etc/vps-panel /var/lib/vps-panel;do [[ ! -e $path ]] || llhh_stop '旧面板未完整卸载，已停止全新安装。';done
 fi
 if [[ -n $INSTALL_ROLE ]];then
@@ -175,7 +197,7 @@ await registerInstallerArtifact(process.argv[2]);
 RECEIPT
 
 
-llhh_step '最终验收：检查管理服务和HTTPS入口'
+llhh_step '最终验收：检查管理服务和访问入口'
 for unit in agent web auth worker;do
  systemctl is-active --quiet "vps-panel-$unit.service"
 done
@@ -184,7 +206,7 @@ import{managementHealth}from'/usr/local/lib/vps-panel/app/src/management-health.
 await managementHealth({attempts:30});
 CHECK
 heading 'LLHH 安装完成 · 管理服务验收通过'
-printf '  服务器角色：%s\n  安装版本：%s\n\n  [通过] 管理器、网页、认证与采集后台已运行\n  [通过] HTTPS、管理入口与访问响应检查\n\n' "$ROLE_LABEL" "${VERSION#v}"
+printf '  服务器角色：%s\n  安装版本：%s\n\n  [通过] 管理器、网页、认证与采集后台已运行\n  [通过] 管理入口与访问响应检查\n\n' "$ROLE_LABEL" "${VERSION#v}"
 printf '面板地址：\n'
 if [[ -f /var/lib/vps-panel/.bootstrap.json ]];then
  ORIGIN=$(sed -n 's/^VPS_ORIGIN=//p' /etc/vps-panel/web.env)
