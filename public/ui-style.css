@@ -50,3 +50,4 @@ body{font-feature-settings:"tnum";text-rendering:optimizeLegibility}button,a,inp
 @media(prefers-reduced-motion:reduce){.activation-welcome .activation-hello{animation:none}}
 /* End LLHH activation interaction fix */
 .first-user-dialog .user-detail-footer>.actions{flex-wrap:wrap;justify-content:flex-end}.first-user-dialog .user-detail-footer>span{display:none}@media(max-width:600px){.first-user-dialog .user-detail-footer>.actions{width:100%;display:grid;grid-template-columns:1fr}.first-user-dialog .user-detail-footer button{min-height:44px;width:100%}.first-user-dialog .user-detail-footer .primary{grid-row:1}}
+.peer-address-row{display:flex;align-items:center;gap:5px;margin-top:5px;white-space:nowrap;color:#52647c}.peer-ip-toggle{padding:3px;min-height:26px;min-width:26px;border:0;background:transparent;color:#52647c}.peer-ip-toggle .ui-icon{width:16px;height:16px}

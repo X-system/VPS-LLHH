@@ -64,7 +64,7 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
   const result={};
   for(const[kind,file]of[['update','update-state.json'],['panel','panel-rebind-state.json']])try{
    const value=JSON.parse(await readFile(join(directory,file),'utf8'));
-   if(Number.isSafeInteger(value.at)&&value.at>=0)result[kind]={at:value.at,failed:kind==='panel'?value.ok===false:['failed','failed-interrupted','failed-to-start','failed-rolled-back','failed-needs-ssh','rollback-failed-restored-current'].includes(value.step)};
+   if(Number.isSafeInteger(value.at)&&value.at>=0)result[kind]={at:value.at,state:kind==='panel'?(value.ok===true?'complete':value.ok===false?'failed':'pending'):value.step,failed:kind==='panel'?value.ok===false:['failed','failed-interrupted','failed-to-start','failed-rolled-back','failed-needs-ssh','rollback-failed-restored-current'].includes(value.step)};
   }catch(error){if(error.code!=='ENOENT'&&!(error instanceof SyntaxError))throw error;}
   return result;
  }
@@ -204,7 +204,7 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
    const fields=row.split('\t');if(fields.length<8)throw new Error('WG状态格式错误');
    const up=Number(fields[6]),down=Number(fields[5]),handshakeAt=Number(fields[4])*1000;
    if(![up,down,handshakeAt].every(value=>Number.isSafeInteger(value)&&value>=0))throw new Error('WG流量计数错误');
-   peers.push({publicKey:fields[0],up,down,handshakeAt:handshakeAt||null});
+   const endpoint=fields[2]?.replace(/:[0-9]+$/,'');peers.push({publicKey:fields[0],...(isIP(endpoint)===4?{publicIPv4:endpoint}:{}),up,down,handshakeAt:handshakeAt||null});
   }
   let protectedRoute=config.role==='relay'&&!current.relay?true:await rulesIntact(config.role==='relay'?'guard':'forward');
   if(config.role==='relay'){

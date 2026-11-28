@@ -107,7 +107,7 @@ export function createOnboarding({store,request,fetchImpl=fetch,allowLocalBark=f
     await serviceAction(store,{action:'policy',autoStart:true,autoRepair:true,expectedAutomationToken:expected},request);
     if(readSecret(store,'network-config')?.peers?.length){await phase('检查已配对出口隧道');await serviceAction(store,{action:'network-up',expectedAutomationToken:expected},request);const status=await request('status');if(!status.network?.up||status.network.protected!==true)throw new Error('出口隧道未通过本机检查');}
    }
-   await phase('保存配置与检查结果');const current=read();
+   await phase('保存配置与检查结果');const current=read(),verified=await request('status');store.set('service-status',{at:store.clock(),profiles:verified.profiles});if(verified.network)store.set('network-status',{at:store.clock(),...verified.network});
    store.transaction(()=>{store.set('onboarded',true);store.set('onboarding',{...current,step:'done',completed:steps(),job:{...current.job,state:'done',phase:role==='exit'?'出口端已准备好，可随时配对中转':started.length?'所选服务已通过本机检查':'配置已更新，线路保持停止',finished:store.clock()}});store.audit('自动初始化完成',{role});});
   }catch(error){
    for(const stream of started)try{await serviceAction(store,{action:'stop',stream},request);}catch{}

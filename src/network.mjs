@@ -24,6 +24,7 @@ export function validateNetwork(raw){
  const keys=new Set(),addresses=new Set([value.address]);
  for(const peer of raw.peers){
   const item={publicKey:publicKey(peer.publicKey),address:tunnelAddress(peer.address)};
+  if(peer.publicIPv4!==undefined){check(isIP(peer.publicIPv4)===4,'中转机公网IPv4错误');item.publicIPv4=peer.publicIPv4;}
   if(peer.name!==undefined){check(typeof peer.name==='string'&&peer.name.length<=48&&!/[\x00-\x1f\x7f]/.test(peer.name),'配对名称格式错误');item.name=peer.name.trim();}
   check(!keys.has(item.publicKey)&&!addresses.has(item.address),'配对公钥或地址重复');keys.add(item.publicKey);addresses.add(item.address);
   if(raw.role==='relay'){

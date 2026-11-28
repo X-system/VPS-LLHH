@@ -61,7 +61,7 @@ export function createPairing({store,request,origin,tls,transport=pairingRequest
   const info=await local(),current=networkView(store),peers=(current.peers||[]).filter(peer=>peer.publicKey!==answer.relay.publicKey);
   try{nameConflict(answer.relay.name,answer.relay.publicKey,peers);}catch(error){try{await transport(outgoing.target,{action:'name-conflict',id:outgoing.id,name:answer.relay.name},{allowLocal});}catch{}throw error;}
   if(peers.some(peer=>peer.address===outgoing.peer.address))throw new HttpError(409,'隧道地址已被其他配对占用，请重新生成密钥');
-  peers.push({name:answer.relay.name,publicKey:answer.relay.publicKey,address:outgoing.peer.address});
+  peers.push({name:answer.relay.name,publicKey:answer.relay.publicKey,publicIPv4:answer.relay.publicIPv4,address:outgoing.peer.address});
   if(outgoing.state!=='applied'){
    save('outgoing',{...outgoing,state:'configuring'});
    await saveNetwork(store,{physicalInterface:info.physicalInterface,address:'10.76.0.1',listenPort:outgoing.peer.listenPort,peers},request);

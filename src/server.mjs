@@ -1,3 +1,4 @@
+import{createLoginProtection}from'./login-protection.mjs';
 import{updateActive,updatePage,updatePageCss}from'./update-page.mjs';
 import{delegateNotification,notificationRelayStatus}from'./notification-relay.mjs';
 import{createNodeHealth,publicProbeIPv4}from'./node-health.mjs';
@@ -67,6 +68,7 @@ export async function createApp(options = {}) {
   }
   const store = await openStore({ directory: options.directory || resolve('data'), password: options.password, clock: options.clock || Date.now });
   const loginLimiter = new RateLimiter({ clock: store.clock });
+  const loginProtection=createLoginProtection(store);
   const subscriptionLimiter=new RateLimiter({max:30,window:60000,capacity:1024,clock:store.clock});
   const notificationTestLimiter=new RateLimiter({max:30,window:60000,capacity:16,clock:store.clock});
   indexSubscriptions(store);
@@ -89,6 +91,14 @@ export async function createApp(options = {}) {
     for await (const chunk of req) { size += chunk.length; if (size > limit) throw new HttpError(413, '请求过大'); parts.push(chunk); }
     try { const value = JSON.parse(Buffer.concat(parts)); if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(); return value; }
     catch { throw new HttpError(400, 'JSON格式错误'); }
+  }
+  let catalogPending=null,catalogCheckedAt=0;
+  async function catalogView(){
+    const job=store.get('onboarding')?.job,now=store.clock();
+    if(systemRequest&&(job?.state==='running'||job?.state==='done'&&now-job.finished<60000)&&now-catalogCheckedAt>=1500){
+      if(!catalogPending)catalogPending=systemRequest('status').then(status=>{store.set('service-status',{at:store.clock(),profiles:status.profiles});if(status.network)store.set('network-status',{at:store.clock(),...status.network});catalogCheckedAt=store.clock();}).catch(()=>{}).finally(()=>{catalogPending=null;});
+      await catalogPending;
+    }return catalog(store);
   }
   function userRows() {
     return liveUsers(store,store.db.prepare(`SELECT u.id,u.name,u.enabled,u.protocols,u.exits,u.quota,u.expires,u.created,
@@ -166,17 +176,18 @@ export async function createApp(options = {}) {
         return json(res,200,{csrf,...metadata()},{'Set-Cookie':`vps_session=${raw}; Path=${prefix}; HttpOnly; SameSite=Strict; Max-Age=36000${tls?'; Secure':''}`});
       }
       if (req.method === 'POST' && suffix === 'api/login') {
-        if (!loginLimiter.allow(req.socket.remoteAddress) || pendingLogins >= 4) {
-          enqueueEvent(store,'login.failures',{body:'管理登录尝试过于频繁，已触发限速。'});
-          throw new HttpError(429,'尝试过于频繁，请稍后重试');
-        }
-        const data = await body(req);
-        if (typeof data.username !== 'string' || typeof data.password !== 'string' || data.username.length > 80 || data.password.length===0) throw new HttpError(400,'账户格式错误');
+        const gate=loginProtection.check(req.socket.remoteAddress);
+        if(gate.blocked)return json(res,429,{error:`该来源登录已暂时限制，请在${Math.ceil(gate.retryAfter/60)}分钟后重试。`,retryAfter:gate.retryAfter},{'Retry-After':String(gate.retryAfter)});
+        if(pendingLogins>=4)throw new HttpError(429,'正在验证其他登录请求，请稍候再试');
+        const rejectAttempt=(status,message)=>{store.audit('登录失败');const result=loginProtection.failure(req.socket.remoteAddress);if(result.rotated)return json(res,404,{error:'Not found'});if(result.blocked)return json(res,429,{error:'连续登录失败，已限制该来源5分钟登录。',retryAfter:result.retryAfter},{'Retry-After':String(result.retryAfter)});throw new HttpError(status,message);};
+        let data;try{data=await body(req);}catch(error){if(error instanceof HttpError&&[400,415].includes(error.status))return rejectAttempt(error.status,'登录请求格式错误');throw error;}
+        if (typeof data.username !== 'string' || typeof data.password !== 'string' || data.username.length > 80 || data.password.length===0)return rejectAttempt(400,'账户格式错误');
         const admin = store.db.prepare('SELECT * FROM admin WHERE id=1').get();
         pendingLogins++;
         let valid;
         try { valid = await verifyPassword(data.password,admin.password); } finally { pendingLogins--; }
-        if (!valid || data.username !== admin.username) { store.audit('登录失败'); throw new HttpError(401,'用户名或密码不正确'); }
+        if (!valid || data.username !== admin.username)return rejectAttempt(401,'用户名或密码不正确');
+        loginProtection.success(req.socket.remoteAddress);
         try {unlinkSync(join(options.directory||resolve('data'),'.bootstrap.json'));} catch(error) {if(error.code!=='ENOENT')store.audit('首次凭证文件清理失败');}
         const raw = token(), csrf = token();
         const ttl = data.remember === true ? 7 * DAY : 10 * 3600000;
@@ -259,7 +270,7 @@ export async function createApp(options = {}) {
         }
       }
       if (req.method === 'GET' && suffix === 'api/users') return json(res,200,{ users:userRows(),deleted:deletedUsage(store),monthlyUsage:monthlyUserUsage(store) });
-      if(req.method==='GET'&&suffix==='api/line-catalog')return json(res,200,{lines:catalog(store)});
+      if(req.method==='GET'&&suffix==='api/line-catalog')return json(res,200,{lines:await catalogView()});
       if(suffix==='api/subscription-settings'){
         if(req.method==='GET')return json(res,200,subscriptionSettings(store));
         if(req.method==='PUT')return json(res,200,saveSubscriptionSettings(store,await body(req)));
@@ -458,6 +469,7 @@ export async function createApp(options = {}) {
   const server = tls ? https.createServer(tls,handler) : http.createServer(handler);
   server.requestTimeout=15000; server.headersTimeout=10000;
   function maintenance() {
+    loginProtection.tick();
     const config = store.get('settings'), entrance=store.get('entrance');
     if (store.clock()>=entrance.changed+config.rotationDays*DAY) store.rotateEntrance();
     store.db.prepare('DELETE FROM sessions WHERE expires<=?').run(store.clock());

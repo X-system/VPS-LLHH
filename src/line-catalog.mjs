@@ -13,11 +13,14 @@ export function saveSubscriptionSettings(store,input){
 }
 export function catalog(store){
  const settings=subscriptionSettings(store),now=store.clock(),status=store.get('service-status'),runtime=store.get('runtime'),network=store.get('network-status');
+ const job=store.get('onboarding')?.job;
  const fresh=status&&now>=status.at&&now-status.at<=20000;
+ const changing=job?.state==='running'||job?.state==='done'&&now-job.finished<60000&&(!status||status.at<job.finished);
  const encoded=store.get('relay-config'),config=encoded?JSON.parse(store.unseal(encoded)):null;
  return lineIds.map(id=>{
   const[protocol,exit]=id.split('.');let state='unknown',reason='暂未取得最新状态';
   if(!config||config.enabledProtocols&&!config.enabledProtocols.includes(protocol)||exit==='att'&&config.attEnabled===false){state='unavailable';reason='尚未开通';}
+  else if(!runtime?.emergencyStop&&(changing||fresh&&['activating','reloading'].includes(status.profiles[id]?.state))&&!status?.profiles[id]?.active){state='configuring';reason='正在配置中';}
   else if(runtime?.maintenance||runtime?.emergencyStop){state='unavailable';reason=runtime.emergencyStop?'已急停':'已停止服务';}
   else if(fresh&&!status.profiles[id]?.active){state='unavailable';reason='线路未启动';}
   else if(fresh){

@@ -62,14 +62,14 @@ export async function openStore({ directory, password, clock = Date.now }) {
     audit('初始化完成');
     });
   }
-  function rotateEntrance() {
+  function rotateEntrance({reason}={}) {
     return transaction(() => {
       const entrance = { value: newEntrance(), changed: clock() };
       set('entrance', entrance);
       db.exec('DELETE FROM sessions');
       audit('安全入口已轮换');
       // The new path is encrypted in the outbox, never in normal audit logs.
-      db.prepare('INSERT INTO events(id,at,type,payload) VALUES(?,?,?,?)').run(randomUUID(), clock(), 'entrance.rotated', encrypt(JSON.stringify({ entrance: entrance.value }), key));
+      db.prepare('INSERT INTO events(id,at,type,payload) VALUES(?,?,?,?)').run(randomUUID(), clock(), 'entrance.rotated', encrypt(JSON.stringify({ entrance: entrance.value,...(reason==='repeated-login-failures'?{reason}:{}) }), key));
       return entrance;
     });
   }

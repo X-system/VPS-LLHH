@@ -1,3 +1,4 @@
+import{observeIncident}from'./incidents.mjs';
 import net from'node:net';
 import{performance}from'node:perf_hooks';
 const fresh=(record,now,ttl=25000)=>!!record&&Number.isFinite(record.at)&&record.at<=now&&now-record.at<=ttl;
@@ -11,7 +12,12 @@ export function createNodeHealth({store,request,localProbe=tcpConnect,enabled=tr
   if(request)try{const data=cleanSystem(await request('status',{}, {timeout:8000}));system={at:store.clock(),ok:true,...data};store.set('health-system',system);}catch{store.set('health-system',{at:store.clock(),ok:false});}
   if(closed)return;
   if(system&&Object.entries(system.profiles).some(([id,p])=>id.startsWith('hy2')&&(p.active||system.desired[id]))){const result=await localProbe('127.0.0.1',18444);if(!closed)store.set('health-auth',{at:store.clock(),ok:result.ok});}
-
+  if(request&&!closed)for(const row of nodeHealth(store,{managed:true}).rows){
+   if(!['agent','worker','telemetry','auth','meter'].includes(row.id))continue;
+   const key='health:'+row.id;
+   if(['green','red','yellow'].includes(row.state))observeIncident(store,key,{failed:row.state!=='green',type:'service.failed',line:row.name,body:`${row.name}异常：${row.status}。${row.detail}`,graceMs:60000,recoveryBody:`${row.name}已恢复正常，当前数据检查通过。`});
+   else if(system&&['当前不需要','暂无运行线路'].includes(row.status))observeIncident(store,key,{failed:false,recoveryType:'monitor.closed',recoveryBody:`${row.name}当前无需运行，本次异常监控已结束。`});
+  }
  }
  function sample(force=false){if(closed||!enabled)return Promise.resolve();if(busy){again ||= force;return busy;}busy=work().catch(()=>{}).finally(()=>{busy=null;if(again&&!closed){again=false;sample();}});return busy;}
  let timer;if(enabled){timer=setInterval(sample,intervalMs);timer.unref();sample();}

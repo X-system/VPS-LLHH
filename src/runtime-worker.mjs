@@ -1,3 +1,5 @@
+import{observeIncident,repairNotice,manuallyStopped}from'./incidents.mjs';
+import{subscriptionSettings}from'./line-catalog.mjs';
 import{resolve}from'node:path';
 import{fileURLToPath}from'node:url';
 import{openStore}from'./store.mjs';
@@ -25,18 +27,22 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
    observeUpdateNotices(store,system.updates);
    store.set('service-status',{at:store.clock(),profiles});
    const observed=store.get('maintenance-observed')||{};
-   for(const[kind,job]of Object.entries(maintenance))if(['update','panel'].includes(kind)&&Number.isSafeInteger(job.at)&&job.at!==observed[kind]){
-    if(job.failed)enqueueEvent(store,'maintenance.failed',{body:kind==='panel'?'管理连接变更未通过自检，请检查维护状态及回退结果。':'面板更新或回滚未完成，请检查维护状态及恢复结果。'},{key:'maintenance.failed.'+kind});
+   for(const[kind,job]of Object.entries(maintenance))if(['update','panel'].includes(kind)&&Number.isSafeInteger(job.at)&&typeof job.failed==='boolean'&&(job.failed||['complete','rolled-back'].includes(job.state))){
+    observeIncident(store,'maintenance:'+kind,{failed:job.failed,type:'maintenance.failed',line:kind==='panel'?'面板访问配置':'面板更新',body:kind==='panel'?'面板访问配置未通过自检，请检查维护日志及回退结果。':'面板更新或回滚未完成，请检查更新日志及回退结果。',recoveryBody:kind==='panel'?'面板访问配置已通过自检，本次维护异常已解除。':'面板更新已通过自检，本次维护异常已解除。'});
     observed[kind]=job.at;store.set('maintenance-observed',observed);
    }
    if(networkStatus){store.set('network-status',{at:store.clock(),...networkStatus});ingestTunnel(store,networkStatus);}
    if(panelUseAcme&&certificate?.fingerprint&&certificate.fingerprint!==store.get('panel-certificate-applied')){
-    try{await request('reload-panel-certificate');store.set('panel-certificate-applied',certificate.fingerprint);}catch{store.set('panel-certificate-health',{at:store.clock(),ok:false});}
+    try{await request('reload-panel-certificate');store.set('panel-certificate-applied',certificate.fingerprint);observeIncident(store,'panel-certificate',{failed:false,recoveryBody:'面板网页已加载更新后的证书，本次证书应用异常已解除。'});}catch{store.set('panel-certificate-health',{at:store.clock(),ok:false});observeIncident(store,'panel-certificate',{failed:true,type:'certificate.failed',line:'面板证书应用',body:'新证书未能应用到面板网页，程序会继续重试，请检查证书及网页服务日志。'});}
    }
    const network=store.get('network-config');
    const hostConfig=network?JSON.parse(store.unseal(network)):{};
    try{await collectHost(store,{...hostConfig,directory:store.directory});}catch{store.set('telemetry-health',{at:store.clock(),ok:false});}
    const runtime=store.get('runtime');
+   const blocked=runtime?.maintenance||runtime?.emergencyStop||emergencyStop;
+   if(typeof guardPresent==='boolean')observeIncident(store,'guard',{failed:guardPresent===false&&(!blocked&&Object.values(profiles).some(p=>p.active)||!!store.get('notification-incidents')?.guard&&!manuallyStopped(store,'guard')),type:'service.failed',line:'线路访问与出口保护',body:'线路访问与出口保护规则异常，程序正在检查保护状态。',recoveryType:blocked?'monitor.closed':'monitor.recovered',recoveryBody:blocked?'已主动停止线路，本次保护规则异常监控已结束。':'线路访问与出口保护规则已恢复。'});
+   if(networkStatus)observeIncident(store,'wg',{failed:networkStatus.configured&&(!networkStatus.up||networkStatus.protected===false)&&(networkDesired&&!blocked||!!store.get('notification-incidents')?.wg&&!manuallyStopped(store,'wg')),type:'tunnel.failed',line:'ATT加密隧道',body:'ATT加密隧道不可用，通过该出口的线路可能无法使用，请检查两端服务及网络。',recoveryType:blocked?'monitor.closed':'monitor.recovered',recoveryBody:blocked?'已主动停止ATT隧道，本次隧道异常监控已结束。':'ATT加密隧道接口及出口保护已恢复；具体线路通信由线路监控继续确认。'});
+   if(certificate&&typeof certificate.ok==='boolean')observeIncident(store,'certificate',{failed:certificate.ok===false||certificate.notAfter>0&&certificate.notAfter<=store.clock()||!!store.get('notification-incidents')?.certificate&&!(certificate.notAfter>store.clock()),type:'certificate.failed',line:'域名证书自动续期',body:'域名证书申请或自动续期失败，请检查域名解析、DNS授权和证书日志。',recoveryBody:'域名证书已重新签发或续期成功，有效期检查通过。'});
    if(runtime?.maintenance||runtime?.emergencyStop){
     if(Object.values(profiles).some(item=>item.active)||runtime.emergencyStop&&!emergencyStop)await request(runtime.emergencyStop?'emergency-stop':'stop-all');
     store.set('worker-health',{at:store.clock(),ok:true});
@@ -44,26 +50,27 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
    }
    if(emergencyStop){store.set('worker-health',{at:store.clock(),ok:true});return;}
    if(guardPresent===false&&Object.values(profiles).some(profile=>profile.active)){
-    const{enqueueEvent}=await import('./bark.mjs');enqueueEvent(store,'service.failed',{body:'协议内核保护规则缺失，正在处理。'});
+    if(autoRepair)repairNotice(store,'guard','repair.started',{body:'正在自动修复线路访问与出口保护规则。'});
     let repaired=false;if(autoRepair)try{repaired=!!(await request('repair-guard')).protected;}catch{}
-    if(!repaired){await request('stop-all');store.set('runtime',{...runtime,maintenance:true});store.audit('保护规则无法恢复，已停止全部线路');store.set('worker-health',{at:store.clock(),ok:true});return;}
+    if(repaired)repairNotice(store,'guard','repair.succeeded',{body:'线路访问与出口保护规则已修复。'});
+    if(!repaired){repairNotice(store,'guard','repair.failed',{body:'线路保护未能修复，已停止业务线路防止错误出网，请人工检查。'});await request('stop-all');store.set('runtime',{...runtime,maintenance:true});store.audit('保护规则无法恢复，已停止全部线路');store.set('worker-health',{at:store.clock(),ok:true});return;}
    }
    if(networkStatus?.configured&&networkDesired&&(!networkStatus.up||networkStatus.protected===false)){
-    const{enqueueEvent}=await import('./bark.mjs');enqueueEvent(store,'tunnel.failed',{body:'ATT隧道连接异常，TCP及Hy2 → ATT线路不可用，请立即检查。'});
-    if(autoRepair){try{const result=await request('repair-network');if(result.repaired)enqueueEvent(store,'repair.succeeded',{body:'WG接口及断线保护已恢复。'});}catch{enqueueEvent(store,'repair.failed',{body:'WG自动恢复未完成，请检查诊断日志。'});}}
+    if(autoRepair)repairNotice(store,'wg','repair.started',{body:'正在自动修复ATT加密隧道及出口保护。'});
+    if(autoRepair){try{const result=await request('repair-network');if(result.repaired)repairNotice(store,'wg','repair.succeeded',{body:'ATT隧道接口及出口保护已修复，正在继续确认通信状态。'});}catch{repairNotice(store,'wg','repair.failed',{body:'ATT加密隧道自动修复未完成，请查看诊断日志。'});}}
    }
    const config=decode();if(!config){store.set('worker-health',{at:store.clock(),ok:true});return;}
    for(const stream of streams){
     const profile=profiles[stream];
     if(!desired[stream]||!profile||profile.active||['activating','deactivating'].includes(profile.state))continue;
-    enqueueEvent(store,'service.failed',{body:`线路 ${stream} 异常停止。`},{key:'service.failed.'+stream});
+    const line=subscriptionSettings(store).names[stream];
     if(!autoRepair)continue;
-    enqueueEvent(store,'repair.started',{body:`正在尝试恢复线路 ${stream}。`},{key:'repair.started.'+stream});
+    repairNotice(store,'line:'+stream,'repair.started',{stream,line,body:`正在自动修复“${line}”。`});
     try{
      const repaired=await request('repair-profile',{stream});
-     if(repaired.active){profiles[stream]=repaired;enqueueEvent(store,'repair.succeeded',{body:`线路 ${stream} 已恢复。`},{key:'repair.succeeded.'+stream});}
-     else if(repaired.limited)enqueueEvent(store,'repair.failed',{body:`线路 ${stream} 反复异常，已暂停自动修复，请检查日志。`},{key:'repair.failed.'+stream});
-    }catch{enqueueEvent(store,'repair.failed',{body:`线路 ${stream} 自动恢复失败，请检查日志。`},{key:'repair.failed.'+stream});}
+     if(repaired.active){profiles[stream]=repaired;repairNotice(store,'line:'+stream,'repair.succeeded',{stream,line,body:`“${line}”服务已重新运行，正在确认线路通信状态。`});}
+     else if(repaired.limited)repairNotice(store,'line:'+stream,'repair.failed',{stream,line,body:`“${line}”反复异常，已达到自动修复次数限制，请检查线路日志。`});
+    }catch{repairNotice(store,'line:'+stream,'repair.failed',{stream,line,body:`“${line}”自动修复失败，请检查线路日志。`});}
    }
    // Persist counters before any permissions change can restart a core.
    for(const stream of streams){
@@ -77,16 +84,14 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
      store.set('collector-health.'+stream,{at:store.clock(),ok:false});
      // Stop an unmetered line if it serves users with an enforced quota.
      const quota=accessUsers(store).some(user=>user.enabled&&user.quota!==null&&allowsLine(user,stream));
-     if(quota){await request('stop',{stream});profiles[stream].active=false;store.audit('额度线路统计失效，已停止受影响线路',{stream});}
+     if(quota){const line=subscriptionSettings(store).names[stream];observeIncident(store,'line:'+stream,{failed:true,type:'service.failed',line,body:`“${line}”流量统计异常，为确保流量限制有效，已执行保护性停止，请检查统计服务。`});store.set('fault-stopped-lines',{...store.get('fault-stopped-lines'),[stream]:{at:store.clock(),reason:'流量统计异常，线路已执行保护性停止'}});await request('stop',{stream});profiles[stream].active=false;store.audit('额度线路统计失效，已停止受影响线路',{stream});}
     }
    }
    if(certificate?.fingerprint&&certificate.fingerprint!==store.get('certificate-applied')){
     for(const stream of['hy2.att','hy2.direct'])if(profiles[stream]?.active)profiles[stream]=await request('reload-hy2-certificate',{stream});
     store.set('certificate-applied',certificate.fingerprint);
    }
-   if(certificate?.ok===false){
-    const{enqueueEvent}=await import('./bark.mjs');enqueueEvent(store,'certificate.failed',{body:'证书签发或续签失败，请在面板检查证书状态。'});
-   }
+
    const reconcile=createAccessReconciler({store,profiles:config.stats,adapter:{
     status:async stream=>profiles[stream],
     onlineIds:async stream=>(await collectHy2(config.stats[stream])).filter(item=>item.connections>0).map(item=>item.id),

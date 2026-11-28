@@ -2,7 +2,7 @@ import{digest}from'./security.mjs';
 import{HttpError}from'./validation.mjs';
 import{pairingRequest,decodeInvite}from'./pairing-transport.mjs';
 
-export const relayEventTypes=new Set(['service.failed','tunnel.failed','upstream.disconnected','certificate.failed','maintenance.failed']);
+export const relayEventTypes=new Set(['monitor.recovered','monitor.unresolved','monitor.closed','service.recovered','repair.started','repair.succeeded','upstream.connected','upstream.disconnected','service.failed','tunnel.failed','certificate.failed','maintenance.failed']);
 function load(store){const value=store.get('notification-peers');return value?JSON.parse(store.unseal(value)):[];}
 function active(store,peer){const encoded=store.get('network-config');const network=encoded?JSON.parse(store.unseal(encoded)):{};return(network.peers||[]).some(p=>p.publicKey===peer.publicKey);}
 export function registerNotificationPeer(store,{id,name,publicKey,target,key}){
