@@ -188,7 +188,7 @@ printf '  服务器角色：%s\n  安装版本：%s\n\n  [通过] 管理器、�
 printf '面板地址：\n'
 if [[ -f /var/lib/vps-panel/.bootstrap.json ]];then
  ORIGIN=$(sed -n 's/^VPS_ORIGIN=//p' /etc/vps-panel/web.env)
- runuser -u vps-panel -- env VPS_DATA_DIR=/var/lib/vps-panel VPS_ORIGIN="$ORIGIN" /usr/local/lib/vps-panel/runtime/bin/node /usr/local/lib/vps-panel/app/src/first-login.mjs
+ runuser -u vps-panel -- env VPS_DATA_DIR=/var/lib/vps-panel VPS_HTTP_FALLBACK="$(sed -n 's/^VPS_HTTP_FALLBACK=//p' /etc/vps-panel/web.env)" VPS_ORIGIN="$ORIGIN" /usr/local/lib/vps-panel/runtime/bin/node /usr/local/lib/vps-panel/app/src/first-login.mjs
 else
  if command -v llhh >/dev/null;then llhh address;else vps-panel address;fi
 fi

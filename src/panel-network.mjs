@@ -46,8 +46,9 @@ export function createPanelNetwork({directory='/etc/vps-panel',getState,saveStat
    if(useDomainCertificate){const next=file+'.'+randomBytes(10).toString('hex');try{await symlink(target,next);await rename(next,file);}finally{await unlink(next).catch(error=>{if(error.code!=='ENOENT')throw error;});}}
    else await atomicWrite(file,await readFile(join(initial,name)));
   }
-  const initialAddress=new URL(initialOrigin);initialAddress.port=String(input.port);
+  const initialAddress=new URL(initialOrigin);initialAddress.protocol=origin.protocol;initialAddress.port=String(input.port);
   const next={...env,VPS_PORT:String(input.port),VPS_ORIGIN:origin.origin,VPS_ALLOW_IP_ACCESS:ipAccess?'1':'0',VPS_ALLOWED_ORIGINS:[...new Set([origin.origin,...(ipAccess?[initialAddress.origin]:[])])].join(',')};
+  if(origin.protocol==='https:'){next.VPS_HTTP_FALLBACK='0';next.VPS_TLS_CERT='/run/credentials/vps-panel-web.service/fullchain.pem';next.VPS_TLS_KEY='/run/credentials/vps-panel-web.service/privkey.pem';}
   await atomicWrite(envFile,Object.entries(next).map(([key,value])=>key+'='+value).join('\n')+'\n');
   await saveState({...state,initialOrigin,panelUseAcme:useDomainCertificate,panelIpAccess:ipAccess,panelCertificateFingerprint:useDomainCertificate?cert.fingerprint:null});
   await atomicWrite(join(directory,'panel-rebind-request.json'),JSON.stringify({backup:id,origin:origin.origin}));

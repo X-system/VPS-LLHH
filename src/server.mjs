@@ -81,7 +81,8 @@ export async function createApp(options = {}) {
   const onboarding=createOnboarding({store,request:systemRequest,fetchImpl:options.fetchImpl,allowLocalBark:!!options.allowLocalBark,resolve:options.resolveDomain});
   const pairing=createPairing({store,request:systemRequest,origin:options.origin,tls,transport:options.pairingTransport,fetchImpl:options.fetchImpl,allowLocal:!!options.allowLocalPairing,applyServices:options=>onboarding.apply({},options)});
   const pairingLimiter=new RateLimiter({max:60,window:60000,capacity:1024,clock:store.clock});
-  if (options.production && !tls) { store.close(); throw new Error('生产环境必须配置 HTTPS'); }
+  if (options.httpFallback&&(!options.origin||new URL(options.origin).protocol!=='http:'||isIP(new URL(options.origin).hostname)!==4)) {store.close();throw new Error('临时HTTP入口仅支持明确的IPv4地址');}
+  if (options.production && !tls&&!options.httpFallback) { store.close(); throw new Error('生产环境必须配置 HTTPS'); }
   const json = (res, status, payload, extra = {}) => {
     const data = Buffer.from(JSON.stringify(payload));
     res.writeHead(status, { 'Content-Type':'application/json; charset=utf-8', 'Content-Length': data.length, ...extra }); res.end(data);
@@ -107,7 +108,7 @@ export async function createApp(options = {}) {
   }
   function metadata() {
     const config = store.get('settings');
-    return { version:appVersion,serverName: config.serverName, role: config.role, setupComplete: !!store.get('onboarded'),onboarding:{active:onboarding.view().active},uiVersion:config.uiVersion||1,systemChangesEnabled:!!systemRequest,appearance:appearanceView(store) };
+    return { transport:{secure:!!tls,httpFallback:!!options.httpFallback,ipCertificate:store.get('ip-certificate-status')||null},version:appVersion,serverName: config.serverName, role: config.role, setupComplete: !!store.get('onboarded'),onboarding:{active:onboarding.view().active},uiVersion:config.uiVersion||1,systemChangesEnabled:!!systemRequest,appearance:appearanceView(store) };
   }
   let updateStatusCache=null,updateStatusAt=0,updateStatusPending=null;
   async function updateView(){if(!systemRequest)return null;if(Date.now()-updateStatusAt<500)return updateStatusCache;if(updateStatusPending)return updateStatusPending;updateStatusPending=systemRequest('update-status').then(value=>{updateStatusCache=value;updateStatusAt=Date.now();return value;}).catch(()=>null).finally(()=>{updateStatusPending=null;});return updateStatusPending;}
@@ -492,13 +493,13 @@ if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)
   const cert=process.env.VPS_TLS_CERT, key=process.env.VPS_TLS_KEY;
   if (!!cert!==!!key) throw new Error('证书和私钥必须同时配置');
   const directory=resolve(process.env.VPS_DATA_DIR || 'data');
-  const app=await createApp({ directory,production:process.env.NODE_ENV==='production',origin:process.env.VPS_ORIGIN,
+  const app=await createApp({ directory,httpFallback:process.env.VPS_HTTP_FALLBACK==='1',production:process.env.NODE_ENV==='production',origin:process.env.VPS_ORIGIN,
     allowedOrigins:process.env.VPS_ALLOWED_ORIGINS?process.env.VPS_ALLOWED_ORIGINS.split(','):[],
     allowIpAccess:process.env.VPS_ALLOW_IP_ACCESS!=='0',
     systemRequest:process.env.VPS_AGENT_ENABLED==='1'?agentRequest:undefined,
     tls:cert?{cert:readFileSync(cert),key:readFileSync(key)}:undefined });
   const host=process.env.VPS_HOST || '127.0.0.1', port=Number(process.env.VPS_PORT || 18443);
-  if (!cert && !['127.0.0.1','localhost','::1'].includes(host)) throw new Error('明文开发服务只能监听回环地址');
+  if (!cert && process.env.VPS_HTTP_FALLBACK!=='1' && !['127.0.0.1','localhost','::1'].includes(host)) throw new Error('明文开发服务只能监听回环地址');
   app.server.listen(port,host,()=>{
     console.log(`管理服务已监听 ${cert?'https':'http'}://${host}:${app.server.address().port}；请通过本机应急命令查看完整入口。`);
     if (app.store.bootstrapPassword) {

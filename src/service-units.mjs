@@ -192,14 +192,13 @@ Wants=network-online.target
 Type=oneshot
 UMask=0077
 ExecStart=${node} ${app}/src/ip-certificate-cli.mjs --renew
-TimeoutStartSec=300
+TimeoutStartSec=180
 `;
  units['vps-panel-ip-certificate.timer']=`[Unit]
 Description=LLHH trusted IP certificate renewal schedule
 [Timer]
-OnBootSec=15min
-OnCalendar=*-*-* 00,12:00:00
-RandomizedDelaySec=15min
+OnBootSec=5min
+OnCalendar=*-*-* *:0/5:00
 Persistent=true
 [Install]
 WantedBy=timers.target

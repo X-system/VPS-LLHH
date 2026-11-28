@@ -59,7 +59,7 @@ JS
   if command -v llhh >/dev/null;then llhh address;else vps-panel address;fi
   if [[ -f /var/lib/vps-panel/.bootstrap.json && -f /usr/local/lib/vps-panel/app/src/first-login.mjs ]];then
    CURRENT_ORIGIN=$(sed -n 's/^VPS_ORIGIN=//p' /etc/vps-panel/web.env)
-   runuser -u vps-panel -- env VPS_DATA_DIR=/var/lib/vps-panel VPS_ORIGIN="$CURRENT_ORIGIN" /usr/local/lib/vps-panel/runtime/bin/node /usr/local/lib/vps-panel/app/src/first-login.mjs
+   runuser -u vps-panel -- env VPS_DATA_DIR=/var/lib/vps-panel VPS_HTTP_FALLBACK="$(sed -n 's/^VPS_HTTP_FALLBACK=//p' /etc/vps-panel/web.env)" VPS_ORIGIN="$CURRENT_ORIGIN" /usr/local/lib/vps-panel/runtime/bin/node /usr/local/lib/vps-panel/app/src/first-login.mjs
   fi
   exit 0
  fi
@@ -193,6 +193,7 @@ pathlib.Path('/etc/vps-panel/accounts.json').write_text(json.dumps(accounts))
 PY
 PRESERVE_CERT=0
 if [[ $RESTORE == 1 && -s /etc/vps-panel/certs/panel-fullchain.pem && -s /etc/vps-panel/certs/panel-privkey.pem ]]; then PRESERVE_CERT=1;fi
+if [[ $PRESERVE_CERT == 1 ]] && grep -qx 'VPS_HTTP_FALLBACK=1' /etc/vps-panel/web.env;then PRESERVE_CERT=0;fi
 if [[ $PRESERVE_CERT == 1 ]]; then
  CHECK_KIND=-checkhost
  [[ $PANEL_SAN != IP:* ]] || CHECK_KIND=-checkip
@@ -217,7 +218,7 @@ VPS_TLS_CERT=/run/credentials/vps-panel-web.service/fullchain.pem
 VPS_TLS_KEY=/run/credentials/vps-panel-web.service/privkey.pem
 EOF
 if [[ $PRESERVE_CERT == 0 ]];then
- llhh_step '申请受信任IP证书（需要服务商放行TCP 80）'
+ llhh_step '申请受信任IP证书（最多60秒，失败后继续安装）'
  /usr/local/lib/vps-panel/runtime/bin/node /usr/local/lib/vps-panel/app/src/ip-certificate-cli.mjs --initial
 fi
 /usr/local/lib/vps-panel/runtime/bin/node --input-type=module - <<'JS'
@@ -230,6 +231,9 @@ INIT_ARGS=()
 [[ $REINSTALL == 0 ]] || INIT_ARGS+=(--preserve-config)
 [[ $RESTORE == 1 ]] || INIT_ARGS+=(--role "$INSTALL_ROLE")
 INIT_RESULT=$(runuser -u vps-panel -- env VPS_DATA_DIR=/var/lib/vps-panel /usr/local/lib/vps-panel/runtime/bin/node /usr/local/lib/vps-panel/app/src/install-init.mjs "${INIT_ARGS[@]}")
+if [[ -s /etc/vps-panel/certs/ip/retry.json ]];then
+ runuser -u vps-panel -- /usr/local/lib/vps-panel/runtime/bin/node /usr/local/lib/vps-panel/app/src/ip-certificate-notice.mjs "$(cat /etc/vps-panel/certs/ip/retry.json)"
+fi
 /usr/local/lib/vps-panel/runtime/bin/node --input-type=module - "$INIT_RESULT" "$PRESERVE_CERT" "$REINSTALL" <<'JS'
 import{writeFileSync,readFileSync}from'node:fs';
 const result=JSON.parse(process.argv[2]);
@@ -253,7 +257,7 @@ import{createFirewall}from'/usr/local/lib/vps-panel/app/src/firewall.mjs';
 await createFirewall().allowPort(Number(process.argv[2]),'tcp','vps-panel-web');
 JS
 fi
-llhh_step '检查HTTPS、管理入口和后台服务'
+llhh_step '检查面板连接、管理入口和后台服务'
 /usr/local/lib/vps-panel/runtime/bin/node --input-type=module - <<'JS'
 import{managementHealth}from'/usr/local/lib/vps-panel/app/src/management-health.mjs';
 await managementHealth({attempts:60});
@@ -265,10 +269,10 @@ if [[ -n ${INCOMPLETE:-} ]];then
  rm -rf -- "$INCOMPLETE"
 fi
 echo '面板已安装；所有代理线路仍处于停止状态。'
-echo '面板使用受信任IP证书并自动续期，账号及后续配置均在网页完成。'
+if grep -qx 'VPS_HTTP_FALLBACK=1' /etc/vps-panel/web.env;then echo '证书暂未签发，已启用HTTP的IP入口（明文连接）；24小时后自动重试，每天一次，最多3次。';else echo '面板使用受信任IP证书并自动续期，账号及后续配置均在网页完成。';fi
 if [[ -f /var/lib/vps-panel/.bootstrap.json ]];then
  echo '首次激活面板（账号密码在网页中创建）：'
- runuser -u vps-panel -- env VPS_DATA_DIR=/var/lib/vps-panel VPS_ORIGIN="https://$PANEL_IP:$PANEL_PORT" /usr/local/lib/vps-panel/runtime/bin/node /usr/local/lib/vps-panel/app/src/first-login.mjs
+ runuser -u vps-panel -- env VPS_DATA_DIR=/var/lib/vps-panel VPS_HTTP_FALLBACK="$(sed -n 's/^VPS_HTTP_FALLBACK=//p' /etc/vps-panel/web.env)" VPS_ORIGIN="$(sed -n 's/^VPS_ORIGIN=//p' /etc/vps-panel/web.env)" /usr/local/lib/vps-panel/runtime/bin/node /usr/local/lib/vps-panel/app/src/first-login.mjs
 else llhh address;fi
 echo '打开首次激活链接，点击“激活面板”，再设置你的用户名和密码。'
 printf '\nSSH备用管理：llhh\n'

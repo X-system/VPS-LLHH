@@ -1,3 +1,4 @@
+import http from'node:http';
 import{mkdir,readFile,writeFile,rename,rm,copyFile,chown,chmod,lstat,unlink,realpath}from'node:fs/promises';
 import{execFile,fork}from'node:child_process';
 import{fileURLToPath}from'node:url';
@@ -67,7 +68,7 @@ async function health(){
  for(let attempt=0;attempt<15;attempt++){
   try{
    const value=await new Promise((resolve,reject)=>{
-    const req=https.get({hostname:'127.0.0.1',port:Number(env.VPS_PORT),path:`/${entrance}/api/meta`,headers:{Host:origin.host,'X-Panel-Update-Probe':'1'},ca,checkServerIdentity:(_,cert)=>tls.checkServerIdentity(origin.hostname,cert),timeout:2000},res=>{
+    const req=(env.VPS_HTTP_FALLBACK==='1'&&origin.protocol==='http:'?http:https).get({hostname:'127.0.0.1',port:Number(env.VPS_PORT),path:`/${entrance}/api/meta`,headers:{Host:origin.host,'X-Panel-Update-Probe':'1'},ca,checkServerIdentity:(_,cert)=>tls.checkServerIdentity(origin.hostname,cert),timeout:2000},res=>{
      let body='';res.on('data',chunk=>{body+=chunk;if(body.length>65536)res.destroy(new Error('响应过大'));});res.on('error',reject);res.on('end',()=>{try{if(res.statusCode!==200)throw new Error('启动检查失败');resolve(JSON.parse(body));}catch(error){reject(error);}});
     });req.on('error',reject);req.on('timeout',()=>req.destroy(new Error('启动超时')));
    });if(value.serverName&&['relay','exit'].includes(value.role))return;
