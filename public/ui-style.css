@@ -56,3 +56,5 @@ body{font-feature-settings:"tnum";text-rendering:optimizeLegibility}button,a,inp
 .ip-fallback-note{padding:12px 15px;border:1px solid #ead8a9;background:#fff9e9;color:#755418;border-radius:8px;font-size:13px;line-height:1.7;margin:12px 0 20px}
 
 .controller-invite-text{width:100%;overflow-wrap:anywhere;resize:vertical;padding:12px;border:1px solid #dbe2ed;border-radius:8px;font:inherit}
+
+.usage-track>.usage-fill{display:block;width:100%;height:100%}.usage-fill rect{fill:#82a8f4}.usage-track.warn .usage-fill rect{fill:#e9b75c}.usage-track.bad .usage-fill rect{fill:#e17a89}
