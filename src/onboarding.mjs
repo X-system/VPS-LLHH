@@ -16,7 +16,7 @@ export function createOnboarding({store,request,fetchImpl=fetch,allowLocalBark=f
  const read=()=>store.get('onboarding');
  const initial=read();if(initial?.job?.state==='running'){store.set('onboarding',{...initial,job:{...initial.job,state:'failed',message:'上次配置被中断，请重新检查并继续'}});store.set('runtime',{...store.get('runtime'),maintenance:true});}
  const steps=()=>[...(read()?.welcome?['welcome']:[]),...(store.get('settings').role==='exit'?['account','name','bark','pairing','review']:['account','name','protocols',...(read()?.draft?.protocols?.includes('hy2')?['certificate']:[]),'bark','pairing','review'])];
- function view(){const state=read();if(!state)return{active:false};return{active:state.step!=='done',step:state.step,steps:steps(),completed:state.completed,draft:state.draft,hasCertificateSettings:!!store.get('certificate-settings'),job:state.job||null,role:store.get('settings').role};}
+ function view(){const state=read();if(!state)return{active:false};return{active:state.step!=='done',step:state.step,steps:steps(),completed:state.completed,draft:state.draft,accountConfigured:!!state.accountConfigured||state.completed.includes('account'),username:state.accountConfigured||state.completed.includes('account')?store.db.prepare('SELECT username FROM admin WHERE id=1').get().username:'',hasCertificateSettings:!!store.get('certificate-settings'),job:state.job||null,role:store.get('settings').role};}
  function move(state){const order=steps(),index=order.indexOf(state.step);store.set('onboarding',{...state,completed:[...new Set([...state.completed,state.step])],step:order[index+1]||'review',job:null});return view();}
  async function zone(domain,secret){
   if(typeof domain!=='string'||!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain)||typeof secret!=='string'||!/^[A-Za-z0-9_-]{20,256}$/.test(secret))throw new HttpError(400,'请填写有效域名和Cloudflare令牌');
@@ -30,11 +30,11 @@ export function createOnboarding({store,request,fetchImpl=fetch,allowLocalBark=f
   const state=read();if(!state||state.step==='done')throw new HttpError(409,'初始化引导已经完成');
   if(running)throw new HttpError(409,'正在自动配置，请等待检查结果');
   if(!input||typeof input!=='object'||Array.isArray(input)||input.step!==state.step)throw new HttpError(409,'引导进度已更新，请重新获取当前步骤');
-  if(input.back===true){const order=steps(),index=order.indexOf(state.step);if(index<=1)throw new HttpError(409,'账户已设置，请在完成引导后到面板设置修改');const target=order[index-1];store.set('onboarding',{...state,step:target,completed:state.completed.filter(id=>order.indexOf(id)<index-1),job:null});return view();}
+  if(input.back===true){const order=steps(),index=order.indexOf(state.step);if(index<=order.indexOf('account'))throw new HttpError(409,'已经是账户设置页');const target=order[index-1];store.set('onboarding',{...state,accountConfigured:!!state.accountConfigured||state.completed.includes('account'),step:target,completed:state.completed.filter(id=>order.indexOf(id)<index-1),job:null});return view();}
   if(state.step==='welcome'){move(state);return view();}
   if(state.step==='account'){
-   const username=text(input.username,'管理员名称',{max:48});if(typeof input.password!=='string'||input.password.length===0)throw new HttpError(400,'密码不能为空');
-   const password=await hashPassword(input.password),raw=token(),csrf=token();
+   const username=text(input.username,'管理员名称',{max:48});if(typeof input.password!=='string'||input.password.length===0&&!state.accountConfigured)throw new HttpError(400,'密码不能为空');
+   const password=input.password?await hashPassword(input.password):store.db.prepare('SELECT password FROM admin WHERE id=1').get().password,raw=token(),csrf=token();state.accountConfigured=true;
    store.transaction(()=>{store.db.prepare('UPDATE admin SET username=?,password=? WHERE id=1').run(username,password);store.db.exec('DELETE FROM sessions');store.set('bootstrap-access',null);store.db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(digest(raw),csrf,store.clock()+10*3600000);move(state);store.audit('完成引导账户设置');});
    return{...view(),session:{raw,csrf}};
   }

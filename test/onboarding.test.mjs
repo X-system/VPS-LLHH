@@ -84,3 +84,13 @@ test('配置任务中途重启标记失败并进入维护，不自动重试或�
  const f=await fixture(t);f.store.set('onboarding',{version:2,step:'review',completed:['account','name'],draft:{protocols:['vmess']},job:{id:'interrupted',state:'running',phase:'启动线路'}});f.store.set('runtime',{maintenance:false,emergencyStop:false});
  const reopened=createOnboarding({store:f.store,request:f.driver.request});assert.equal(reopened.view().job.state,'failed');assert.match(reopened.view().job.message,/中断/);assert.equal(f.store.get('runtime').maintenance,true);assert.equal(f.driver.calls.length,0);assert.equal(f.store.get('onboarded'),undefined);
 });
+
+
+test('引导可以返回账户页修改，密码留空保留且不回显，旧会话撤销，配置草稿保留',async t=>{
+ const f=await fixture(t);await f.flow.advance({step:'account',username:'first',password:'旧密码'});
+ await f.flow.advance({step:'name',serverName:'保留服务器名称'});await f.flow.advance({step:'protocols',back:true});await f.flow.advance({step:'name',back:true});
+ assert.equal(f.flow.view().step,'account');assert.equal(f.flow.view().username,'first');assert.equal(f.flow.view().accountConfigured,true);assert.ok(!JSON.stringify(f.flow.view()).includes('旧密码'));
+ await f.flow.advance({step:'account',username:'second',password:''});assert.equal(await verifyPassword('旧密码',f.store.db.prepare('SELECT password FROM admin').get().password),true);assert.equal(f.flow.view().draft.serverName,'保留服务器名称');
+ const result=await f.flow.advance({step:'name',back:true});assert.equal(result.step,'account');await assert.rejects(f.flow.advance({step:'account',back:true}),/已经是账户/);
+ await f.flow.advance({step:'account',username:'third',password:'新'});assert.equal(await verifyPassword('新',f.store.db.prepare('SELECT password FROM admin').get().password),true);assert.equal(f.store.db.prepare('SELECT COUNT(*) n FROM sessions').get().n,1);
+});
