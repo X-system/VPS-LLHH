@@ -12,6 +12,6 @@ export function observeUpdateNotices(store,view){
  const baseline=store.get('update-notice-baseline')??store.clock();if(store.get('update-notice-baseline')===undefined)store.set('update-notice-baseline',baseline);
  if(view.hasUpdate&&view.available){emitUpdateNotice(store,view.required?'required':'available',view.available.version,{version:view.available.version,detail:view.required?'当前版本存在紧急安全更新，请登录面板立即更新。':'可在面板查看更新内容，选择立即更新或预约。'});}
  if(view.plan?.state==='scheduled'&&view.plan.at-store.clock()<=300000)emitUpdateNotice(store,'upcoming',view.plan.at+':'+view.plan.version,{version:view.plan.version,at:view.plan.at});
- if(view.job?.step==='queued')emitUpdateNotice(store,'upcoming',view.job.at,{version:view.job.version,detail:store.get('settings').role==='controller'?'总控即将短暂重启，较长的通信中断可能使受控节点暂停用户访问。':'更新即将开始，线路会短暂暂停。'});
+ if(view.job?.step==='queued')emitUpdateNotice(store,'upcoming',view.job.at,{version:view.job.version,detail:store.get('settings').role==='controller'?'总控即将短暂重启，节点沿用最后一次授权继续运行，恢复后自动补报统计。':'更新即将开始，线路会短暂暂停。'});
  for(const row of view.history||[]){if(!Number.isFinite(row.at)||row.at<baseline||store.clock()-row.at>86400000)continue;const phase=row.step==='downloading'?'started':row.step==='complete'?'completed':/^(failed|rollback-failed)/.test(row.step)?'failed':null;if(phase)emitUpdateNotice(store,phase,row.runId||row.at,{version:row.version||'',detail:phase==='completed'?'更新检查已通过，已按原先启停设置恢复。':phase==='failed'?'请查看更新结果并导出日志；自动恢复未完成时使用SSH应急菜单。':''});}
 }

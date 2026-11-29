@@ -387,7 +387,7 @@ export async function createApp(options = {}) {
           if(mandatory&&!['check','update'].includes(data.action))return json(res,423,{error:'紧急安全更新不能跳过或预约',mandatoryUpdate:true,update:mandatory});
           const result=await systemRequest(data.action==='check'?'update-status':data.action==='update'?'update-start':data.action==='reserve'?'update-reserve':data.action==='cancel'?'update-cancel':'update-rollback',{check:true,confirmed:data.confirmed,at:data.at});
           updateStatusAt=0;if(data.action==='update')updateStatusCache={job:{step:'queued'}};
-          if(data.action==='check')requiredUpdate(result);else if(data.action==='update')emitUpdateNotice(store,'upcoming',result.at||Date.now(),{version:result.version||'',detail:controller?'总控即将短暂重启，较长的通信中断可能使受控节点暂停用户访问。':'更新即将开始，线路会短暂暂停。'});else if(data.action==='reserve')emitUpdateNotice(store,'upcoming',data.at+':'+result.version,{version:result.version||'',at:data.at});
+          if(data.action==='check')requiredUpdate(result);else if(data.action==='update')emitUpdateNotice(store,'upcoming',result.at||Date.now(),{version:result.version||'',detail:controller?'总控即将短暂重启，节点沿用最后一次授权继续运行，恢复后自动补报统计。':'更新即将开始，线路会短暂暂停。'});else if(data.action==='reserve')emitUpdateNotice(store,'upcoming',data.at+':'+result.version,{version:result.version||'',at:data.at});
           store.audit('执行面板更新操作',{action:data.action});return json(res,data.action==='check'?200:202,result);
         }
       }
