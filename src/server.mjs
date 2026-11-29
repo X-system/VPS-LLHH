@@ -1,3 +1,5 @@
+import{createManagementServer}from'./management-server.mjs';
+import{createPairingChannel}from'./pairing-channel.mjs';
 import{savePeerOrder}from'./peer-order.mjs';
 import{createLoginProtection}from'./login-protection.mjs';
 import{updateActive,updatePage,updatePageCss}from'./update-page.mjs';
@@ -79,7 +81,9 @@ export async function createApp(options = {}) {
   const systemRequest=options.systemRequest;
   if(options.onboarding===true&&!store.get('onboarded')&&!store.get('onboarding')){store.set('onboarding',{version:2,step:'account',completed:[],draft:{}});store.set('settings',{...store.get('settings'),uiVersion:2});}
   const onboarding=createOnboarding({store,request:systemRequest,fetchImpl:options.fetchImpl,allowLocalBark:!!options.allowLocalBark,resolve:options.resolveDomain});
-  const pairing=createPairing({store,request:systemRequest,origin:options.origin,tls,transport:options.pairingTransport,fetchImpl:options.fetchImpl,allowLocal:!!options.allowLocalPairing,applyServices:options=>onboarding.apply({},options)});
+  const pairingMux=!!(options.production&&systemRequest||options.pairingCertificateProvider);
+  const pairingChannel=createPairingChannel({origin:options.origin,tls,material:pairingMux?options.pairingCertificateProvider||(()=>systemRequest('pairing-certificate')):undefined,enable:material=>server.addPairingCertificate(material),inspect:()=>systemRequest('inspect'),resolveDomain:options.pairingResolveDomain,allowLocal:!!options.allowLocalPairing});
+  const pairing=createPairing({store,channel:pairingChannel,request:systemRequest,origin:options.origin,tls,transport:options.pairingTransport,fetchImpl:options.fetchImpl,allowLocal:!!options.allowLocalPairing,applyServices:options=>onboarding.apply({},options)});
   const pairingLimiter=new RateLimiter({max:60,window:60000,capacity:1024,clock:store.clock});
   if (options.httpFallback&&(!options.origin||new URL(options.origin).protocol!=='http:'||isIP(new URL(options.origin).hostname)!==4)) {store.close();throw new Error('临时HTTP入口仅支持明确的IPv4地址');}
   if (options.production && !tls&&!options.httpFallback) { store.close(); throw new Error('生产环境必须配置 HTTPS'); }
@@ -122,15 +126,17 @@ export async function createApp(options = {}) {
     res.setHeader('X-Frame-Options','DENY');
     res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
-    if (tls) res.setHeader('Strict-Transport-Security','max-age=31536000');
+    if (tls&&req.socket.encrypted&&!pairingChannel.accepts(req)) res.setHeader('Strict-Transport-Security','max-age=31536000');
     try {
       const entrance = store.get('entrance');
       const prefix = `/${entrance.value}/`;
       const pathname = String(req.url || '').split('?')[0];
+      const auxiliaryTls=pairingMux&&req.socket.encrypted&&(!tls||!configuredOrigins.has(req.headers.host));
+      if(pairingMux&&((tls&&!req.socket.encrypted)||auxiliaryTls)&&pathname!==pairingPath)return json(res,404,{error:'Not found'});
       if(pathname===pairingPath){
-        if(req.method!=='POST'||options.origin&&!requestOrigin(req)||!pairingLimiter.allow(req.socket.remoteAddress))return json(res,404,{error:'Not found'});
+        if(req.method!=='POST'||options.origin&&!requestOrigin(req)&&!pairingChannel.accepts(req)||!pairingLimiter.allow(req.socket.remoteAddress))return json(res,404,{error:'Not found'});
         const match=/^Bearer ([A-Za-z0-9_-]{32,128})$/.exec(req.headers.authorization||'');if(!match)return json(res,404,{error:'Not found'});
-        return json(res,200,await pairing.machine(match[1],await body(req,16384)));
+        return json(res,200,await pairing.machine(match[1],await body(req,16384),{secure:!!req.socket.encrypted}));
       }
       const internalUpdateProbe=pathname===prefix+'api/meta'&&['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)&&req.headers['x-panel-update-probe']==='1';
       if(!internalUpdateProbe&&pathname.startsWith(prefix)&&(pathname===prefix||pathname===prefix+'index.html'||pathname===prefix+'maintenance.css'||pathname===prefix+'api/meta'||!['GET','HEAD'].includes(req.method)||updateActive(updateStatusCache?.job))&&!pathname.endsWith('/api/updates')&&!pathname.endsWith('/api/updates/logs')){
@@ -469,7 +475,8 @@ export async function createApp(options = {}) {
       json(res,error instanceof HttpError ? error.status : error.code==='AGENT_ERROR'?502:500,{ error:error instanceof HttpError||error.code==='AGENT_ERROR' ? error.message : '操作未完成，请查看诊断记录' });
     }
   };
-  const server = tls ? https.createServer(tls,handler) : http.createServer(handler);
+  const server = pairingMux?createManagementServer({tls,handler}):tls ? https.createServer(tls,handler) : http.createServer(handler);
+  if(pairingMux)void pairingChannel.refresh();
   server.requestTimeout=15000; server.headersTimeout=10000;
   function maintenance() {
     loginProtection.tick();
@@ -482,11 +489,11 @@ export async function createApp(options = {}) {
   function flushEvents(){if(dispatching)return;dispatching=true;return dispatchEvents(store,{fetchImpl:options.fetchImpl,origin:options.origin,...(options.notificationTransport?{delegate:event=>delegateNotification(store,event,{transport:options.notificationTransport,allowLocal:!!options.allowLocalPairing})}:{})}).catch(()=>{}).finally(()=>{dispatching=false;});}
   const timer=setInterval(()=>{
     try { maintenance(); } catch { /* Keep authentication fail-closed on maintenance errors. */ }
-    onboarding.syncCertificate().catch(()=>{});
+    onboarding.syncCertificate().catch(()=>{});if(pairingMux)void pairingChannel.refresh();
     flushEvents();
   },30000);
   timer.unref();const history=createHistorySampler(store);const health=createNodeHealth({store,request:systemRequest,enabled:options.healthEnabled??(options.production===true&&!!systemRequest),...options.healthOptions});
-  return { server,store,maintenance,history,health,onboarding,pairing, async close() { clearInterval(timer);history.close();await health.close(); await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve())); while(dispatching)await new Promise(resolve=>setTimeout(resolve,20));await onboarding.wait();store.close(); } };
+  return { server,store,maintenance,history,health,onboarding,pairing, async close() { clearInterval(timer);history.close();await health.close(); await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve())); await pairingChannel.wait();while(dispatching)await new Promise(resolve=>setTimeout(resolve,20));await onboarding.wait();store.close(); } };
 }
 
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {

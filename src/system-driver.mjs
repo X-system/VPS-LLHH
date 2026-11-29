@@ -10,7 +10,7 @@ import{buildRelayConfigs,buildFailClosed,validateRelay}from'./core-config.mjs';
 import{validateNetwork,wgConfig,exitRules,routePlan,wgPublic,ownsRouteRule}from'./network.mjs';
 import{streams}from'./access.mjs';
 import{user as validateUser}from'./validation.mjs';
-import{createCertificateManager}from'./certificates.mjs';
+import{createCertificateManager,certificateInfo}from'./certificates.mjs';
 import{createFirewall}from'./firewall.mjs';
 import{probeBindings}from'./bindings.mjs';
 import{createUpdateManager}from'./updates.mjs';
@@ -338,6 +338,11 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
    await call('systemctl',['restart','vps-panel-network.service']);const checked=await networkStatus();return{repaired:checked.up&&checked.protected!==false};
   }
   if(action==='certificate-status')return certificates.status();
+  if(action==='pairing-certificate'){
+   const info=await certificates.status();if(info.certificateStaging!==false||!info.certificateDomain||info.notAfter<=Date.now())return null;
+   const [cert,key]=await Promise.all(['fullchain.pem','privkey.pem'].map(name=>readFile(join(directory,'certs',name),'utf8')));
+   certificateInfo(cert,key,info.certificateDomain);return{domain:info.certificateDomain,cert,key};
+  }
   if(action==='certificate-configure'){
    const current=await state();if(current.relay&&typeof data.domain==='string'&&data.domain.trim().toLowerCase()!==current.relay.domain)throw new Error('证书域名必须与当前代理域名一致，请先更改线路配置');
    return certificates.configure(data);

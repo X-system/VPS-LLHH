@@ -5,11 +5,11 @@ import{pairingRequest,decodeInvite}from'./pairing-transport.mjs';
 export const relayEventTypes=new Set(['monitor.recovered','monitor.unresolved','monitor.closed','service.recovered','repair.started','repair.succeeded','upstream.connected','upstream.disconnected','service.failed','tunnel.failed','certificate.failed','maintenance.failed']);
 function load(store){const value=store.get('notification-peers');return value?JSON.parse(store.unseal(value)):[];}
 function active(store,peer){const encoded=store.get('network-config');const network=encoded?JSON.parse(store.unseal(encoded)):{};return(network.peers||[]).some(p=>p.publicKey===peer.publicKey);}
-export function registerNotificationPeer(store,{id,name,publicKey,target,key}){
+export function registerNotificationPeer(store,{id,name,publicKey,target,key,allowHttp=false}){
  const checked=decodeInvite('ATT1.'+Buffer.from(JSON.stringify({...target,token:key})).toString('base64url'));
  if(typeof id!=='string'||id.length>64||typeof name!=='string'||name.length>48)throw new Error('通知对端信息错误');
  const peers=load(store).filter(p=>active(store,p)&&p.id!==id);
- peers.push({id,name,publicKey,target:checked,inboundHash:digest(key)});
+ peers.push({id,name,publicKey,target:checked,inboundHash:digest(key),allowHttp:allowHttp===true});
  store.set('notification-peers',store.seal(JSON.stringify(peers.slice(-254))));
 }
 export function notificationRelayStatus(store){return{peers:load(store).filter(p=>active(store,p)).map(p=>({name:p.name})),usesOriginalRecipient:true};}
@@ -21,9 +21,9 @@ export async function delegateNotification(store,event,{transport=pairingRequest
  }
  store.audit('故障告警所有代发路径均未受理',{eventId:event.eventId});return{accepted:false};
 }
-export async function receiveNotification(store,key,payload,{fetchImpl=fetch}={}){
+export async function receiveNotification(store,key,payload,{fetchImpl=fetch,secure}={}){
  const peer=load(store).find(p=>p.inboundHash===digest(key)&&active(store,p));
- if(!peer)throw new HttpError(404,'Not found');
+ if(!peer||secure===false&&!peer.allowHttp)throw new HttpError(404,'Not found');
  if(!relayEventTypes.has(payload.type)||!/^[-a-f0-9]{36}$/.test(payload.eventId||'')||JSON.stringify(payload).length>12000)throw new HttpError(400,'代发请求错误');
  const encoded=store.get('bark');if(!encoded)return{accepted:false};const config=JSON.parse(store.unseal(encoded)),request=payload.request;
  // A peer cannot choose arbitrary destinations or turn this into an HTTP proxy.
