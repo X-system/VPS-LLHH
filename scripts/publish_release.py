@@ -65,6 +65,13 @@ def main():
         package_name=('llhh-controller-'if role=='controller'else'vps-panel-')+version+'.tar.gz'
         status,release=request(api+'/releases/tags/'+tag)
         test='-test'in tag
+        if status==404 and root==ROOT and test and os.environ.get('LLHH_REPLACE_TEST_RELEASE')==version:
+            # A draft can acquire GitHub's temporary untagged name. Reuse only
+            # this component/version's identifiable release, never another one.
+            _,candidates=request(api+'/releases?per_page=100')
+            matches=[r for r in candidates if r.get('tag_name','').startswith('untagged-') and r.get('name')=='【'+({'relay':'中转端','exit':'出口端','controller':'总控端'}[role])+'】'+version[1:]+'（测试版）' and any(a.get('name')==package_name for a in r.get('assets',[]))]
+            if len(matches)>1:raise RuntimeError('Multiple unfinished releases; inspect before publishing')
+            if matches:release=matches[0];status=200
         if status==404:
             notes=root/notes_folder/(version[1:]+'.md')
             release_notes(root,version,required=root==ROOT,component=release_component)
@@ -114,14 +121,15 @@ def main():
         if release.get('target_commitish')!=commit:raise RuntimeError('Draft belongs to another commit; inspect before resuming')
         files={name:(root/'dist'/name).read_bytes()for name in [package_name,package_name+'.sha256']}
         upload(release,{**files,**installer_files},rolling=root==ROOT and os.environ.get('LLHH_REPLACE_TEST_RELEASE')==version)
-        published={'draft':False,'prerelease':test,'make_latest':'false'if test else 'true'}
+        published={'tag_name':tag,'draft':False,'prerelease':test,'make_latest':'false'if test else 'true'}
         if root==ROOT:
             published['body']=release_notes(root,version,component=release_component)
             policy_path=root/'config/update-policy.json'
             if policy_path.exists():
                 policy=json.loads(policy_path.read_text())
                 if policy.get('required')is True and role in policy.get('roles',['relay','exit','controller']):published['body']+='\n\n<!-- llhh:update-policy {"required":true} -->'
-        request(api+'/releases/'+str(release['id']),'PATCH',json.dumps(published).encode())
+        _,result=request(api+'/releases/'+str(release['id']),'PATCH',json.dumps(published).encode())
+        if result.get('tag_name')!=tag or result.get('draft')is not False:raise RuntimeError('Release tag verification failed')
         print('Published '+tag)
     for role in (['controller']if component=='controller'else['relay','exit']):publish(ROOT,version,revision,role)
     historical=ROOT/'config/historical-releases.json'

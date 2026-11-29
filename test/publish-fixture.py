@@ -21,12 +21,14 @@ class Opener:
             if component=='controller':assert body['tag_name'].startswith('controller-v')and body['name'].startswith('【总控端】')
             else:assert body['tag_name'].startswith(('relay-v','exit-v'))
             assert '修复' in body['body'];assert ('llhh:update-policy' in body['body'])==(mode=='required')
-            return Response({'id':7,'draft':True,'target_commitish':'a'*40,'assets':[]})
+            return Response({'id':7,'draft':True,'tag_name':'untagged-fixture','target_commitish':'a'*40,'assets':[]})
         if url.startswith('https://uploads.github.com/'):
             if mode=='failure':raise urllib.error.HTTPError(url,403,'denied',{},None)
             return Response({'size':len(request.data),'digest':'sha256:'+hashlib.sha256(request.data).hexdigest()})
         assert method=='PATCH';assert len([r for r in requests if r.full_url.startswith('https://uploads.github.com/')])in (4,8)
-        assert json.loads(request.data)['draft']is False;published=True;return Response({})
+        body=json.loads(request.data);assert body['draft']is False
+        assert body['tag_name'].startswith('controller-v'if component=='controller'else('relay-v','exit-v'))
+        published=True;return Response(body)
 
 with tempfile.TemporaryDirectory()as temporary:
     root=pathlib.Path(temporary);(root/'dist').mkdir();(root/'package.json').write_text('{"version":"0.2.0"}');(root/'bootstrap.sh').write_text("#!/bin/bash\nREPOSITORY=''\nVERSION=''\n")
