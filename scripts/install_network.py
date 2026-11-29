@@ -18,7 +18,7 @@ def public_ip():
 def resolve_settings(environment,prior,detect=public_ip):
  bind=environment.get('VPS_INSTALL_BIND',prior.get('VPS_HOST','0.0.0.0'))
  if bind not in('0.0.0.0','127.0.0.1'):raise ValueError('面板绑定地址只支持0.0.0.0或127.0.0.1')
- port=int(environment.get('VPS_INSTALL_PORT',prior.get('VPS_PORT','18443')))
+ port=int(environment.get('VPS_INSTALL_PORT',prior.get('VPS_PORT','18445'if environment.get('LLHH_COMPONENT')=='controller'else'18443')))
  if not 1<=port<=65535:raise ValueError('面板端口应在1至65535之间')
  old=urllib.parse.urlparse(prior.get('VPS_ORIGIN',''))
  host=environment.get('VPS_INSTALL_IP')or old.hostname
@@ -34,7 +34,7 @@ def resolve_settings(environment,prior,detect=public_ip):
 
 if __name__=='__main__':
  try:
-  prior={};path=pathlib.Path('/etc/vps-panel/web.env')
+  prior={};path=pathlib.Path('/etc/llhh-controller/web.env'if os.environ.get('LLHH_COMPONENT')=='controller'else'/etc/vps-panel/web.env')
   if sys.argv[1]=='1'and path.exists():prior=dict(line.split('=',1)for line in path.read_text().splitlines()if'='in line)
   values=resolve_settings(os.environ,prior)
   with socket.socket()as server:server.bind((values[0],values[2]))

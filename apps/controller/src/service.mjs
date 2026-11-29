@@ -1,0 +1,46 @@
+import{createControllerBackup}from'./backup.mjs';
+import{observeIncident}from'../../../src/incidents.mjs';
+import {token} from '../../../src/security.mjs';
+import {HttpError,text} from '../../../src/validation.mjs';
+import {createControllerModel,checkedSnapshot} from './model.mjs';
+import {decodeControllerInvite,controllerRequest,controllerReportPath,tlsFingerprint} from './transport.mjs';
+
+export function createControllerService({store,origin,tls,transport=controllerRequest,allowLocal=false}){
+ const model=createControllerModel(store),backup=createControllerBackup(store);let connecting=false,repairing=null,releaseCursor=0,confirmCursor=0;
+ async function connect(input){
+  if(connecting)throw new HttpError(409,'正在接入服务器，请等待检查结果');
+  if(!origin?.startsWith('https://')||!tls?.cert)throw new HttpError(409,'接入服务器需要先启用HTTPS管理地址');
+  const invite=decodeControllerInvite(input.invite);connecting=true;
+  try{
+   const inspect=await transport(invite,{action:'inspect'},{allowLocal});inspect.snapshot=checkedSnapshot(inspect.snapshot);
+   const replacement=model.enrollmentPlan(inspect.snapshot,input.replaceNodeId);
+   const key='cc-pending-'+inspect.snapshot?.nodeId;let pending=store.get(key);
+   if(!pending){pending={reportToken:token()};store.set(key,store.seal(JSON.stringify(pending)));}else pending=JSON.parse(store.unseal(pending));
+   const bound=await transport(invite,{action:'bind',controllerId:store.get('identity'),reportTarget:{url:new URL(controllerReportPath,origin).href,fingerprint:tlsFingerprint(tls.cert),token:pending.reportToken}},{allowLocal});
+   const node=model.addNode({snapshot:bound.snapshot,target:bound.target,reportToken:pending.reportToken,replaceNodeId:replacement});store.set(key,null);const releases=store.get('cc-releases')||{};delete releases[node.id];store.set('cc-releases',releases);try{await transport(bound.target,{action:'confirm',controllerId:store.get('identity')},{allowLocal});}catch{}return{node};
+  }finally{connecting=false;}
+ }
+ async function api(path,method,input,requestOrigin){
+  if(path==='backup/export'&&method==='POST')return backup.exportFile(input);
+  if(path==='backup/preview'&&method==='POST')return backup.preview(input.backup,{password:input.password});
+  if(path==='backup/import'&&method==='POST'){if(connecting)throw new HttpError(409,'请等待服务器接入完成');return backup.importFile(input.backup,{password:input.password,previewToken:input.previewToken,confirmed:input.confirmed});}
+  if(path==='overview'&&method==='GET'){const nodes=model.nodes(),users=model.users(),deleted=model.deletedUsage();return{nodes,users,deleted,totals:{users:users.length,online:users.filter(u=>u.online).length,up:users.reduce((s,u)=>s+u.usage.month.up,deleted.up),down:users.reduce((s,u)=>s+u.usage.month.down,deleted.down),speedUp:users.reduce((s,u)=>s+u.speedUp,0),speedDown:users.reduce((s,u)=>s+u.speedDown,0)}};}
+  if(path.startsWith('history/')&&method==='GET')return model.history(path.slice(8));
+  if(path==='lines/name'&&method==='PUT')return model.renameLine(input.nodeId,input.id,input.name);
+  const remove=/^nodes\/([A-Za-z0-9_-]{1,80})$/.exec(path);if(remove&&method==='DELETE'){if(input.confirmed!==true)throw new HttpError(409,'移除后将撤销该服务器的用户线路，请确认');const id=remove[1],pending=model.nodes().find(n=>n.id===id)?.awaitingEnrollment;model.removeNode(id);if(!pending)store.set('cc-releases',{...store.get('cc-releases'),[id]:store.seal(JSON.stringify(model.nodeTarget(id)))});observeIncident(store,'controller-node:'+id,{failed:false,recoveryType:'monitor.closed',recoveryBody:'服务器已从总控移除，已结束该服务器的异常监控。'});void repair();return{ok:true};}
+  if(path==='nodes'&&method==='GET')return{nodes:model.nodes()};
+  if(path==='nodes'&&method==='POST')return connect(input);
+  if(path==='users'&&method==='GET')return{users:model.users(),deleted:model.deletedUsage()};
+  if(path==='users'&&method==='POST')return{user:model.saveUser(input)};
+  const user=/^users\/([a-f0-9-]{36})$/.exec(path),subscription=/^users\/([a-f0-9-]{36})\/subscription$/.exec(path);
+  if(user&&method==='PUT')return{user:model.saveUser(input,user[1])};
+  if(user&&method==='DELETE'){if(input.confirmed!==true)throw new HttpError(409,'删除后订阅立即失效，请确认');const result=model.deleteUser(user[1]);observeIncident(store,'controller-quota:'+user[1],{failed:false,recoveryType:'monitor.closed',recoveryBody:'用户已删除，已结束该用户的流量额度监控。'});return result;}
+  if(subscription&&method==='GET'){const sub=model.subscription(subscription[1]);return{url:new URL('/sub/'+sub.token,requestOrigin).href};}
+  if(path==='settings'&&method==='GET')return{subscriptionTitle:store.get('cc-settings')?.subscriptionTitle||store.get('settings').serverName};
+  if(path==='settings'&&method==='PUT'){const subscriptionTitle=text(input.subscriptionTitle,'订阅名称',{max:64});store.set('cc-settings',{subscriptionTitle});store.audit('修改总控订阅名称');return{subscriptionTitle};}
+  throw new HttpError(404,'该总控功能不存在');
+ }
+ function monitor(){for(const node of model.nodes())observeIncident(store,'controller-node:'+node.id,{failed:node.lastContact!==null&&!node.online,type:'service.failed',line:node.name,body:`服务器“${node.name}”与总控通信中断，请检查服务器网络和后台服务。`,recoveryBody:`服务器“${node.name}”已恢复与总控通信。`});for(const user of model.users()){const used=user.usage.month.up+user.usage.month.down;observeIncident(store,'controller-quota:'+user.id,{failed:user.enabled&&user.quota!==null&&user.quota>0&&used>=user.quota*.9,type:'user.quota',line:`用户“${user.name}”的流量额度`,user:user.name,body:`用户“${user.name}”本月已使用${Math.floor(user.quota?used/user.quota*100:0)}%的流量额度。`,recoveryBody:`用户“${user.name}”的流量额度提醒已解除。`});}store.set('worker-health',{at:store.clock(),ok:true});}
+ function repair(){monitor();if(repairing)return repairing;repairing=(async()=>{const releases=Object.entries(store.get('cc-releases')||{}),offset=releases.length?releaseCursor%releases.length:0;releaseCursor+=3;for(const [id,encoded] of releases.slice(offset).concat(releases.slice(0,offset)).slice(0,3)){try{await transport(JSON.parse(store.unseal(encoded)),{action:'release',controllerId:store.get('identity'),confirmed:true},{allowLocal});const pending=store.get('cc-releases')||{};if(pending[id]===encoded)delete pending[id];store.set('cc-releases',pending);}catch{}}const waiting=model.nodes().filter(n=>n.lastContact===null&&!n.awaitingEnrollment),start=waiting.length?confirmCursor%waiting.length:0;confirmCursor+=3;for(const node of waiting.slice(start).concat(waiting.slice(0,start)).slice(0,3)){try{await transport(model.nodeTarget(node.id),{action:'confirm',controllerId:store.get('identity')},{allowLocal});}catch{}}})().finally(()=>{repairing=null;});return repairing;}
+ return{model,api,repair,wait:()=>repairing||Promise.resolve()};
+}

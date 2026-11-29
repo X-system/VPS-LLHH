@@ -1,3 +1,4 @@
+import{componentValue}from'./component.mjs';
 import{readFile}from'node:fs/promises';
 import{join}from'node:path';
 import{randomBytes}from'node:crypto';
@@ -26,7 +27,7 @@ export function createDnsJournal({directory,master,createDns}){
   async refresh(settings){const value=await load();if(value?.records.length&&value.zoneId===settings.zoneId){value.token=settings.token;await save(value);}},
   async intent(settings,name,content){
    const current=await load();if(current?.records.length&&current.zoneId!==settings.zoneId)throw new Error('请先完成旧区域验证记录清理');
-   const record={marker:'vps-panel-acme-'+randomBytes(16).toString('hex'),name,content};
+   const record={marker:componentValue('vps-panel-acme-')+randomBytes(16).toString('hex'),name,content};
    await save({zoneId:settings.zoneId,token:settings.token,records:[...(current?.records||[]),record]});return record;
   },
   async created(marker,id){const value=await load(),record=value?.records.find(item=>item.marker===marker);if(!record)throw new Error('DNS验证记录日志缺失');record.id=id;await save(value);},

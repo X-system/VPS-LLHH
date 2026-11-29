@@ -1,7 +1,8 @@
+import{componentValue}from'./component.mjs';
 import http from'node:http';
 
 export function agentRequest(action,data={},options={}){
- const socketPath=options.socketPath||'/run/vps-panel/agent.sock';
+ const socketPath=options.socketPath||componentValue('/run/vps-panel/agent.sock');
  return new Promise((resolve,reject)=>{
   const payload=JSON.stringify({action,data});
   const request=http.request({socketPath,path:'/',method:'POST',headers:{'Content-Type':'application/json','Content-Length':Buffer.byteLength(payload)}},response=>{

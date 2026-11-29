@@ -11,5 +11,5 @@ async function walk(directory){
   else if(entry.isFile()&&/\.(?:mjs|js)$/.test(entry.name)){await run(process.execPath,['--check',path],{windowsHide:true,timeout:15000});checked++;}
  }
 }
-for(const name of['src','public','scripts'])await walk(join(root,name));
+for(const name of['src','public','scripts','apps'])await walk(join(root,name));
 console.log(`语法检查通过：${checked} 个文件`);

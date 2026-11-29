@@ -1,3 +1,4 @@
+import{controllerAuthorizationValid}from'./controller-mode.mjs';
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
@@ -44,6 +45,7 @@ export function createAuthService({directory,clock=Date.now}){
       }
       if(!uuid.test(id)||!password)return answer(false);
       const runtime=get('runtime');if(!runtime||runtime.maintenance||runtime.emergencyStop||get('settings')?.role!=='relay')return answer(false);
+      if(!controllerAuthorizationValid({get,clock}))return answer(false);
       const user=db.prepare('SELECT * FROM users WHERE id=?').get(id);
       if(!user||!user.enabled||(user.expires!==null&&user.expires<=clock())||!JSON.parse(user.protocols).includes('hy2')||!JSON.parse(user.exits).includes(route[1]))return answer(false);
       const permissions=db.prepare('SELECT lines FROM user_lines WHERE user_id=?').get(id);

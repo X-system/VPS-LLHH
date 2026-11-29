@@ -1,17 +1,18 @@
+import{componentValue}from'./component.mjs';
 import{writeFileSync,existsSync}from'node:fs';
 import{resolve,join}from'node:path';
 import{openStore}from'./store.mjs';
 import{token,digest}from'./security.mjs';
 import{resumeSetup}from'./onboarding.mjs';
-const directory=resolve(process.env.VPS_DATA_DIR||'/var/lib/vps-panel');
+const directory=resolve(process.env.VPS_DATA_DIR||componentValue('/var/lib/vps-panel'));
 const restore=process.argv.includes('--restore');
 const roleIndex=process.argv.indexOf('--role'),role=roleIndex<0?'relay':process.argv[roleIndex+1];
-if(!['relay','exit'].includes(role))throw new Error('安装角色必须为中转端或出口端');
+if(!['relay','exit','controller'].includes(role))throw new Error('安装角色必须为中转端、出口端或总控端');
 if(existsSync(join(directory,'panel.sqlite'))&&!restore)throw new Error('禁止覆盖已有数据');
 const store=await openStore({directory});
 if(restore){
  store.set('runtime',{maintenance:true,emergencyStop:true});
- if(process.argv.includes('--preserve-config')){
+ if(process.argv.includes('--preserve-config')||store.get('settings').role==='controller'){
   for(const key of['access-applied','service-status','live-traffic'])store.set(key,null);
   store.audit('覆盖安装完成，保留账户、配置、配对和统计；线路保持停止');
  }else{

@@ -1,3 +1,4 @@
+import{componentValue}from'./component.mjs';
 import http from'node:http';
 import{isIP}from'node:net';
 import{readFile,mkdir,copyFile,symlink,rename,unlink}from'node:fs/promises';
@@ -11,7 +12,7 @@ export function ipCertificateInfo(cert,key,ip,now=Date.now()){
  if(!leaf.checkIP(ip)||!leaf.checkPrivateKey(createPrivateKey(key))||Date.parse(leaf.validFrom)>now+300000||notAfter<=now+86400000)throw Error('IP证书地址、私钥或有效期检查失败');
  return{ip,notAfter,fingerprint:leaf.fingerprint256};
 }
-export async function issueIpCertificate({ip,directory='/etc/vps-panel/certs/ip',acmeLoader=()=>import('acme-client'),port=80,firewall,clock=Date.now}={}){
+export async function issueIpCertificate({ip,directory=componentValue('/etc/vps-panel/certs/ip'),acmeLoader=()=>import('acme-client'),port=80,firewall,clock=Date.now}={}){
  if(isIP(ip)!==4||!publicProbeIPv4(ip))throw Error('IP证书需要本机公网IPv4地址');
  await mkdir(directory,{recursive:true,mode:0o700});
  try{const info=ipCertificateInfo(await readFile(join(directory,'fullchain.pem')),await readFile(join(directory,'privkey.pem')),ip,clock());if(info.notAfter-clock()>72*3600000)return info;}catch{}
@@ -20,7 +21,7 @@ export async function issueIpCertificate({ip,directory='/etc/vps-panel/certs/ip'
  let listening=false;
  try{
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'0.0.0.0',()=>{listening=true;resolve();});});
-  await firewall?.allowPort(port,'tcp','vps-panel-ip-certificate');
+  await firewall?.allowPort(port,'tcp',componentValue('vps-panel-ip-certificate'));
   const imported=await acmeLoader(),acme=imported.default||imported;
   let accountKey;try{accountKey=await readFile(join(directory,'account.key'));}catch(e){if(e.code!=='ENOENT')throw e;accountKey=await acme.crypto.createPrivateKey();await atomicWrite(join(directory,'account.key'),accountKey);}
   const client=new acme.Client({directoryUrl:acme.directory.letsencrypt.production,accountKey,backoffAttempts:15,backoffMin:2000,backoffMax:10000});
@@ -37,9 +38,9 @@ export async function issueIpCertificate({ip,directory='/etc/vps-panel/certs/ip'
   const cert=await client.getCertificate(await client.finalizeOrder(order,csr)),info=ipCertificateInfo(cert,key,ip,clock());
   await atomicWrite(join(directory,'privkey.pem'),key);await atomicWrite(join(directory,'fullchain.pem'),cert);await atomicWrite(join(directory,'status.json'),JSON.stringify({...info,issuedAt:clock()}));return info;
  }catch(e){if(e.code==='EADDRINUSE')throw Error('IP证书验证需要TCP 80端口，但该端口已被占用；未关闭其他服务');throw Error('受信任IP证书申请失败，请确认服务商放行TCP 80、服务器可访问签发机构，并检查系统时间。原因：'+String(e.message).slice(0,500));}
- finally{tokens.clear();if(listening)await new Promise(resolve=>server.close(resolve));await firewall?.removeOwned(['vps-panel-ip-certificate']);}
+ finally{tokens.clear();if(listening)await new Promise(resolve=>server.close(resolve));await firewall?.removeOwned([componentValue('vps-panel-ip-certificate')]);}
 }
-export async function installIpMaterial({ip,directory='/etc/vps-panel/certs',now=Date.now()}={}){
+export async function installIpMaterial({ip,directory=componentValue('/etc/vps-panel/certs'),now=Date.now()}={}){
  const source=join(directory,'ip'),cert=await readFile(join(source,'fullchain.pem')),key=await readFile(join(source,'privkey.pem'));const info=ipCertificateInfo(cert,key,ip,now);
  const generation='ip-live-'+randomBytes(10).toString('hex'),next=join(directory,generation);await mkdir(next,{mode:0o700});await atomicWrite(join(next,'fullchain.pem'),cert);await atomicWrite(join(next,'privkey.pem'),key);
  const link=join(directory,'ip-active.next');await unlink(link).catch(e=>{if(e.code!=='ENOENT')throw e;});await symlink(generation,link);await rename(link,join(directory,'ip-active'));

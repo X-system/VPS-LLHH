@@ -1,3 +1,4 @@
+import{componentValue}from'./component.mjs';
 import{readSecret}from'./deployment.mjs';
 
 export function diagnosticRedactor(store){
@@ -19,7 +20,7 @@ export function diagnosticRedactor(store){
 export async function diagnostics(store,request,target='all'){
  const redact=diagnosticRedactor(store),runtime=store.get('runtime'),settings=store.get('settings');
  const statuses=await request('status'),logs=await request('logs',{target});
- return{format:'vps-panel-diagnostics',version:1,at:store.clock(),serverName:settings.serverName,role:settings.role,runtime,
+ return{format:componentValue('vps-panel-diagnostics'),version:1,at:store.clock(),serverName:settings.serverName,role:settings.role,runtime,
   services:statuses.profiles,worker:store.get('worker-health'),telemetry:store.get('host-telemetry'),
   audit:store.db.prepare('SELECT at,event,detail FROM audit ORDER BY id DESC LIMIT 100').all().map(row=>({...row,detail:redact(row.detail)})),
   logs:redact(logs.text),notes:['敏感凭证和导入链接已做脱敏；分享前仍请检查主机IP、域名及自定义日志内容。']};

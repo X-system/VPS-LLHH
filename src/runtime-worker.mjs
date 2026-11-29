@@ -1,3 +1,5 @@
+import{controllerManaged}from'./controller-mode.mjs';
+import{createControllerNode}from'../apps/controller/src/node.mjs';
 import{observeIncident,repairNotice,manuallyStopped}from'./incidents.mjs';
 import{subscriptionSettings}from'./line-catalog.mjs';
 import{resolve}from'node:path';
@@ -16,7 +18,8 @@ import{observeUpdateNotices}from'./update-notices.mjs';
 import{execFile}from'node:child_process';
 import{promisify}from'node:util';
 
-export function createRuntimeWorker({store,request=agentRequest,collectHy2=readHy2,collectXray=readXray,kick=kickHy2}){
+export function createRuntimeWorker({store,request=agentRequest,collectHy2=readHy2,collectXray=readXray,kick=kickHy2,controllerTransport}){
+ const controller=createControllerNode({store,transport:controllerTransport});
  let busy=false;
  const decode=()=>{const encoded=store.get('relay-config');return encoded?JSON.parse(store.unseal(encoded)):null;};
  async function tick(){
@@ -38,6 +41,7 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
    const network=store.get('network-config');
    const hostConfig=network?JSON.parse(store.unseal(network)):{};
    try{await collectHost(store,{...hostConfig,directory:store.directory});}catch{store.set('telemetry-health',{at:store.clock(),ok:false});}
+   if(store.get('settings').role==='exit'){controller.applyPending();controller.acknowledge([]);}
    const runtime=store.get('runtime');
    const blocked=runtime?.maintenance||runtime?.emergencyStop||emergencyStop;
    if(typeof guardPresent==='boolean')observeIncident(store,'guard',{failed:guardPresent===false&&(!blocked&&Object.values(profiles).some(p=>p.active)||!!store.get('notification-incidents')?.guard&&!manuallyStopped(store,'guard')),type:'service.failed',line:'线路访问与出口保护',body:'线路访问与出口保护规则异常，程序正在检查保护状态。',recoveryType:blocked?'monitor.closed':'monitor.recovered',recoveryBody:blocked?'已主动停止线路，本次保护规则异常监控已结束。':'线路访问与出口保护规则已恢复。'});
@@ -45,6 +49,7 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
    if(certificate&&typeof certificate.ok==='boolean')observeIncident(store,'certificate',{failed:certificate.ok===false||certificate.notAfter>0&&certificate.notAfter<=store.clock()||!!store.get('notification-incidents')?.certificate&&!(certificate.notAfter>store.clock()),type:'certificate.failed',line:'域名证书自动续期',body:'域名证书申请或自动续期失败，请检查域名解析、DNS授权和证书日志。',recoveryBody:'域名证书已重新签发或续期成功，有效期检查通过。'});
    if(runtime?.maintenance||runtime?.emergencyStop){
     if(Object.values(profiles).some(item=>item.active)||runtime.emergencyStop&&!emergencyStop)await request(runtime.emergencyStop?'emergency-stop':'stop-all');
+    controller.applyPending();controller.acknowledge([]);
     store.set('worker-health',{at:store.clock(),ok:true});
     return;
    }
@@ -92,6 +97,7 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
     store.set('certificate-applied',certificate.fingerprint);
    }
 
+   controller.applyPending();
    const reconcile=createAccessReconciler({store,profiles:config.stats,adapter:{
     status:async stream=>profiles[stream],
     onlineIds:async stream=>(await collectHy2(config.stats[stream])).filter(item=>item.connections>0).map(item=>item.id),
@@ -99,8 +105,8 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
     stop:stream=>request('stop',{stream}),
     replaceTcp:async(stream,users)=>{profiles[stream]=await retryAgentBusy(()=>request('replace-tcp',{stream,users}));}
    }});
-   await reconcile();
-   evaluateUserAlerts(store);
+   const permissions=await reconcile();controller.acknowledge(permissions.results);
+   if(!controllerManaged(store))evaluateUserAlerts(store);
    const live=store.get('live-traffic')||{};
    const values=Object.values(live).flatMap(user=>Object.entries(user).filter(([stream,sample])=>profiles[stream]?.active&&store.clock()-sample.at<=20000&&store.get('collector-health.'+stream)?.ok).map(([,sample])=>sample));
    if(values.some(sample=>sample.up!==null)){
@@ -111,9 +117,9 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
    store.set('worker-health',{at:store.clock(),ok:true});
   }catch{
    store.set('worker-health',{at:store.clock(),ok:false});
-  }finally{busy=false;}
+  }finally{busy=false;void controller.sync();}
  }
- return{tick};
+ return{tick,close:()=>controller.wait()};
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  const store=await openStore({directory:resolve(process.env.VPS_DATA_DIR||'data')});
@@ -122,5 +128,5 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  await notify(['--ready']);
  for(const signal of['SIGTERM','SIGINT'])process.once(signal,()=>{stopping=true;});
  while(!stopping){await worker.tick();if(store.get('worker-health')?.ok)await notify(['WATCHDOG=1']);if(!stopping)await new Promise(resolve=>setTimeout(resolve,5000));}
- store.close();
+ await worker.close();store.close();
 }

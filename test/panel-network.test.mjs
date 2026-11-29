@@ -5,6 +5,7 @@ import{tmpdir}from'node:os';
 import{join}from'node:path';
 import{executeRebind}from'../src/rebind-panel.mjs';
 import{createPanelNetwork}from'../src/panel-network.mjs';
+import net from'node:net';
 
 async function fixture(t){
  const root=await mkdtemp(join(tmpdir(),'vps-panel-network-'));t.after(()=>rm(root,{recursive:true,force:true}));
@@ -12,10 +13,19 @@ async function fixture(t){
  await writeFile(join(root,'web.env'),'VPS_HOST=0.0.0.0\nVPS_PORT=18443\nVPS_ORIGIN=https://192.0.2.1:18443\n');
  let state={role:'relay',emergencyStop:true};await writeFile(join(root,'system.json'),JSON.stringify(state));
  const calls=[],firewall={allowPort:async(...args)=>calls.push(['allow',...args]),removeOwned:async(...args)=>calls.push(['remove',...args])};
- const options={directory:root,getState:async()=>state,saveState:async value=>{state=value;await writeFile(join(root,'system.json'),JSON.stringify(value));},certificates:{status:async()=>({})},firewall,
+ const options={directory:root,getState:async()=>state,saveState:async value=>{state=value;await writeFile(join(root,'system.json'),JSON.stringify(value));},certificates:{status:async()=>({})},firewall,probe:async()=>{},
   begin:()=>writeFile(join(root,'maintenance.lock'),'test'),release:()=>rm(join(root,'maintenance.lock'))};
  return{root,calls,firewall,options};
 }
+
+test('真实端口已被占用时保留现有管理连接和配置',async t=>{
+ const f=await fixture(t),listener=net.createServer();
+ await new Promise(resolve=>listener.listen(0,'0.0.0.0',resolve));
+ t.after(()=>new Promise(resolve=>listener.close(resolve)));
+ const before=await readFile(join(f.root,'web.env'),'utf8');
+ await assert.rejects(createPanelNetwork({...f.options,probe:undefined}).configure({port:listener.address().port,useDomainCertificate:false}),/占用|绑定/);
+ assert.equal(await readFile(join(f.root,'web.env'),'utf8'),before);assert.deepEqual(f.calls,[]);
+});
 
 test('新管理连接通过自检后保留新端口；通知失败不回退健康连接',async t=>{
  const f=await fixture(t);const panel=createPanelNetwork({...f.options,schedule:async()=>{}});

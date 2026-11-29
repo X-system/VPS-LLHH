@@ -1,3 +1,8 @@
+import{createControllerHost}from'../apps/controller/src/host.mjs';
+import{createControllerService}from'../apps/controller/src/service.mjs';
+import{createControllerNode}from'../apps/controller/src/node.mjs';
+import{controllerPath,controllerReportPath}from'../apps/controller/src/transport.mjs';
+import{controllerManaged}from'./controller-mode.mjs';
 import{createManagementServer}from'./management-server.mjs';
 import{createPairingChannel}from'./pairing-channel.mjs';
 import{savePeerOrder}from'./peer-order.mjs';
@@ -43,11 +48,13 @@ import{connectionStates}from'./line-state.mjs';
 import{notificationSettingsView,saveNotificationProfile,setNotificationEnabled,notificationTestMessage}from'./alert-settings.mjs';
 
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
-const assets = new Map([['', ['index.html','text/html; charset=utf-8']],...['app.js','ui-alert-settings.mjs','ui-updates.mjs','presence.mjs','ui-kit.mjs','ui-help.mjs','ui-pages.mjs','ui-peer-order.mjs','ui-config.mjs','ui-mobile.mjs','ui-monitor.mjs','ui-feedback.mjs','ui-health.mjs','ui-user-details.mjs','ui-first-user.mjs','ui-request.mjs','ui-onboarding.mjs','ui-pairing.mjs','ui-service-settings.mjs'].map(name=>[name,[name,'text/javascript; charset=utf-8']]),...['style.css','ui-style.css','ui-mobile.css','ui-monitor.css','ui-feedback.css','ui-health.css'].map(name=>[name,[name,'text/css; charset=utf-8']]),['login-background.png',['login-background.png','image/png']]]);
+const assets = new Map([['', ['index.html','text/html; charset=utf-8']],...['app.js','ui-controller-link.mjs','ui-alert-settings.mjs','ui-updates.mjs','presence.mjs','ui-kit.mjs','ui-help.mjs','ui-pages.mjs','ui-peer-order.mjs','ui-config.mjs','ui-mobile.mjs','ui-monitor.mjs','ui-feedback.mjs','ui-health.mjs','ui-user-details.mjs','ui-first-user.mjs','ui-request.mjs','ui-onboarding.mjs','ui-pairing.mjs','ui-service-settings.mjs'].map(name=>[name,[name,'text/javascript; charset=utf-8']]),...['style.css','ui-style.css','ui-mobile.css','ui-monitor.css','ui-feedback.css','ui-health.css'].map(name=>[name,[name,'text/css; charset=utf-8']]),['login-background.png',['login-background.png','image/png']]]);
 const DAY = 86400_000;
-const appVersion=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
+const controllerVersion=JSON.parse(readFileSync(new URL('../apps/controller/package.json',import.meta.url),'utf8')).version;
+const nodeVersion=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
 
 export async function createApp(options = {}) {
+  const appVersion=options.controller?controllerVersion:nodeVersion;
   const configuredOrigins=new Map();
   for(const value of [options.origin,...(options.allowedOrigins||[])].filter(Boolean)){
     const parsed=new URL(value);
@@ -70,6 +77,8 @@ export async function createApp(options = {}) {
     return new URL(protocol+'//'+req.headers.host).origin;
   }
   const store = await openStore({ directory: options.directory || resolve('data'), password: options.password, clock: options.clock || Date.now });
+  if(!options.controller&&store.get('settings').role==='controller'){store.close();throw new Error('此目录是总控数据，请使用总控程序启动');}
+  if(options.controller){if(store.get('settings').role!=='controller'&&(store.get('onboarded')||store.get('relay-config')||store.get('network-config')||store.db.prepare('SELECT COUNT(*) n FROM users').get().n>0)){store.close();throw new Error('已有中转或出口配置，不能作为总控目录使用');}store.set('settings',{...store.get('settings'),role:'controller',uiVersion:2});}
   const loginLimiter = new RateLimiter({ clock: store.clock });
   const loginProtection=createLoginProtection(store);
   const subscriptionLimiter=new RateLimiter({max:30,window:60000,capacity:1024,clock:store.clock});
@@ -79,9 +88,11 @@ export async function createApp(options = {}) {
   let pendingLogins = 0;
   const tls = options.tls;
   const systemRequest=options.systemRequest;
+  const controller=options.controller?createControllerService({store,origin:options.origin,tls,transport:options.controllerTransport,allowLocal:!!options.allowLocalController}):null;
+  const controllerNode=controller?null:createControllerNode({stop:systemRequest?()=>serviceAction(store,{action:'stop-all'},systemRequest):undefined,store,origin:options.origin,tls,transport:options.controllerTransport,allowLocal:!!options.allowLocalController});
   if(options.onboarding===true&&!store.get('onboarded')&&!store.get('onboarding')){store.set('onboarding',{version:2,step:'account',completed:[],draft:{}});store.set('settings',{...store.get('settings'),uiVersion:2});}
   const onboarding=createOnboarding({store,request:systemRequest,fetchImpl:options.fetchImpl,allowLocalBark:!!options.allowLocalBark,resolve:options.resolveDomain});
-  const pairingMux=!!(options.production&&systemRequest||options.pairingCertificateProvider);
+  const pairingMux=!options.controller&&!!(options.production&&systemRequest||options.pairingCertificateProvider);
   const pairingChannel=createPairingChannel({origin:options.origin,tls,material:pairingMux?options.pairingCertificateProvider||(()=>systemRequest('pairing-certificate')):undefined,enable:material=>server.addPairingCertificate(material),inspect:()=>systemRequest('inspect'),resolveDomain:options.pairingResolveDomain,allowLocal:!!options.allowLocalPairing});
   const pairing=createPairing({store,channel:pairingChannel,request:systemRequest,origin:options.origin,tls,transport:options.pairingTransport,fetchImpl:options.fetchImpl,allowLocal:!!options.allowLocalPairing,applyServices:options=>onboarding.apply({},options)});
   const pairingLimiter=new RateLimiter({max:60,window:60000,capacity:1024,clock:store.clock});
@@ -112,7 +123,7 @@ export async function createApp(options = {}) {
   }
   function metadata() {
     const config = store.get('settings');
-    return { transport:{secure:!!tls,httpFallback:!!options.httpFallback,ipCertificate:store.get('ip-certificate-status')||null},version:appVersion,serverName: config.serverName, role: config.role, setupComplete: !!store.get('onboarded'),onboarding:{active:onboarding.view().active},uiVersion:config.uiVersion||1,systemChangesEnabled:!!systemRequest,appearance:appearanceView(store) };
+    return { transport:{secure:!!tls,httpFallback:!!options.httpFallback,ipCertificate:store.get('ip-certificate-status')||null},version:appVersion,product:controller?'controller':'node',management:controllerNode?.view()||null,serverName: config.serverName, role: config.role, setupComplete: !!store.get('onboarded'),onboarding:{active:onboarding.view().active},uiVersion:config.uiVersion||1,systemChangesEnabled:!!systemRequest,appearance:appearanceView(store) };
   }
   let updateStatusCache=null,updateStatusAt=0,updateStatusPending=null;
   async function updateView(){if(!systemRequest)return null;if(Date.now()-updateStatusAt<500)return updateStatusCache;if(updateStatusPending)return updateStatusPending;updateStatusPending=systemRequest('update-status').then(value=>{updateStatusCache=value;updateStatusAt=Date.now();return value;}).catch(()=>null).finally(()=>{updateStatusPending=null;});return updateStatusPending;}
@@ -133,6 +144,14 @@ export async function createApp(options = {}) {
       const pathname = String(req.url || '').split('?')[0];
       const auxiliaryTls=pairingMux&&req.socket.encrypted&&(!tls||!configuredOrigins.has(req.headers.host));
       if(pairingMux&&((tls&&!req.socket.encrypted)||auxiliaryTls)&&pathname!==pairingPath)return json(res,404,{error:'Not found'});
+      if(pathname===controllerPath||pathname===controllerReportPath){
+        if(req.method!=='POST'||options.origin&&!requestOrigin(req)||!pairingLimiter.allow(req.socket.remoteAddress))return json(res,404,{error:'Not found'});
+        const match=/^Bearer ([A-Za-z0-9_-]{32,128})$/.exec(req.headers.authorization||'');if(!match)return json(res,404,{error:'Not found'});
+        const input=await body(req,1024*1024);
+        if(controller&&pathname===controllerReportPath){const phase=(await updateView())?.job?.step;if(['installing','checking'].includes(phase))return json(res,503,{error:'总控正在完成升级自检，请保留报告稍后重试'});return json(res,200,controller.model.report(input.nodeId,match[1],input));}
+        if(controllerNode&&pathname===controllerPath)return json(res,200,await controllerNode.machine(match[1],input));
+        return json(res,404,{error:'Not found'});
+      }
       if(pathname===pairingPath){
         if(req.method!=='POST'||options.origin&&!requestOrigin(req)&&!pairingChannel.accepts(req)||!pairingLimiter.allow(req.socket.remoteAddress))return json(res,404,{error:'Not found'});
         const match=/^Bearer ([A-Za-z0-9_-]{32,128})$/.exec(req.headers.authorization||'');if(!match)return json(res,404,{error:'Not found'});
@@ -149,7 +168,7 @@ export async function createApp(options = {}) {
       if(req.method==='GET'&&subscriptionMatch){
         if(options.origin&&!requestOrigin(req))return json(res,404,{error:'Not found'});
         if(!subscriptionLimiter.allow(req.socket.remoteAddress))return json(res,429,{error:'请求过于频繁'});
-        const result=subscription(store,subscriptionMatch[1]);if(!result)return json(res,404,{error:'Not found'});
+        const result=controller?controller.model.resolveSubscription(subscriptionMatch[1]):controllerManaged(store)?null:subscription(store,subscriptionMatch[1]);if(!result)return json(res,404,{error:'Not found'});
         res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','subscription-userinfo':result.userinfo,'profile-title':'base64:'+Buffer.from(result.title).toString('base64'),'Content-Disposition':"attachment; filename=subscription.txt; filename*=UTF-8''"+encodeURIComponent(result.title+'.txt').replace(/[!'()*]/g,char=>'%'+char.charCodeAt(0).toString(16).toUpperCase())});return res.end(result.body);
       }
       // Deliberately do not normalize or redirect malformed/escaped paths.
@@ -172,9 +191,10 @@ export async function createApp(options = {}) {
       }
       if (req.method === 'GET' && assets.has(suffix)) {
         const [file, type] = assets.get(suffix);
-        const data = readFileSync(join(publicDirectory,file));
+        const data = readFileSync(controller&&file==='index.html'?new URL('../apps/controller/public/index.html',import.meta.url):join(publicDirectory,file));
         res.writeHead(200,{'Content-Type':type,'Content-Length':data.length}); return res.end(data);
       }
+      if(controller&&req.method==='GET'&&['controller.js','controller.css','backup-ui.js','maintenance-ui.js','access-ui.js','alerts-ui.js','updates-ui.js'].includes(suffix)){const data=readFileSync(new URL('../apps/controller/public/'+suffix,import.meta.url));res.writeHead(200,{'Content-Type':suffix.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8'});return res.end(data);}
       if (req.method === 'GET' && suffix === 'api/meta') return json(res,200,metadata());
       if(req.method==='POST'&&suffix==='api/bootstrap'){
         if(!loginLimiter.allow(req.socket.remoteAddress))throw new HttpError(429,'请求过于频繁，请稍后再试');
@@ -208,6 +228,17 @@ export async function createApp(options = {}) {
       if (!session) throw new HttpError(401,'请先登录');
       if (!['GET','HEAD'].includes(req.method) && req.headers['x-csrf-token'] !== session.csrf) throw new HttpError(403,'操作验证失败，请刷新后重试');
       if (req.method === 'GET' && suffix === 'api/session') return json(res,200,{ csrf:session.csrf,...metadata(),username:store.db.prepare('SELECT username FROM admin WHERE id=1').get().username });
+      if(controller){
+        const shared=new Set(['api/onboarding','api/logout','api/entrance/rotate','api/settings','api/appearance','api/account','api/bark','api/bark/test','api/notification-settings','api/notification-settings/test','api/notification-settings/preview','api/notification-control','api/notification-test','api/alerts','api/tcp-acceleration','api/controller-system/logs','api/certificate','api/panel-network','api/updates','api/updates/logs']);
+        if(suffix.startsWith('api/controller/')){if(!store.get('onboarded'))throw new HttpError(409,'请先完成总控首次设置');return json(res,200,await controller.api(suffix.slice(15),req.method,['GET','HEAD'].includes(req.method)?null:await body(req,12*1024*1024),origin));}
+        if(!shared.has(suffix))throw new HttpError(404,'总控不提供该节点操作');
+      }
+      if(controller&&suffix==='api/controller-system/logs'&&req.method==='GET'){if(!systemRequest)throw new HttpError(501,'此实例未连接Linux系统管理器');return json(res,200,await systemRequest('logs',{target:'tcp-apply'}));}
+      if(controllerNode&&suffix==='api/controller-link'){
+        if(req.method==='GET')return json(res,200,controllerNode.view());
+        if(req.method==='POST'){const input=await body(req);if(input.action==='detach'){if(input.confirmed!==true)throw new HttpError(409,'解除总控管理会停止业务线路，请确认');return json(res,200,await controllerNode.detach());}return json(res,200,controllerNode.invite());}
+      }
+      if(controllerManaged(store)&&/^api\/(users(?:\/|$)|user-setup$|role$|backup\/)/.test(suffix))throw new HttpError(409,'此服务器的用户和订阅由总控管理，请前往总控操作');
       const mandatory=requiredUpdate(await updateView());
       if(mandatory&&!['api/updates','api/updates/logs','api/logout'].includes(suffix))return json(res,423,{error:'发现紧急安全更新，请先完成更新',mandatoryUpdate:true,update:mandatory});
       if(suffix==='api/onboarding'){
@@ -261,7 +292,7 @@ export async function createApp(options = {}) {
         return json(res,200,{ ok:true, loginRequired:true });
       }
       if (req.method === 'GET' && suffix === 'api/overview') {
-        const users = userRows();
+        const users = controllerManaged(store)?[]:userRows();
         const status=store.get('service-status'),fresh=status&&store.clock()-status.at<=20000;
         return json(res,200,{ ...metadata(), runtime:store.get('runtime'), users:users.length, activeUsers:users.some(user=>user.online!==null)?users.filter(user=>user.online).length:null,
           traffic:store.db.prepare('SELECT COALESCE(SUM(up+down),0) AS total FROM line_periods').get().total, speedUp:users.some(user=>user.speedUp!==null)?users.reduce((sum,user)=>sum+(user.speedUp||0),0):null,speedDown:users.some(user=>user.speedDown!==null)?users.reduce((sum,user)=>sum+(user.speedDown||0),0):null,
@@ -356,7 +387,7 @@ export async function createApp(options = {}) {
           if(mandatory&&!['check','update'].includes(data.action))return json(res,423,{error:'紧急安全更新不能跳过或预约',mandatoryUpdate:true,update:mandatory});
           const result=await systemRequest(data.action==='check'?'update-status':data.action==='update'?'update-start':data.action==='reserve'?'update-reserve':data.action==='cancel'?'update-cancel':'update-rollback',{check:true,confirmed:data.confirmed,at:data.at});
           updateStatusAt=0;if(data.action==='update')updateStatusCache={job:{step:'queued'}};
-          if(data.action==='check')requiredUpdate(result);else if(data.action==='update')emitUpdateNotice(store,'upcoming',result.at||Date.now(),{version:result.version||'',detail:'更新即将开始，线路会短暂暂停。'});else if(data.action==='reserve')emitUpdateNotice(store,'upcoming',data.at+':'+result.version,{version:result.version||'',at:data.at});
+          if(data.action==='check')requiredUpdate(result);else if(data.action==='update')emitUpdateNotice(store,'upcoming',result.at||Date.now(),{version:result.version||'',detail:controller?'总控即将短暂重启，较长的通信中断可能使受控节点暂停用户访问。':'更新即将开始，线路会短暂暂停。'});else if(data.action==='reserve')emitUpdateNotice(store,'upcoming',data.at+':'+result.version,{version:result.version||'',at:data.at});
           store.audit('执行面板更新操作',{action:data.action});return json(res,data.action==='check'?200:202,result);
         }
       }
@@ -492,8 +523,10 @@ export async function createApp(options = {}) {
     onboarding.syncCertificate().catch(()=>{});if(pairingMux)void pairingChannel.refresh();
     flushEvents();
   },30000);
+  const controllerHost=controller?createControllerHost({store,request:systemRequest,enabled:options.production===true&&process.platform==='linux'&&!!systemRequest}):null;void controllerHost?.tick();
+  const controllerTick=()=>{if(!controller)return;try{void controller.repair().catch(()=>{});}catch{store.set('worker-health',{at:store.clock(),ok:false});}};const controllerTimer=controller?setInterval(controllerTick,5000):null;controllerTimer?.unref();controllerTick();
   timer.unref();const history=createHistorySampler(store);const health=createNodeHealth({store,request:systemRequest,enabled:options.healthEnabled??(options.production===true&&!!systemRequest),...options.healthOptions});
-  return { server,store,maintenance,history,health,onboarding,pairing, async close() { clearInterval(timer);history.close();await health.close(); await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve())); await pairingChannel.wait();while(dispatching)await new Promise(resolve=>setTimeout(resolve,20));await onboarding.wait();store.close(); } };
+  return { server,store,maintenance,history,health,onboarding,pairing,controller,controllerNode, async close() { clearInterval(timer);if(controllerTimer)clearInterval(controllerTimer);history.close();await controllerHost?.close();await health.close(); await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve())); await pairingChannel.wait();while(dispatching)await new Promise(resolve=>setTimeout(resolve,20));await onboarding.wait();await controller?.wait();store.close(); } };
 }
 
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {

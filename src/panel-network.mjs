@@ -1,3 +1,4 @@
+import{componentValue}from'./component.mjs';
 import{readFile,mkdir,copyFile,symlink,rename,unlink}from'node:fs/promises';
 import{join}from'node:path';
 import{randomBytes}from'node:crypto';
@@ -9,7 +10,7 @@ import{isIP}from'node:net';
 import{networkInterfaces}from'node:os';
 
 export function parseWebEnvironment(text){return Object.fromEntries(text.split('\n').filter(line=>/^[A-Z_]+=/.test(line)).map(line=>{const at=line.indexOf('=');return[line.slice(0,at),line.slice(at+1)];}));}
-export function createPanelNetwork({directory='/etc/vps-panel',getState,saveState,certificates,schedule,firewall,resolveDomain=resolve4,interfaces=networkInterfaces,begin=async()=>{},release=async()=>{}}){
+export function createPanelNetwork({directory=componentValue('/etc/vps-panel'),getState,saveState,certificates,schedule,firewall,probe=probeBindings,resolveDomain=resolve4,interfaces=networkInterfaces,begin=async()=>{},release=async()=>{}}){
  async function status(){
   const env=parseWebEnvironment(await readFile(join(directory,'web.env'),'utf8')),state=await getState(),cert=await certificates.status();
   return{port:Number(env.VPS_PORT),origin:env.VPS_ORIGIN,allowedOrigins:env.VPS_ALLOWED_ORIGINS?env.VPS_ALLOWED_ORIGINS.split(','):[env.VPS_ORIGIN],ipAccess:env.VPS_ALLOW_IP_ACCESS!=='0',useDomainCertificate:!!state.panelUseAcme,availableDomain:cert.certificateStaging===false?cert.certificateDomain:null};
@@ -29,7 +30,7 @@ export function createPanelNetwork({directory='/etc/vps-panel',getState,saveStat
    const initialHost=new URL(state.initialOrigin||env.VPS_ORIGIN).hostname,addresses=new Set([state.relay?.publicIPv4,...(isIP(initialHost)===4?[initialHost]:[]),...Object.values(interfaces()).flat().filter(row=>row&&!row.internal&&row.family==='IPv4').map(row=>row.address)].filter(Boolean));
    if(!Array.isArray(records)||!records.some(address=>addresses.has(address)))throw new Error('域名A记录尚未指向本机，不能关闭IP访问');
   }
-  if(input.port!==Number(env.VPS_PORT))await probeBindings([{port:input.port,protocol:'tcp',host:env.VPS_HOST}]);
+  if(input.port!==Number(env.VPS_PORT))await probe([{port:input.port,protocol:'tcp',host:env.VPS_HOST}]);
   const initialOrigin=state.initialOrigin||env.VPS_ORIGIN,origin=new URL(useDomainCertificate?'https://'+cert.certificateDomain:initialOrigin);origin.port=String(input.port);
   const id='panel-backup-'+randomBytes(10).toString('hex'),backup=join(directory,id);await mkdir(backup,{mode:0o700});
   await atomicWrite(join(backup,'web.env'),oldText);
@@ -38,7 +39,7 @@ export function createPanelNetwork({directory='/etc/vps-panel',getState,saveStat
   let acquired=false;
   try{
   await begin();acquired=true;
-  if(env.VPS_HOST==='0.0.0.0'&&firewall)await firewall.allowPort(input.port,'tcp','vps-panel-web');
+  if(env.VPS_HOST==='0.0.0.0'&&firewall)await firewall.allowPort(input.port,'tcp',componentValue('vps-panel-web'));
   const initial=join(directory,'certs','panel-initial');
   if(!state.initialOrigin){await mkdir(initial,{recursive:true,mode:0o700});for(const name of['panel-fullchain.pem','panel-privkey.pem'])await copyFile(join(directory,'certs',name),join(initial,name));}
   for(const[name,target]of[['panel-fullchain.pem','current/fullchain.pem'],['panel-privkey.pem','current/privkey.pem']]){
@@ -48,13 +49,13 @@ export function createPanelNetwork({directory='/etc/vps-panel',getState,saveStat
   }
   const initialAddress=new URL(initialOrigin);initialAddress.protocol=origin.protocol;initialAddress.port=String(input.port);
   const next={...env,VPS_PORT:String(input.port),VPS_ORIGIN:origin.origin,VPS_ALLOW_IP_ACCESS:ipAccess?'1':'0',VPS_ALLOWED_ORIGINS:[...new Set([origin.origin,...(ipAccess?[initialAddress.origin]:[])])].join(',')};
-  if(origin.protocol==='https:'){next.VPS_HTTP_FALLBACK='0';next.VPS_TLS_CERT='/run/credentials/vps-panel-web.service/fullchain.pem';next.VPS_TLS_KEY='/run/credentials/vps-panel-web.service/privkey.pem';}
+  if(origin.protocol==='https:'){next.VPS_HTTP_FALLBACK='0';next.VPS_TLS_CERT=componentValue('/run/credentials/vps-panel-web.service/fullchain.pem');next.VPS_TLS_KEY=componentValue('/run/credentials/vps-panel-web.service/privkey.pem');}
   await atomicWrite(envFile,Object.entries(next).map(([key,value])=>key+'='+value).join('\n')+'\n');
   await saveState({...state,initialOrigin,panelUseAcme:useDomainCertificate,panelIpAccess:ipAccess,panelCertificateFingerprint:useDomainCertificate?cert.fingerprint:null});
   await atomicWrite(join(directory,'panel-rebind-request.json'),JSON.stringify({backup:id,origin:origin.origin}));
   await schedule();return{accepted:true,origin:origin.origin,port:input.port,ipAccess};
   }catch(error){
-   if(acquired){try{await atomicWrite(envFile,oldText);for(const name of['panel-fullchain.pem','panel-privkey.pem'])await atomicWrite(join(directory,'certs',name),await readFile(join(backup,name)));await saveState(state);if(firewall)await firewall.removeOwned(['vps-panel-web'],{keepPorts:env.VPS_HOST==='0.0.0.0'?[Number(env.VPS_PORT)]:[]});}finally{await release();}}
+   if(acquired){try{await atomicWrite(envFile,oldText);for(const name of['panel-fullchain.pem','panel-privkey.pem'])await atomicWrite(join(directory,'certs',name),await readFile(join(backup,name)));await saveState(state);if(firewall)await firewall.removeOwned([componentValue('vps-panel-web')],{keepPorts:env.VPS_HOST==='0.0.0.0'?[Number(env.VPS_PORT)]:[]});}finally{await release();}}
    throw error;
   }
  }

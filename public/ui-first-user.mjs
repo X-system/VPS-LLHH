@@ -1,6 +1,6 @@
 import{openUserDetails}from'./ui-user-details.mjs';
 export async function firstUserGuide(ctx){
- if(ctx.state.meta.role!=='relay'||!ctx.state.meta.setupComplete||ctx.state.firstUserPrompt||ctx.state.firstUserChecking||document.querySelector('dialog[open]'))return;
+ if(ctx.state.meta.management?.mode==='controller'||ctx.state.meta.role!=='relay'||!ctx.state.meta.setupComplete||ctx.state.firstUserPrompt||ctx.state.firstUserChecking||document.querySelector('dialog[open]'))return;
  ctx.state.firstUserChecking=true;
  try{
   const status=await ctx.api('user-setup'),label=document.querySelector('.server-identity small');

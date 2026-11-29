@@ -1,0 +1,2 @@
+import test from'node:test';import assert from'node:assert/strict';import{execFile}from'node:child_process';import{promisify}from'node:util';
+test('SSH阶段提示和进度动画在真实终端中结束并显示完成，不遗留后台任务',{skip:process.platform!=='linux'},async()=>{const r=await promisify(execFile)('python3',['test/ssh-progress-fixture.py'],{timeout:12000});assert.deepEqual(JSON.parse(r.stdout),{stageProgress:true,completion:true,animation:true});});

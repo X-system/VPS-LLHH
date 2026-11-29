@@ -1,8 +1,14 @@
 name: Build public installer
 on:
   push:
-    branches: [main]
+    branches: [main, 'controller/**']
   workflow_dispatch:
+    inputs:
+      component:
+        description: 发布组件（节点同时发布中转与出口，总控单独发布）
+        type: choice
+        default: node
+        options: [node, controller]
 permissions:
   contents: write
 concurrency:
@@ -11,6 +17,8 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-24.04
+    env:
+      LLHH_RELEASE_COMPONENT: ${{ inputs.component || (startsWith(github.ref_name, 'controller/') && 'controller' || 'node') }}
     steps:
       - name: Read the exact public commit
         shell: bash
@@ -48,11 +56,11 @@ jobs:
           raise SystemExit(subprocess.call(['node','--test',*tests]))
           PY
       - name: Build source-only package
-        run: python3 scripts/build_release.py
+        run: python3 scripts/build_release.py --component "$LLHH_RELEASE_COMPONENT"
       - name: Publish versioned installer and package
         env:
           GH_RELEASE_TOKEN: ${{ github.token }}
-          LLHH_ROLLING_INSTALLER: "1"
+          LLHH_ROLLING_INSTALLER: ${{ env.LLHH_RELEASE_COMPONENT == 'controller' && '0' || '1' }}
           LLHH_REFRESH_BOOTSTRAP: "1"
-          LLHH_REPLACE_TEST_RELEASE: "v0.3.3-test2"
+          LLHH_REPLACE_TEST_RELEASE: ${{ env.LLHH_RELEASE_COMPONENT == 'controller' && 'v0.1.0-test1' || 'v0.3.3-test2' }}
         run: python3 scripts/publish_release.py

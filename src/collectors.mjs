@@ -1,3 +1,4 @@
+import{componentValue}from'./component.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { port as validatePort } from './core-config.mjs';
@@ -40,7 +41,7 @@ export async function kickHy2({port,secret},ids,{fetchImpl=fetch}={}){
   const response=await fetchImpl(`http://127.0.0.1:${port}/kick`,{method:'POST',headers:{Authorization:secret,'Content-Type':'application/json'},body:JSON.stringify(ids),redirect:'error',signal:AbortSignal.timeout(3000)});
   if(!response.ok)throw new Error('Hy2未完成连接撤销');return{ok:true};
 }
-export async function readXray({port,binary='/usr/local/lib/vps-panel/xray',ids=[]},{runner=execute}={}){
+export async function readXray({port,binary=componentValue('/usr/local/lib/vps-panel/xray'),ids=[]},{runner=execute}={}){
   validatePort(port);const options={timeout:5000,maxBuffer:4*1024*1024,windowsHide:true};
   const[result,online]=await Promise.all([
     runner(binary,['api','statsquery',`--server=127.0.0.1:${port}`,'-pattern','user>>>'],options),

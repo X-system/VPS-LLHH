@@ -1,9 +1,10 @@
+import{componentValue}from'./component.mjs';
 import{execFile}from'node:child_process';
 import{promisify}from'node:util';
 import{port,interfaceName}from'./core-config.mjs';
 
 const execute=promisify(execFile);
-const ownedTags=new Set(['vps-panel-web','vps-panel-ip-certificate','vps-panel-wireguard','vps-panel-forward','vps-panel-vmess-att','vps-panel-vmess-direct','vps-panel-hy2-att','vps-panel-hy2-direct']);
+const ownedTags=new Set([componentValue('vps-panel-web'),componentValue('vps-panel-ip-certificate'),componentValue('vps-panel-wireguard'),componentValue('vps-panel-forward'),componentValue('vps-panel-vmess-att'),componentValue('vps-panel-vmess-direct'),componentValue('vps-panel-hy2-att'),componentValue('vps-panel-hy2-direct')]);
 export function addedRules(text){
  return text.split('\n').filter(line=>line.startsWith('ufw ')).map(line=>{
   const at=line.indexOf(' comment '),spec=(at<0?line.slice(4):line.slice(4,at)).trim(),comment=at<0?'':line.slice(at+9).trim();
@@ -27,8 +28,8 @@ export function createFirewall({runner=execute}={}){
    interfaceName(input);interfaceName(output);if(input!=='vps-wg'||input===output)throw new Error('只允许管理本程序的隧道转发');
    if(!await active())return{managed:false};
    const spec=`route allow in on ${input} out on ${output} from 10.76.0.0/24`;
-   const existing=addedRules((await call(['show','added'])).stdout).find(rule=>rule.spec===spec);if(existing)return{managed:existing.tag==='vps-panel-forward',existing:true};
-   await call(['route','allow','in','on',input,'out','on',output,'from','10.76.0.0/24','comment','vps-panel-forward']);return{managed:true};
+   const existing=addedRules((await call(['show','added'])).stdout).find(rule=>rule.spec===spec);if(existing)return{managed:existing.tag===componentValue('vps-panel-forward'),existing:true};
+   await call(['route','allow','in','on',input,'out','on',output,'from','10.76.0.0/24','comment',componentValue('vps-panel-forward')]);return{managed:true};
   },
   async removeOwned(tags=[...ownedTags],{keepPorts=[]}={}){
    if(!Array.isArray(tags)||tags.some(tag=>!ownedTags.has(tag)))throw new Error('防火墙标签错误');
@@ -38,7 +39,7 @@ export function createFirewall({runner=execute}={}){
    const rules=addedRules((await call(['show','added'])).stdout).filter(rule=>tags.includes(rule.tag));
    if(rules.length>100)throw new Error('本程序的防火墙规则数量异常，停止自动清理');
    for(const rule of rules){
-    if(rule.tag==='vps-panel-web'&&rule.args.length===2&&rule.args[0]==='allow'&&keepPorts.some(value=>rule.args[1]===value+'/tcp'))continue;
+    if(rule.tag===componentValue('vps-panel-web')&&rule.args.length===2&&rule.args[0]==='allow'&&keepPorts.some(value=>rule.args[1]===value+'/tcp'))continue;
     if(!rule.args.every(value=>/^[A-Za-z0-9_./,:-]+$/.test(value))||!(rule.args[0]==='allow'||rule.args[0]==='route'&&rule.args[1]==='allow'))throw new Error('本程序防火墙规则发生意外变更，停止清理');
     const args=rule.args[0]==='route'?['--force','route','delete',...rule.args.slice(1)]:['--force','delete',...rule.args];
     await call([...args,'comment',rule.tag]);

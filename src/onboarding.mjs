@@ -15,7 +15,7 @@ export function createOnboarding({store,request,fetchImpl=fetch,allowLocalBark=f
  let running=null,advancing=false,syncing=null;
  const read=()=>store.get('onboarding');
  const initial=read();if(initial?.job?.state==='running'){store.set('onboarding',{...initial,job:{...initial.job,state:'failed',message:'上次配置被中断，请重新检查并继续'}});store.set('runtime',{...store.get('runtime'),maintenance:true});}
- const steps=()=>[...(read()?.welcome?['welcome']:[]),...(store.get('settings').role==='exit'?['account','name','bark','pairing','review']:['account','name','protocols',...(read()?.draft?.protocols?.includes('hy2')?['certificate']:[]),'bark','pairing','review'])];
+ const steps=()=>[...(read()?.welcome?['welcome']:[]),...(store.get('settings').role==='controller'?['account','name','bark','review']:store.get('settings').role==='exit'?['account','name','bark','pairing','review']:['account','name','protocols',...(read()?.draft?.protocols?.includes('hy2')?['certificate']:[]),'bark','pairing','review'])];
  function view(){const state=read();if(!state)return{active:false};return{active:state.step!=='done',step:state.step,steps:steps(),completed:state.completed,draft:state.draft,accountConfigured:!!state.accountConfigured||state.completed.includes('account'),username:state.accountConfigured||state.completed.includes('account')?store.db.prepare('SELECT username FROM admin WHERE id=1').get().username:'',hasCertificateSettings:!!store.get('certificate-settings'),job:state.job||null,role:store.get('settings').role};}
  function move(state){const order=steps(),index=order.indexOf(state.step);store.set('onboarding',{...state,completed:[...new Set([...state.completed,state.step])],step:order[index+1]||'review',job:null});return view();}
  async function zone(domain,secret){
@@ -68,6 +68,7 @@ export function createOnboarding({store,request,fetchImpl=fetch,allowLocalBark=f
   if(state.step==='review'){
    if(input.confirmed!==true)throw new HttpError(409,'请确认完成配置并开启所选服务');
    if(state.draft.recovery&&input.releaseRecovery!==true)throw new HttpError(409,'恢复配置后，请明确确认解除恢复保护并启动服务');
+   if(store.get('settings').role==='controller'){store.transaction(()=>{store.set('onboarded',true);store.set('onboarding',{...state,step:'done',completed:[...state.completed,'review'],job:null});store.audit('完成总控首次设置');});return view();}
    if(!request)throw new HttpError(501,'此实例没有连接服务器管理器');
    const admitted=await request('inspect'),jobId=token();store.set('onboarding',{...state,job:{id:jobId,state:'running',phase:'检查服务器环境',releaseRecovery:state.draft.recovery&&input.releaseRecovery===true,started:store.clock(),automationToken:admitted.stopTokens?.automation??null}});
    running=complete(jobId).finally(()=>{running=null;});return view();

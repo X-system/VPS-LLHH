@@ -1,3 +1,4 @@
+import{componentValue}from'./component.mjs';
 import{isIP}from'node:net';
 import{readFileSync,existsSync}from'node:fs';
 import{resolve,join}from'node:path';
@@ -9,7 +10,7 @@ export function firstLoginAddress(origin,entrance,setupToken,{httpFallback=false
  url.pathname='/'+entrance+'/';url.search='';url.hash='setup='+setupToken;return url.href;
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- const directory=process.env.VPS_DATA_DIR||'/var/lib/vps-panel',path=join(directory,'.bootstrap.json');
+ const directory=process.env.VPS_DATA_DIR||componentValue('/var/lib/vps-panel'),path=join(directory,'.bootstrap.json');
  if(!existsSync(path)){console.log('继续使用原管理员账户登录。');}
  else{
   const bootstrap=JSON.parse(readFileSync(path)),db=new DatabaseSync(join(directory,'panel.sqlite'),{readOnly:true});

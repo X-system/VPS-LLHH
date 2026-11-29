@@ -1,3 +1,4 @@
+import{componentValue}from'./component.mjs';
 import http from'node:http';
 import{isIP}from'node:net';
 import https from'node:https';
@@ -31,7 +32,7 @@ export async function probeManagement({origin,port,ca,entrance,httpFallback=fals
   for(let attempt=0;attempt<attempts&&performance.now()<deadline;attempt++){
    try{
     const response=await request(`/${entrance}/api/meta`),value=response.status===200?JSON.parse(response.body):null;
-    if(typeof value?.serverName==='string'&&value.serverName.trim()&&['relay','exit'].includes(value.role)&&performance.now()<deadline){
+    if(typeof value?.serverName==='string'&&value.serverName.trim()&&['relay','exit','controller'].includes(value.role)&&performance.now()<deadline){
      const root=await request('/');if(root.status===404&&performance.now()<=deadline)return true;
     }
    }catch{}
@@ -41,9 +42,9 @@ export async function probeManagement({origin,port,ca,entrance,httpFallback=fals
  throw new Error('管理服务连接自检未通过');
 }
 export async function managementHealth({attempts=15,requestTimeout=15000,totalTimeout=180000}={}){
- const entries=(await readFile('/etc/vps-panel/web.env','utf8')).split('\n').filter(line=>/^[A-Z_]+=/.test(line)).map(line=>{const at=line.indexOf('=');return[line.slice(0,at),line.slice(at+1)];});
- const env=Object.fromEntries(entries),ca=[...tls.rootCertificates,await readFile('/etc/vps-panel/certs/panel-fullchain.pem','utf8')];
- const db=new DatabaseSync('/var/lib/vps-panel/panel.sqlite',{readOnly:true});let entrance;
+ const entries=(await readFile(componentValue('/etc/vps-panel/web.env'),'utf8')).split('\n').filter(line=>/^[A-Z_]+=/.test(line)).map(line=>{const at=line.indexOf('=');return[line.slice(0,at),line.slice(at+1)];});
+ const env=Object.fromEntries(entries),ca=[...tls.rootCertificates,await readFile(componentValue('/etc/vps-panel/certs/panel-fullchain.pem'),'utf8')];
+ const db=new DatabaseSync(componentValue('/var/lib/vps-panel/panel.sqlite'),{readOnly:true});let entrance;
  try{entrance=JSON.parse(db.prepare("SELECT value FROM config WHERE key='entrance'").get().value).value;}finally{db.close();}
  return probeManagement({origin:env.VPS_ORIGIN,port:Number(env.VPS_PORT),httpFallback:env.VPS_HTTP_FALLBACK==='1',ca,entrance,attempts,requestTimeout,totalTimeout});
 }

@@ -1,3 +1,4 @@
+import{componentValue}from'./component.mjs';
 import{readFile,statfs}from'node:fs/promises';
 import{cpus,totalmem,freemem}from'node:os';
 import{interfaceName}from'./core-config.mjs';
@@ -13,7 +14,7 @@ export function counterRate(prior,next,elapsed){
  if(!prior||!next||elapsed<=0||elapsed>60000||next.up<prior.up||next.down<prior.down)return{up:null,down:null};
  return{up:(next.up-prior.up)*1000/elapsed,down:(next.down-prior.down)*1000/elapsed};
 }
-export async function collectHost(store,{physicalInterface,wireguardInterface='vps-wg',directory='/var/lib/vps-panel',read=readFile,disk=statfs,cpu=cpus}={}){
+export async function collectHost(store,{physicalInterface,wireguardInterface='vps-wg',directory=componentValue('/var/lib/vps-panel'),read=readFile,disk=statfs,cpu=cpus}={}){
  const now=store.clock(),prior=store.get('host-counters');
  const times=cpu().reduce((sum,item)=>{for(const[key,value]of Object.entries(item.times)){sum.total+=value;if(key==='idle')sum.idle+=value;}return sum;},{total:0,idle:0});
  const net=await read('/proc/net/dev','utf8');const physical=physicalInterface?parseNetDev(net,physicalInterface):null,wg=parseNetDev(net,wireguardInterface);

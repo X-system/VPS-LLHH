@@ -74,3 +74,11 @@ test('明确导入的旧Hy2用户链接保留单密码，普通用户继续独�
  account.credentials=newCredentials();
  assert.ok(clientLinks(config,account)[0].url.includes(encodeURIComponent(account.id+':'+account.credentials.hy2)));
 });
+
+
+test('同机两套面板只放行各自管理端口，直出可访问，总控端口不影响ATT断线保护',()=>{
+ const config=fixture(),rules=buildFailClosed(config,{panelPort:18443,panelPorts:[18445,18443]});
+ assert.match(rules,/tcp dport \{ 18443, 18445 \} accept/);assert.equal((rules.match(/fib daddr type local/g)||[]).length,2);
+ assert.doesNotMatch(rules,/meta skuid (900|902) oifname "lo" fib daddr type local/);
+ assert.throws(()=>buildFailClosed(config,{panelPorts:[18002]}),/重叠/);
+});

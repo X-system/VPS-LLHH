@@ -23,10 +23,10 @@ test('不兼容的BBRX不执行安装；拒绝非法模式，任务不可并行'
 });
 test('切换失败恢复上次算法，第三方配置不覆盖',async()=>{
  const f=fixture({fail:true});await f.manager.execute('bbr');await assert.rejects(f.manager.execute('bbrx'));const s=await f.manager.status();assert.equal(s.mode,'bbr');assert.equal(s.effective,'bbr');assert.equal(s.job.state,'failed');
- const external=fixture();external.files.set('/etc/sysctl.d/99-vps-panel-tcp.conf','another tool');await assert.rejects(external.manager.execute('bbr'),/同名/);assert.equal(external.files.get('/etc/sysctl.d/99-vps-panel-tcp.conf'),'another tool');
+ const external=fixture();external.files.set('/etc/sysctl.d/99-llhh-host-tcp.conf','another tool');await assert.rejects(external.manager.execute('bbr'),/同名/);assert.equal(external.files.get('/etc/sysctl.d/99-llhh-host-tcp.conf'),'another tool');
 });
 test('重启恢复已选模式，中断任务按旧选择恢复而不是擅自启用新算法',async()=>{
  const f=fixture();await f.manager.execute('bbr');await f.manager.configure('bbrx');f.values['net.ipv4.tcp_congestion_control']='cubic';await f.manager.execute('off',{boot:true});const s=await f.manager.status();assert.equal(s.mode,'bbr');assert.equal(s.effective,'bbr');assert.equal(s.job.state,'failed');
 });
 
-test('关闭明确退出原有BBR，卸载则恢复启用前的BBR与队列',async()=>{const f=fixture();f.values['net.ipv4.tcp_congestion_control']='bbr';await f.manager.execute('bbrx');await f.manager.execute('off');assert.equal((await f.manager.status()).effective,'cubic');await f.manager.restore();assert.equal(f.values['net.ipv4.tcp_congestion_control'],'bbr');assert.equal(f.files.has('/etc/sysctl.d/99-vps-panel-tcp.conf'),false);});
+test('关闭明确退出原有BBR，卸载则恢复启用前的BBR与队列',async()=>{const f=fixture();f.values['net.ipv4.tcp_congestion_control']='bbr';await f.manager.execute('bbrx');await f.manager.execute('off');assert.equal((await f.manager.status()).effective,'cubic');await f.manager.restore();assert.equal(f.values['net.ipv4.tcp_congestion_control'],'bbr');assert.equal(f.files.has('/etc/sysctl.d/99-llhh-host-tcp.conf'),false);});

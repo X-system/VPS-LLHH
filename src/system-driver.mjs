@@ -1,3 +1,4 @@
+import{componentValue,layout}from'./component.mjs';
 import{execFile}from'node:child_process';
 import{promisify}from'node:util';
 import{mkdir,readFile,writeFile,rename,lstat,unlink}from'node:fs/promises';
@@ -9,6 +10,7 @@ import{publicProbeIPv4}from'./node-health.mjs';
 import{buildRelayConfigs,buildFailClosed,validateRelay}from'./core-config.mjs';
 import{validateNetwork,wgConfig,exitRules,routePlan,wgPublic,ownsRouteRule}from'./network.mjs';
 import{streams}from'./access.mjs';
+import{agentRequest}from'./agent-client.mjs';
 import{user as validateUser}from'./validation.mjs';
 import{createCertificateManager,certificateInfo}from'./certificates.mjs';
 import{createFirewall}from'./firewall.mjs';
@@ -19,13 +21,13 @@ import{createTcpAcceleration}from'./tcp-acceleration.mjs';
 import{readFuse,tripFuse,tripped,clearFuse}from'./safety-fuses.mjs';
 
 const execute=promisify(execFile);
-const unitFor=stream=>{if(!streams.includes(stream))throw new Error('线路标识错误');return'vps-panel-'+stream.replace('.','-')+'.service';};
+const unitFor=stream=>{if(!streams.includes(stream))throw new Error('线路标识错误');return componentValue('vps-panel-')+stream.replace('.','-')+'.service';};
 const binaries={systemctl:'/usr/bin/systemctl',systemdRun:'/usr/bin/systemd-run',flock:'/usr/bin/flock',ip:'/usr/sbin/ip',wg:'/usr/bin/wg',nft:'/usr/sbin/nft',sysctl:'/usr/sbin/sysctl',journalctl:'/usr/bin/journalctl'};
 export async function atomicWrite(path,content,mode=0o600){
  const temporary=path+'.'+randomBytes(12).toString('hex')+'.tmp';
  try{await writeFile(temporary,content,{mode,flag:'wx'});await rename(temporary,path);}finally{await unlink(temporary).catch(error=>{if(error.code!=='ENOENT')throw error;});}
 }
-export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/usr/local/lib/vps-panel',unitDirectory='/etc/systemd/system',readInterfaces=networkInterfaces,runner=execute,maintenanceOwner=null}={}){
+export function createSystemDriver({directory=componentValue('/etc/vps-panel'),coreDirectory=componentValue('/usr/local/lib/vps-panel'),unitDirectory='/etc/systemd/system',readInterfaces=networkInterfaces,runner=execute,maintenanceOwner=null}={}){
  const certificates=createCertificateManager({directory:join(directory,'certs')});
  const firewall=createFirewall({runner});
  const tcpAcceleration=createTcpAcceleration({directory,coreDirectory,runner});
@@ -38,16 +40,16 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
  async function assertMaintenanceIdle(){
   if(maintenanceOwner==='update'){const lock=JSON.parse(await readFile(join(directory,'maintenance.lock'),'utf8'));if(lock.kind==='update')return;}
   const path=join(directory,'maintenance.lock');
-  try{await readFile(path);let active=false;try{await call('systemctl',['is-active','--quiet','vps-panel-update.service','vps-panel-update.timer','vps-panel-uninstall.service','vps-panel-uninstall.timer','vps-panel-rebind.service','vps-panel-rebind.timer']);active=true;}catch(error){if(![3,4].includes(error.code))throw error;}
+  try{await readFile(path);let active=false;try{await call('systemctl',['is-active','--quiet',componentValue('vps-panel-update.service'),componentValue('vps-panel-update.timer'),componentValue('vps-panel-uninstall.service'),componentValue('vps-panel-uninstall.timer'),componentValue('vps-panel-rebind.service'),componentValue('vps-panel-rebind.timer')]);active=true;}catch(error){if(![3,4].includes(error.code))throw error;}
    if(active)throw new Error('正在执行另一项维护任务');await unlink(path);
   }catch(error){if(error.code!=='ENOENT')throw error;}
  }
  async function maintenanceLock(kind){
   await assertMaintenanceIdle();await writeFile(join(directory,'maintenance.lock'),JSON.stringify({kind,at:Date.now()}),{mode:0o600,flag:'wx'});
  }
- const updates=createUpdateManager({directory,coreDirectory,getRole:async()=> (await state()).role||'relay',isRunning:async()=>{try{await call('systemctl',['is-active','--quiet','vps-panel-update.service','vps-panel-update.timer']);return true;}catch(e){if([3,4].includes(e.code))return false;throw e;}},schedule:async(script,mode)=>{
+ const updates=createUpdateManager({directory,coreDirectory,getRole:async()=> (await state()).role||'relay',isRunning:async()=>{try{await call('systemctl',['is-active','--quiet',componentValue('vps-panel-update.service'),componentValue('vps-panel-update.timer')]);return true;}catch(e){if([3,4].includes(e.code))return false;throw e;}},schedule:async(script,mode)=>{
   await maintenanceLock('update');
-  try{await call('systemdRun',['--unit=vps-panel-update','--on-active=4s','--collect','--timer-property=RemainAfterElapse=no','--',join(coreDirectory,'runtime/bin/node'),script,mode]);}
+  try{await call('systemdRun',[componentValue('--unit=vps-panel-update'),'--on-active=4s','--collect','--timer-property=RemainAfterElapse=no','--',join(coreDirectory,'runtime/bin/node'),script,mode]);}
   catch(error){await unlink(join(directory,'maintenance.lock'));throw error;}
  }});
  async function trustedDirectory(){
@@ -57,7 +59,7 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
  }
  async function state(){try{return JSON.parse(await readFile(statePath,'utf8'));}catch(error){if(error.code==='ENOENT')return{};throw error;}}
  async function save(value){await atomicWrite(statePath,JSON.stringify(value));}
- const panel=createPanelNetwork({directory,getState:state,saveState:save,certificates,firewall,begin:()=>maintenanceLock('panel'),release:()=>unlink(join(directory,'maintenance.lock')),schedule:()=>call('systemdRun',['--unit=vps-panel-rebind','--on-active=3s','--collect','--timer-property=RemainAfterElapse=no','--',join(coreDirectory,'runtime/bin/node'),join(coreDirectory,'app/src/rebind-panel.mjs')])});
+ const panel=createPanelNetwork({directory,getState:state,saveState:save,certificates,firewall,begin:()=>maintenanceLock('panel'),release:()=>unlink(join(directory,'maintenance.lock')),schedule:()=>call('systemdRun',[componentValue('--unit=vps-panel-rebind'),'--on-active=3s','--collect','--timer-property=RemainAfterElapse=no','--',join(coreDirectory,'runtime/bin/node'),join(coreDirectory,'app/src/rebind-panel.mjs')])});
  async function networkRuntime(){try{return JSON.parse(await readFile(join(directory,'network-runtime.json'),'utf8'));}catch(error){if(error.code==='ENOENT')return{};throw error;}}
  const saveNetworkRuntime=value=>atomicWrite(join(directory,'network-runtime.json'),JSON.stringify(value));
  async function maintenanceState(){
@@ -72,7 +74,7 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
   if(key===wgPublic(network.privateKey))return true;
   if(key!=='(none)')return false;
   const links=JSON.parse((await call('ip',['-j','-d','link','show','dev',network.wireguardInterface])).stdout);
-  return links[0]?.ifalias==='vps-panel-managed'&&links[0]?.linkinfo?.info_kind==='wireguard';
+  return links[0]?.ifalias===componentValue('vps-panel-managed')&&links[0]?.linkinfo?.info_kind==='wireguard';
  }
  async function removeOwnedNetwork(current){
   if(!current.network)return;
@@ -94,19 +96,31 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
   const unit=unitFor(stream),current=await state();
   await save({...current,desired:{...current.desired,[stream]:false}});
   await call('systemctl',['disable',unit]);await call('systemctl',['stop',unit]);
-  await firewall.removeOwned(['vps-panel-'+stream.replace('.','-')]);return{...await status(stream),stopToken};
+  await firewall.removeOwned([componentValue('vps-panel-')+stream.replace('.','-')]);return{...await status(stream),stopToken};
  }
  async function applyRules(name,rules,tables){
   if(!['guard','forward'].includes(name))throw new Error('规则集标识错误');
   await atomicWrite(join(directory,name+'-source.nft'),rules);
   await call('flock',['--exclusive','--timeout','15',join(directory,'nft.lock'),join(coreDirectory,'runtime/bin/node'),join(coreDirectory,'app/src/nft-cli.mjs'),name,directory],{timeout:30000});
  }
+ async function otherPanelEnvironment(){
+  if(directory!==layout.etc)return null;
+  const other=layout.component==='controller'?'/etc/vps-panel/web.env':'/etc/llhh-controller/web.env';
+  try{return parseWebEnvironment(await readFile(other,'utf8'));}catch(e){if(e.code==='ENOENT')return null;throw e;}
+ }
  async function guardRules(relay){
   const env=parseWebEnvironment(await readFile(join(directory,'web.env'),'utf8'));
-  return buildFailClosed(relay,env.VPS_HOST==='0.0.0.0'?{panelPort:Number(env.VPS_PORT)}:{});
+  const panelPorts=[];
+  const other=await otherPanelEnvironment();if(other?.VPS_HOST==='0.0.0.0')panelPorts.push(Number(other.VPS_PORT));
+  return buildFailClosed(relay,{...(env.VPS_HOST==='0.0.0.0'?{panelPort:Number(env.VPS_PORT)}:{}),panelPorts});
  }
  async function guardUp(){const current=await state();if(!current.relay)throw new Error('尚未配置协议内核保护');await applyRules('guard',await guardRules(current.relay));return{protected:true};}
- async function syncPanelGuard(){if((await state()).relay)await guardUp();}
+ async function syncPanelGuard(){
+  const current=await state();
+  if(current.relay){const next=await guardRules(current.relay);let before;try{before=await readFile(join(directory,'guard-source.nft'),'utf8');}catch(e){if(e.code!=='ENOENT')throw e;}if(next!==before)await guardUp();}
+  else if(layout.component==='controller'&&directory===layout.etc)try{await agentRequest('sync-panel-guard',{}, {socketPath:'/run/vps-panel/agent.sock',timeout:10000});}catch{}
+ }
+
  async function rulesIntact(name){
   try{
    // Read under the same lock as apply: never mistake the brief fingerprint update
@@ -122,7 +136,7 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
   // Fixed identities allocated by the installer, not arbitrary system users from a request.
   const identity=JSON.parse(await readFile(join(directory,'identities.json'),'utf8'));
   const accounts=JSON.parse(await readFile(join(directory,'accounts.json'),'utf8'));
-  const config=validateRelay({...raw,uids:identity,controlUid:accounts['vps-panel'].uid});
+  const config=validateRelay({...raw,uids:identity,controlUid:accounts[componentValue('vps-panel')].uid});
   if(current.network&&Object.values(config.ports.hy2).includes(current.network.listenPort))throw new Error('Hy2与WireGuard不能使用相同UDP端口');
   if(current.network&&config.attEnabled!==false){
    const network=current.network,peer=network.peers[0];
@@ -134,9 +148,9 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
   // Stop before changing routes/guards; no partially configured public proxy becomes usable.
   for(const stream of streams)await stop(stream);
   await actionNetworkDown(false);
-  await call('systemctl',['stop','vps-panel-guard.service']);
+  await call('systemctl',['stop',componentValue('vps-panel-guard.service')]);
   await probeBindings([...streams.map(stream=>({port:config.ports[stream.split('.')[0]][stream.split('.')[1]],protocol:stream.startsWith('hy2')?'udp':'tcp'})),...Object.values(config.stats).map(stats=>({port:stats.port,protocol:'tcp',host:'127.0.0.1'}))]);
-  await applyRules('guard',await guardRules(config),[['inet','vps_panel_guard']]);
+  await applyRules('guard',await guardRules(config),[['inet',componentValue('vps_panel_guard')]]);
   for(const[stream,content]of Object.entries(generated)){
    if(stream.startsWith('hy2.'))content.tls={...content.tls,cert:`/run/credentials/${unitFor(stream)}/fullchain.pem`,key:`/run/credentials/${unitFor(stream)}/privkey.pem`};
    await atomicWrite(join(directory,stream+'.json'),JSON.stringify(content));
@@ -171,16 +185,16 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
    // Proxy startup still requires a relay configuration and the full guard.
    let routes=[];try{routes=JSON.parse((await call('ip',['-j','route','show','table','51820'])).stdout);}catch(error){if(error.code!==2)throw error;}
    if(routes.some(route=>route.dev!==config.wireguardInterface))throw new Error('路由表51820已被其他程序占用');
-   if(current.relay)await applyRules('guard',await guardRules(current.relay),[['inet','vps_panel_guard']]);
+   if(current.relay)await applyRules('guard',await guardRules(current.relay),[['inet',componentValue('vps_panel_guard')]]);
   }else{
-   await applyRules('forward',exitRules(config),[['inet','vps_panel_forward'],['ip','vps_panel_nat']]);
+   await applyRules('forward',exitRules(config),[['inet',componentValue('vps_panel_forward')],['ip',componentValue('vps_panel_nat')]]);
    if(runtime.forwardPrior===undefined){const prior=(await call('sysctl',['-n','net.ipv4.ip_forward'])).stdout.trim();if(!['0','1'].includes(prior))throw new Error('IP转发状态错误');runtime={...runtime,forwardPrior:Number(prior)};await saveNetworkRuntime({...runtime,updating:true});}
    await call('sysctl',['-w','net.ipv4.ip_forward=1']);
   }
-  let existing=false;try{await call('ip',['link','show','dev',config.wireguardInterface]);existing=true;}catch{await call('ip',['link','add',config.wireguardInterface,'type','wireguard']);await call('ip',['link','set','dev',config.wireguardInterface,'alias','vps-panel-managed']);}
+  let existing=false;try{await call('ip',['link','show','dev',config.wireguardInterface]);existing=true;}catch{await call('ip',['link','add',config.wireguardInterface,'type','wireguard']);await call('ip',['link','set','dev',config.wireguardInterface,'alias',componentValue('vps-panel-managed')]);}
   if(existing){const key=(await call('wg',['show',config.wireguardInterface,'public-key'])).stdout.trim();if(!await matchesInterface(config,key))throw new Error('vps-wg接口已被其他配置占用');}
   await call('wg',['setconf',config.wireguardInterface,join(directory,'wireguard.conf')]);
-  await firewall.allowPort(config.listenPort,'udp','vps-panel-wireguard');
+  await firewall.allowPort(config.listenPort,'udp',componentValue('vps-panel-wireguard'));
   if(config.role==='exit')await firewall.allowForward(config.wireguardInterface,config.physicalInterface);
   // Delete only our reserved rule priorities before re-adding; never flush host rules.
   if(config.role==='relay')for(const priority of[11000,11100,11101,11102,11103]){
@@ -215,7 +229,7 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
  }
  async function ensureNetworkService(){
   const before=await networkStatus();if(!before.configured)throw new Error('请先配置WG配对');
-  await call('systemctl',[before.up&&before.protected!==false?'start':'restart','vps-panel-network.service']);
+  await call('systemctl',[before.up&&before.protected!==false?'start':'restart',componentValue('vps-panel-network.service')]);
   const after=await networkStatus();if(!after.up||after.protected===false)throw new Error('WG接口或断线保护未恢复，线路保持停止');
   if(tripped(directory,'emergency')||tripped(directory,'network'))throw new Error('隧道启动被新的停止操作取消');
   return after;
@@ -235,7 +249,7 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
   if(stream.endsWith('.att'))await ensureNetworkService();
   if(tripped(directory,'emergency')||tripped(directory,stream))throw new Error('启动已被急停或手动停止取消');
   const unit=unitFor(stream);
-  await firewall.allowPort(current.relay.ports[stream.split('.')[0]][stream.split('.')[1]],stream.startsWith('hy2')?'udp':'tcp','vps-panel-'+stream.replace('.','-'));
+  await firewall.allowPort(current.relay.ports[stream.split('.')[0]][stream.split('.')[1]],stream.startsWith('hy2')?'udp':'tcp',componentValue('vps-panel-')+stream.replace('.','-'));
   const latest=await state();await save({...latest,networkDesired:stream.endsWith('.att')||!!latest.networkDesired,desired:{...latest.desired,[stream]:true}});
   if(current.autoStart)await call('systemctl',['enable',unit]);
   try{if(tripped(directory,'emergency')||tripped(directory,stream))throw new Error('启动已被新的停止操作取消');await call('systemctl',['start',unit]);return status(stream);}catch(error){if(repair)await call('systemctl',['stop',unit]);else await stop(stream);throw error;}
@@ -256,9 +270,9 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
   tripFuse(directory,'network');if(stopAtt)for(const stream of streams.filter(stream=>stream.endsWith('.att')))tripFuse(directory,stream);
   const current=await state();await save({...current,networkDesired:false});
   if(stopAtt)for(const stream of streams.filter(stream=>stream.endsWith('.att')))await stop(stream);
-  await call('systemctl',['disable','vps-panel-network.service']);await call('systemctl',['stop','vps-panel-network.service']);
+  await call('systemctl',['disable',componentValue('vps-panel-network.service')]);await call('systemctl',['stop',componentValue('vps-panel-network.service')]);
   await removeOwnedNetwork(current);
-  await firewall.removeOwned(['vps-panel-wireguard','vps-panel-forward']);
+  await firewall.removeOwned([componentValue('vps-panel-wireguard'),componentValue('vps-panel-forward')]);
   return{up:false};
  }
  async function actionInspect(){
@@ -268,9 +282,10 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
    const env=parseWebEnvironment(await readFile(join(directory,'web.env'),'utf8'));
    const iface=routes[0]?.dev,assigned=(readInterfaces()[iface]||[]).find(address=>address.family==='IPv4'&&publicProbeIPv4(address.address))?.address;
    const fallback=new URL(env.VPS_ORIGIN).hostname,publicIPv4=assigned||(isIP(fallback)===4?fallback:null);
-   return{uids,controlUid:accounts['vps-panel'].uid,panelPort:Number(env.VPS_PORT),publicIPv4,physicalInterface:iface||null,systemChangesEnabled:true,stopTokens:Object.fromEntries(['emergency','network','automation',...streams].map(name=>[name,readFuse(directory,name)]))};
+   return{uids,controlUid:accounts[componentValue('vps-panel')].uid,panelPort:Number(env.VPS_PORT),panelPorts:[Number(env.VPS_PORT),Number((await otherPanelEnvironment())?.VPS_PORT)].filter(Number.isInteger),publicIPv4,physicalInterface:iface||null,systemChangesEnabled:true,stopTokens:Object.fromEntries(['emergency','network','automation',...streams].map(name=>[name,readFuse(directory,name)]))};
  }
  async function action(action,data={}){
+  if(action==='sync-panel-guard'){await assertMaintenanceIdle();await syncPanelGuard();return{updated:true};}
   if(action==='tcp-acceleration-status')return tcpAcceleration.status();
   if(action==='tcp-acceleration-set'){if(!data||Object.keys(data).some(key=>key!=='mode'))throw new Error('TCP加速参数错误');await assertMaintenanceIdle();return tcpAcceleration.configure(data.mode);}
   const ticket=Object.fromEntries(['emergency','network','automation',...streams].map(name=>[name,readFuse(directory,name)]));
@@ -281,7 +296,7 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
   if(action==='plan-relay'){
    const current=await state(),info=await actionInspect();
    if(current.relay)return{...info,ports:current.relay.ports};
-   const ports={vmess:{att:18001,direct:18002},hy2:{att:443,direct:8443}},used=new Set([info.panelPort,18444,19001,19002,19003,19004,current.network?.listenPort].filter(Boolean));
+   const ports={vmess:{att:18001,direct:18002},hy2:{att:443,direct:8443}},used=new Set([info.panelPort,...info.panelPorts,18444,19001,19002,19003,19004,current.network?.listenPort].filter(Boolean));
    for(const protocol of['vmess','hy2'])for(const exit of['att','direct']){
     let selected=null;
     for(let attempt=0;attempt<16;attempt++){
@@ -295,7 +310,7 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
   }
   if(action==='plan-network'){
    const current=await state();if(current.network)return{listenPort:current.network.listenPort};
-   const info=await actionInspect(),reserved=new Set([info.panelPort,...Object.values(current.relay?.ports||{}).flatMap(value=>Object.values(value)),...Object.values(current.relay?.stats||{}).map(value=>value.port),current.relay?.authServices?.port].filter(Number.isInteger));
+   const info=await actionInspect(),reserved=new Set([info.panelPort,...info.panelPorts,...Object.values(current.relay?.ports||{}).flatMap(value=>Object.values(value)),...Object.values(current.relay?.stats||{}).map(value=>value.port),current.relay?.authServices?.port].filter(Number.isInteger));
    for(let attempt=0;attempt<16;attempt++){
     const candidate=attempt?49152+randomBytes(2).readUInt16BE()%16384:current.role==='exit'?51874:51820;if(reserved.has(candidate))continue;
     try{await probeBindings([{host:'0.0.0.0',port:candidate,protocol:'udp'}]);return{listenPort:candidate};}catch{}
@@ -335,7 +350,7 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
    const prior=current.networkRepairs||{};const count=now-(prior.windowStart||0)<300000?prior.count||0:0;
    if(count>=3||now<(prior.next||0))return{skipped:true,limited:true};
    await save({...current,networkRepairs:{windowStart:count?prior.windowStart:now,count:count+1,next:now+[5000,15000,45000][count]}});
-   await call('systemctl',['restart','vps-panel-network.service']);const checked=await networkStatus();return{repaired:checked.up&&checked.protected!==false};
+   await call('systemctl',['restart',componentValue('vps-panel-network.service')]);const checked=await networkStatus();return{repaired:checked.up&&checked.protected!==false};
   }
   if(action==='certificate-status')return certificates.status();
   if(action==='pairing-certificate'){
@@ -352,7 +367,7 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
   if(action==='panel-configure')return panel.configure(data);
   if(action==='reload-panel-certificate'){
    const current=await state();if(!current.panelUseAcme)return{skipped:true};
-   await call('systemctl',['restart','vps-panel-web.service']);return{reloaded:true};
+   await call('systemctl',['restart',componentValue('vps-panel-web.service')]);return{reloaded:true};
   }
   if(action==='update-status')return updates.status({check:data.check===true});
   if(action==='update-source')throw new Error('更新来源由程序内置，不可修改');
@@ -365,7 +380,7 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
    if(data.confirmed!==true||typeof data.purgeData!=='boolean')throw new Error('必须确认卸载及数据保留方式');
    await maintenanceLock('uninstall');
    const current=await state();await save({...current,emergencyStop:true,desired:Object.fromEntries(streams.map(stream=>[stream,false]))});
-   try{await call('systemdRun',['--unit=vps-panel-uninstall','--on-active=4s','--collect','--timer-property=RemainAfterElapse=no','--',join(coreDirectory,'runtime/bin/node'),join(coreDirectory,'app/src/uninstall.mjs'),data.purgeData?'--purge-data':'--keep-data']);}
+   try{await call('systemdRun',[componentValue('--unit=vps-panel-uninstall'),'--on-active=4s','--collect','--timer-property=RemainAfterElapse=no','--',join(coreDirectory,'runtime/bin/node'),join(coreDirectory,'app/src/uninstall.mjs'),data.purgeData?'--purge-data':'--keep-data']);}
    catch(error){await unlink(join(directory,'maintenance.lock'));throw error;}
    return{accepted:true,disconnecting:true,purgeData:data.purgeData};
   }
@@ -373,7 +388,7 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
    const names=['web','agent','worker','auth','network','guard','tcp-apply','tcp-acceleration',...streams.map(stream=>stream.replace('.','-'))];
    if(!['all',...names].includes(data.target))throw new Error('日志目标错误');
    const selected=data.target==='all'?names:[data.target];
-   const args=['--no-pager','--output=short-iso','--lines=300'];for(const name of selected)args.push('--unit','vps-panel-'+name+'.service');
+   const args=['--no-pager','--output=short-iso','--lines=300'];for(const name of selected)args.push('--unit',(name.startsWith('tcp-')?'llhh-host-':componentValue('vps-panel-'))+name+'.service');
    return{text:(await call('journalctl',args)).stdout};
   }
   if(action==='configure-relay')return configureRelay(data.config,data.users);
@@ -382,7 +397,7 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
    const token=ticket.network,current=await state();if(current.emergencyStop||tripped(directory,'emergency'))throw new Error('急停禁止启动网络');
    if(!clearFuse(directory,'network',token))throw new Error('隧道有较新的停止操作，已取消启动');
    await ensureNetworkService();
-   const latest=await state();await save({...latest,networkDesired:true});if(latest.autoStart)await call('systemctl',['enable','vps-panel-network.service']);return{up:true};
+   const latest=await state();await save({...latest,networkDesired:true});if(latest.autoStart)await call('systemctl',['enable',componentValue('vps-panel-network.service')]);return{up:true};
   }
   if(action==='network-down')return actionNetworkDown();
   if(action==='switch-role'){
@@ -390,8 +405,8 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
    let current=await state();const oldRole=current.role||current.network?.role||'relay';
    if(oldRole===data.role)return{role:data.role,started:false};
    for(const stream of streams)await stop(stream);
-   await call('systemctl',['disable','vps-panel-network.service']);await call('systemctl',['stop','vps-panel-network.service']);
-   await call('systemctl',['stop','vps-panel-guard.service']);
+   await call('systemctl',['disable',componentValue('vps-panel-network.service')]);await call('systemctl',['stop',componentValue('vps-panel-network.service')]);
+   await call('systemctl',['stop',componentValue('vps-panel-guard.service')]);
    await removeOwnedNetwork(current);
    current=await state();const{archives={},...snapshot}=current;
    archives[oldRole]=snapshot;
@@ -404,7 +419,7 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
    const current=await state();
    if(typeof data.autoStart!=='boolean'||typeof data.autoRepair!=='boolean')throw new Error('自启动和自修复设置错误');
    await save({...current,autoStart:data.autoStart,autoRepair:data.autoRepair});
-   await call('systemctl',[data.autoStart&&current.networkDesired&&!current.emergencyStop&&!tripped(directory,'emergency')&&!tripped(directory,'network')?'enable':'disable','vps-panel-network.service']);
+   await call('systemctl',[data.autoStart&&current.networkDesired&&!current.emergencyStop&&!tripped(directory,'emergency')&&!tripped(directory,'network')?'enable':'disable',componentValue('vps-panel-network.service')]);
    for(const stream of streams){
     const unit=unitFor(stream);await call('systemctl',[data.autoStart&&current.desired?.[stream]&&!current.emergencyStop&&!tripped(directory,'emergency')&&!tripped(directory,stream)?'enable':'disable',unit]);
     const dropin=join(unitDirectory,unit+'.d');
@@ -418,7 +433,7 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
    tripFuse(directory,'emergency');tripFuse(directory,'network');for(const stream of streams)tripFuse(directory,stream);
    await call('systemctl',['kill','--kill-whom=all','--signal=SIGKILL',...streams.map(unitFor)]).catch(()=>{});
    const current=await state();await save({...current,emergencyStop:true,desired:Object.fromEntries(streams.map(stream=>[stream,false]))});
-   await call('systemctl',['--no-block','stop','vps-panel-network.service']);await removeOwnedNetwork(current);
+   await call('systemctl',['--no-block','stop',componentValue('vps-panel-network.service')]);await removeOwnedNetwork(current);
    for(const stream of streams)await stop(stream);
    await actionNetworkDown(false);return{emergencyStop:true};
   }
@@ -442,5 +457,5 @@ export function createSystemDriver({directory='/etc/vps-panel',coreDirectory='/u
   if(action==='stop-all'){for(const stream of streams)tripFuse(directory,stream);tripFuse(directory,'network');const result={};for(const stream of streams)result[stream]=await stop(stream);await actionNetworkDown(false);return{profiles:result};}
   throw new Error('不支持的系统操作');
  }
- return{action,status,stop,start,replaceTcp,networkUp,guardUp,syncPanelGuard,maintainUpdates:()=>updates.tick(),renewCertificates:async()=>{await assertMaintenanceIdle();return certificates.renew();}};
+ return{action,status,stop,start,replaceTcp,networkUp,guardUp,syncPanelGuard,maintenanceStatus:maintenanceState,maintainUpdates:()=>updates.tick(),renewCertificates:async()=>{await assertMaintenanceIdle();return certificates.renew();}};
 }

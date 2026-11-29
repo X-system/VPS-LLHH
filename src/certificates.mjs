@@ -1,3 +1,4 @@
+import{componentValue}from'./component.mjs';
 import{readFile,writeFile,mkdir}from'node:fs/promises';
 import{join}from'node:path';
 import{randomBytes,X509Certificate,createPrivateKey,createPublicKey}from'node:crypto';
@@ -26,12 +27,12 @@ export function createCloudflareDns({zoneId,token,fetchImpl=fetch}){
   check:()=>call('?per_page=1'),
   async create(name,content,marker){
    if(!/^_acme-challenge\.[a-z0-9.-]+$/.test(name)||typeof content!=='string'||content.length>256)throw new Error('DNS验证记录错误');
-   if(marker!==undefined&&!/^vps-panel-acme-[a-f0-9]{32}$/.test(marker))throw new Error('DNS验证记录标记错误');
+   if(marker!==undefined&&!componentValue(/^vps-panel-acme-[a-f0-9]{32}$/).test(marker))throw new Error('DNS验证记录标记错误');
    const result=await call('',{method:'POST',body:JSON.stringify({type:'TXT',name,content,ttl:60,...(marker?{comment:marker}:{})})});
    if(!/^[a-f0-9]{32}$/.test(result.id))throw new Error('Cloudflare返回无效记录ID');return result.id;
   },
   async findOwned({name,content,marker}){
-   if(!/^_acme-challenge\.[a-z0-9.-]+$/.test(name)||!/^vps-panel-acme-[a-f0-9]{32}$/.test(marker))throw new Error('DNS清理标识错误');
+   if(!/^_acme-challenge\.[a-z0-9.-]+$/.test(name)||!componentValue(/^vps-panel-acme-[a-f0-9]{32}$/).test(marker))throw new Error('DNS清理标识错误');
    const ids=[];
    for(let page=1;page<=10;page++){
     const records=await call('?type=TXT&name='+encodeURIComponent(name)+'&per_page=100&page='+page);
@@ -53,7 +54,7 @@ export function certificateInfo(pem,key,domain,now=Date.now()){
  if(notBefore>now+300000||notAfter<=now+86400000)throw new Error('证书尚未生效或已接近过期');
  return{domain,notBefore,notAfter,fingerprint:cert.fingerprint256};
 }
-export function createCertificateManager({directory='/etc/vps-panel/certs',fetchImpl=fetch,acmeLoader=()=>import('acme-client'),clock=Date.now}={}){
+export function createCertificateManager({directory=componentValue('/etc/vps-panel/certs'),fetchImpl=fetch,acmeLoader=()=>import('acme-client'),clock=Date.now}={}){
  let job=null;
  async function master(){
   await mkdir(directory,{recursive:true,mode:0o700});const path=join(directory,'master.key');

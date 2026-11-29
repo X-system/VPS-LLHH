@@ -1,9 +1,10 @@
+import{componentValue,hostTcpUnit}from'./component.mjs';
 import{streams}from'./access.mjs';
 
-const base='/usr/local/lib/vps-panel',node=base+'/runtime/bin/node',app=base+'/app';
+const base=componentValue('/usr/local/lib/vps-panel'),node=base+'/runtime/bin/node',app=base+'/app';
 export function serviceUnits(){
  const units={};
- units['vps-panel-agent.service']=`[Unit]
+ units[componentValue('vps-panel-agent.service')]=componentValue(`[Unit]
 Description=VPS Panel Local System Agent
 After=network.target
 StartLimitIntervalSec=120
@@ -23,11 +24,11 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=yes
 ProtectSystem=strict
-ReadWritePaths=/etc/vps-panel /etc/systemd/system /run -/etc/ufw -/lib/ufw -/var/lib/ufw
+ReadWritePaths=/etc/llhh-host /etc/vps-panel /etc/systemd/system /run -/etc/ufw -/lib/ufw -/var/lib/ufw
 [Install]
 WantedBy=multi-user.target
-`;
- units['vps-panel-web.service']=`[Unit]
+`);
+ units[componentValue('vps-panel-web.service')]=componentValue(`[Unit]
 Description=VPS Panel Chinese Web Management
 After=network.target vps-panel-agent.service
 Wants=vps-panel-agent.service
@@ -54,8 +55,8 @@ LoadCredential=fullchain.pem:/etc/vps-panel/certs/panel-fullchain.pem
 LoadCredential=privkey.pem:/etc/vps-panel/certs/panel-privkey.pem
 [Install]
 WantedBy=multi-user.target
-`;
- units['vps-panel-auth.service']=`[Unit]
+`);
+ units[componentValue('vps-panel-auth.service')]=componentValue(`[Unit]
 Description=VPS Panel Independent Hysteria Authentication
 After=network.target vps-panel-web.service
 StartLimitIntervalSec=120
@@ -77,8 +78,8 @@ ProtectSystem=strict
 ReadOnlyPaths=/var/lib/vps-panel
 [Install]
 WantedBy=multi-user.target
-`;
- units['vps-panel-worker.service']=`[Unit]
+`);
+ units[componentValue('vps-panel-worker.service')]=componentValue(`[Unit]
 Description=VPS Panel Independent Usage and Access Worker
 After=network.target vps-panel-agent.service vps-panel-web.service
 Wants=vps-panel-agent.service
@@ -106,8 +107,8 @@ ProtectSystem=strict
 ReadWritePaths=/var/lib/vps-panel
 [Install]
 WantedBy=multi-user.target
-`;
- units['vps-panel-network.service']=`[Unit]
+`);
+ units[componentValue('vps-panel-network.service')]=componentValue(`[Unit]
 Description=VPS Panel WireGuard and Fail-Closed Routing
 After=network-online.target
 Wants=network-online.target
@@ -124,8 +125,8 @@ ProtectSystem=strict
 ReadWritePaths=/etc/vps-panel /run -/etc/ufw -/lib/ufw -/var/lib/ufw
 [Install]
 WantedBy=multi-user.target
-`;
- units['vps-panel-guard.service']=`[Unit]
+`);
+ units[componentValue('vps-panel-guard.service')]=componentValue(`[Unit]
 Description=VPS Panel Kernel and Local API Protection
 After=network.target
 Before=vps-panel-vmess-att.service vps-panel-vmess-direct.service vps-panel-hy2-att.service vps-panel-hy2-direct.service
@@ -139,10 +140,10 @@ ProtectHome=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ReadWritePaths=/etc/vps-panel
-`;
+`);
  for(const stream of streams){
-  const[protocol,exit]=stream.split('.'),name='vps-panel-'+protocol+'-'+exit;
-  units[name+'.service']=`[Unit]
+  const[protocol,exit]=stream.split('.'),name=componentValue('vps-panel-')+protocol+'-'+exit;
+  units[name+'.service']=componentValue(`[Unit]
 Description=VPS Panel ${protocol} ${exit}
 After=network-online.target vps-panel-worker.service vps-panel-guard.service${exit==='att'?' vps-panel-network.service':''}${protocol==='hy2'?' vps-panel-auth.service':''}
 BindsTo=vps-panel-worker.service
@@ -170,9 +171,9 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_RAW
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 [Install]
 WantedBy=multi-user.target
-`;
+`);
  }
- units['vps-panel-tcp-acceleration.service']=`[Unit]
+ units[componentValue('vps-panel-tcp-acceleration.service')]=componentValue(`[Unit]
 Description=VPS Panel TCP Congestion Control
 After=systemd-sysctl.service bbrx-restore.service
 Before=network-pre.target
@@ -183,8 +184,8 @@ TimeoutStartSec=45
 RemainAfterExit=yes
 [Install]
 WantedBy=multi-user.target
-`;
- units['vps-panel-ip-certificate.service']=`[Unit]
+`);
+ units[componentValue('vps-panel-ip-certificate.service')]=`[Unit]
 Description=LLHH trusted IP certificate renewal
 After=network-online.target
 Wants=network-online.target
@@ -194,7 +195,7 @@ UMask=0077
 ExecStart=${node} ${app}/src/ip-certificate-cli.mjs --renew
 TimeoutStartSec=180
 `;
- units['vps-panel-ip-certificate.timer']=`[Unit]
+ units[componentValue('vps-panel-ip-certificate.timer')]=`[Unit]
 Description=LLHH trusted IP certificate renewal schedule
 [Timer]
 OnBootSec=5min
@@ -203,5 +204,6 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 `;
+ delete units[componentValue('vps-panel-tcp-acceleration.service')];units['llhh-host-tcp-acceleration.service']=hostTcpUnit();
  return units;
 }

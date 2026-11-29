@@ -1,0 +1,109 @@
+import {randomUUID} from 'node:crypto';
+import {HttpError,text} from '../../../src/validation.mjs';
+import {token,digest} from '../../../src/security.mjs';
+import {lineIds} from '../../../src/line-permissions.mjs';
+import {usageDay} from '../../../src/user-ledger.mjs';
+import {checkedControllerTarget} from './transport.mjs';
+
+const integer=(v,name)=>{if(!Number.isSafeInteger(v)||v<0)throw new HttpError(400,name+'格式不正确');return v;};
+const identifier=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(v);
+const period=at=>usageDay(at).slice(0,7);
+export function checkedSnapshot(value){
+ if(!value||!identifier(value.nodeId)||!['relay','exit'].includes(value.role)||!Array.isArray(value.lines)||value.lines.length>4)throw new HttpError(400,'服务器信息格式不正确');
+ const seen=new Set(),lines=value.lines.map(line=>{
+  if(!lineIds.includes(line.id)||seen.has(line.id)||value.role==='exit')throw new HttpError(400,'线路信息格式不正确');seen.add(line.id);
+  const host=text(line.host,'线路地址',{max:253});
+  if(!/^[a-zA-Z0-9.-]+$/.test(host)||host.includes('..')||!Number.isInteger(line.port)||line.port<1||line.port>65535||!['available','unavailable','configuring','unknown'].includes(line.state))throw new HttpError(400,'线路地址、端口或状态不正确');
+  return{id:line.id,name:text(line.name,'线路名称',{max:64}),host,port:line.port,state:line.state};
+ });
+ return{nodeId:value.nodeId,role:value.role,serverName:text(value.serverName,'服务器名称',{max:48}),lines};
+}
+
+// Controller tables never share node-local user ownership or credentials.
+export function createControllerModel(store){
+ const db=store.db,now=store.clock;
+ db.exec(`CREATE TABLE IF NOT EXISTS cc_nodes(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,role TEXT NOT NULL,target TEXT NOT NULL,report_hash TEXT NOT NULL,snapshot TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 1,applied INTEGER NOT NULL DEFAULT 0,contact INTEGER,sequence INTEGER NOT NULL DEFAULT 0,report_digest TEXT,created INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS cc_users(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,enabled INTEGER NOT NULL,quota INTEGER,expires INTEGER,credentials TEXT NOT NULL,subscription TEXT NOT NULL UNIQUE,deleted INTEGER,created INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS cc_grants(user_id TEXT NOT NULL REFERENCES cc_users(id),node_id TEXT NOT NULL REFERENCES cc_nodes(id),stream TEXT NOT NULL,enabled INTEGER NOT NULL,PRIMARY KEY(user_id,node_id,stream));
+ CREATE TABLE IF NOT EXISTS cc_counters(node_id TEXT NOT NULL,user_id TEXT NOT NULL,stream TEXT NOT NULL,epoch TEXT NOT NULL,up INTEGER NOT NULL,down INTEGER NOT NULL,PRIMARY KEY(node_id,user_id,stream,epoch));
+ CREATE TABLE IF NOT EXISTS cc_days(user_id TEXT NOT NULL,day TEXT NOT NULL,up INTEGER NOT NULL,down INTEGER NOT NULL,online_ms INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user_id,day));
+ CREATE TABLE IF NOT EXISTS cc_last_seen(user_id TEXT PRIMARY KEY,at INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS cc_history(at INTEGER PRIMARY KEY,up REAL NOT NULL,down REAL NOT NULL);
+ CREATE TABLE IF NOT EXISTS cc_presence(node_id TEXT NOT NULL,user_id TEXT NOT NULL,at INTEGER NOT NULL,online INTEGER NOT NULL,up REAL NOT NULL,down REAL NOT NULL,last_seen INTEGER,PRIMARY KEY(node_id,user_id));`);
+ if(!db.prepare('PRAGMA table_info(cc_nodes)').all().some(x=>x.name==='removed'))db.exec('ALTER TABLE cc_nodes ADD COLUMN removed INTEGER');
+ function node(id){const row=db.prepare('SELECT * FROM cc_nodes WHERE id=?').get(id);if(!row)throw new HttpError(404,'服务器不存在');return row;}
+ function account(id){const row=db.prepare('SELECT * FROM cc_users WHERE id=? AND deleted IS NULL').get(id);if(!row)throw new HttpError(404,'用户不存在');return row;}
+ function presentLine(nodeId,line){const snapshot=JSON.parse(node(nodeId).snapshot),fresh=snapshot.observedAt===undefined||now()>=snapshot.observedAt&&now()-snapshot.observedAt<=20000;return{...line,state:fresh?line.state:'unknown',name:store.get('cc-line-names')?.[nodeId+':'+line.id]||line.name};}
+ function nodes(){return db.prepare('SELECT * FROM cc_nodes WHERE removed IS NULL ORDER BY created,id').all().map(row=>({id:row.id,name:row.name,role:row.role,lines:JSON.parse(row.snapshot).lines.map(l=>presentLine(row.id,l)),lastContact:row.contact,online:row.contact!==null&&now()-row.contact<20000,revision:row.revision,appliedRevision:row.applied,awaitingEnrollment:!!store.get('cc-awaiting-enrollment')?.[row.id],syncing:!store.get('cc-awaiting-enrollment')?.[row.id]&&row.applied<row.revision}));}
+ function enrollmentPlan(snapshot,replaceNodeId){snapshot=checkedSnapshot(snapshot);const awaiting=store.get('cc-awaiting-enrollment')||{};const replacement=replaceNodeId||(awaiting[snapshot.nodeId]?snapshot.nodeId:null);if(replacement){const old=node(replacement);if(!awaiting[replacement]||old.removed!==null||old.role!==snapshot.role)throw new HttpError(409,'请选择同角色、等待重新接入的服务器');}const duplicate=db.prepare('SELECT id FROM cc_nodes WHERE removed IS NULL AND (id=? OR name=?)').all(snapshot.nodeId,snapshot.serverName);if(duplicate.some(n=>n.id!==replacement))throw new HttpError(409,'该服务器已接入，或服务器名称重复，请检查后重试');return replacement;}
+ function addNode({snapshot,target,reportToken,replaceNodeId}){
+  snapshot=checkedSnapshot(snapshot);target=checkedControllerTarget(target);
+  if(typeof reportToken!=='string'||!/^[A-Za-z0-9_-]{32,128}$/.test(reportToken))throw new HttpError(400,'上报密钥格式不正确');
+  return store.transaction(()=>{
+   const replaced=enrollmentPlan(snapshot,replaceNodeId);if(replaced&&replaced!==snapshot.nodeId)db.prepare('UPDATE cc_nodes SET removed=?,name=? WHERE id=?').run(now(),'replaced-'+replaced,replaced);
+   db.prepare('INSERT INTO cc_nodes(id,name,role,target,report_hash,snapshot,created) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,role=excluded.role,target=excluded.target,report_hash=excluded.report_hash,snapshot=excluded.snapshot,created=excluded.created,removed=NULL,revision=cc_nodes.revision+1,applied=0,contact=NULL,sequence=0,report_digest=NULL').run(snapshot.nodeId,snapshot.serverName,snapshot.role,store.seal(JSON.stringify(target)),digest(reportToken),JSON.stringify(snapshot),now());if(replaced&&replaced!==snapshot.nodeId){db.prepare('UPDATE cc_grants SET node_id=? WHERE node_id=?').run(snapshot.nodeId,replaced);const names=store.get('cc-line-names')||{};for(const [key,name]of Object.entries(names))if(key.startsWith(replaced+':')){names[snapshot.nodeId+':'+key.split(':')[1]]=name;delete names[key];}store.set('cc-line-names',names);}const awaiting=store.get('cc-awaiting-enrollment')||{};delete awaiting[replaced];delete awaiting[snapshot.nodeId];store.set('cc-awaiting-enrollment',awaiting);store.audit('总控接入服务器',{id:snapshot.nodeId,role:snapshot.role});return nodes().find(x=>x.id===snapshot.nodeId);
+  });
+ }
+ function usage(id){const day=usageDay(now()),month=period(now()),today=db.prepare('SELECT up,down,online_ms FROM cc_days WHERE user_id=? AND day=?').get(id,day)||{up:0,down:0,online_ms:0},monthly=db.prepare('SELECT COALESCE(SUM(up),0) up,COALESCE(SUM(down),0) down FROM cc_days WHERE user_id=? AND substr(day,1,7)=?').get(id,month);return{today:{up:today.up,down:today.down,onlineMs:today.online_ms},month:{...monthly,period:month}};}
+ function presence(id){const rows=db.prepare('SELECT p.*,n.contact,n.removed FROM cc_presence p JOIN cc_nodes n ON n.id=p.node_id WHERE user_id=?').all(id),fresh=rows.filter(x=>x.removed===null&&x.contact!==null&&now()>=x.at&&now()-x.at<15000&&now()-x.contact<20000),lastSeen=Math.max(store.db.prepare('SELECT at FROM cc_last_seen WHERE user_id=?').get(id)?.at||0,...rows.map(x=>x.last_seen||0))||null;return{online:fresh.some(x=>x.online===1),lastOnline:lastSeen,speedUp:fresh.reduce((s,x)=>s+x.up,0),speedDown:fresh.reduce((s,x)=>s+x.down,0)};}
+ function grants(id){return db.prepare('SELECT node_id nodeId,stream FROM cc_grants WHERE user_id=? AND enabled=1 ORDER BY node_id,stream').all(id);}
+ function users(){return db.prepare('SELECT id,name,enabled,quota,expires,created FROM cc_users WHERE deleted IS NULL ORDER BY created DESC,id').all().map(row=>({...row,enabled:!!row.enabled,grants:grants(row.id),usage:usage(row.id),...presence(row.id)}));}
+ function checkedUser(input){
+  if(!input||Object.keys(input).some(k=>!['name','enabled','quota','expires','grants'].includes(k)))throw new HttpError(400,'用户设置格式不正确');
+  const name=text(input.name,'用户名称',{max:48}),enabled=input.enabled??true,quota=input.quota??null,expires=input.expires??null;
+  if(typeof enabled!=='boolean')throw new HttpError(400,'启用状态不正确');for(const v of[quota,expires])if(v!==null)integer(v,'流量或到期时间');
+  if(!Array.isArray(input.grants)||input.grants.length>1000)throw new HttpError(400,'请选择用户可用线路');const seen=new Set();
+  const checked=input.grants.map(g=>{const key=g?.nodeId+':'+g?.stream;if(seen.has(key)||!identifier(g?.nodeId)||!lineIds.includes(g?.stream))throw new HttpError(400,'分配的线路重复或格式错误');seen.add(key);const n=node(g.nodeId);if(n.removed!==null||n.role!=='relay'||!JSON.parse(n.snapshot).lines.some(x=>x.id===g.stream))throw new HttpError(400,'所选线路不存在，请刷新线路列表');return{nodeId:g.nodeId,stream:g.stream};});
+  return{name,enabled,quota,expires,grants:checked};
+ }
+ function saveUser(input,id){const next=checkedUser(input);return store.transaction(()=>{
+  const old=id?account(id):null,idValue=id||randomUUID();
+  if(db.prepare('SELECT id FROM cc_users WHERE name=? AND id<>?').get(next.name,idValue))throw new HttpError(409,'用户名称已存在');
+  const touched=new Set([...grants(idValue).map(g=>g.nodeId),...next.grants.map(g=>g.nodeId)]);
+  if(old)db.prepare('UPDATE cc_users SET name=?,enabled=?,quota=?,expires=? WHERE id=?').run(next.name,Number(next.enabled),next.quota,next.expires,idValue);
+  else db.prepare('INSERT INTO cc_users VALUES(?,?,?,?,?,?,?,?,?)').run(idValue,next.name,Number(next.enabled),next.quota,next.expires,store.seal(JSON.stringify({vmess:randomUUID(),hy2:token()})),digest(token()),null,now());
+  db.prepare('UPDATE cc_grants SET enabled=0 WHERE user_id=?').run(idValue);
+  for(const g of next.grants)db.prepare('INSERT INTO cc_grants VALUES(?,?,?,1) ON CONFLICT(user_id,node_id,stream) DO UPDATE SET enabled=1').run(idValue,g.nodeId,g.stream);
+  for(const n of touched)db.prepare('UPDATE cc_nodes SET revision=revision+1 WHERE id=?').run(n);
+  store.audit(old?'总控修改用户':'总控创建用户',{id:idValue});return users().find(x=>x.id===idValue);
+ });}
+ function deleteUser(id){return store.transaction(()=>{account(id);for(const g of grants(id))db.prepare('UPDATE cc_nodes SET revision=revision+1 WHERE id=?').run(g.nodeId);db.prepare('UPDATE cc_users SET enabled=0,deleted=?,subscription=?,name=? WHERE id=?').run(now(),digest(token()),'deleted-'+id,id);db.prepare('UPDATE cc_grants SET enabled=0 WHERE user_id=?').run(id);store.audit('总控删除用户',{id});return{ok:true};});}
+ function deletedUsage(){return db.prepare('SELECT COALESCE(SUM(d.up),0) up,COALESCE(SUM(d.down),0) down FROM cc_days d JOIN cc_users u ON u.id=d.user_id WHERE u.deleted IS NOT NULL AND substr(d.day,1,7)=?').get(period(now()));}
+ function refreshQuotas(){for(const u of db.prepare('SELECT id,quota FROM cc_users WHERE enabled=1 AND deleted IS NULL AND quota IS NOT NULL').all()){const used=usage(u.id).month,blocked=used.up+used.down>=u.quota,key='cc-quota-'+u.id;if(store.get(key)!==blocked){store.set(key,blocked);for(const n of new Set(grants(u.id).map(g=>g.nodeId)))db.prepare('UPDATE cc_nodes SET revision=revision+1 WHERE id=?').run(n);}}}
+ function command(id){refreshQuotas();const n=node(id);return{controllerId:store.get('identity'),nodeId:id,revision:n.revision,offlinePolicy:'keep-last',users:db.prepare('SELECT DISTINCT u.* FROM cc_users u JOIN cc_grants g ON g.user_id=u.id WHERE g.node_id=? ORDER BY u.id').all(id).map(u=>{const current=usage(u.id).month;return{id:u.id,name:u.name,enabled:n.removed===null&&!u.deleted&&!!u.enabled&&(u.quota===null||current.up+current.down<u.quota),expires:u.expires,credentials:JSON.parse(store.unseal(u.credentials)),lines:u.deleted?[]:grants(u.id).filter(g=>g.nodeId===id).map(g=>g.stream)};})};}
+ function report(id,bearer,input){
+  const n=node(id);if(typeof bearer!=='string'||digest(bearer)!==n.report_hash)throw new HttpError(401,'服务器上报验证失败');
+  if(!input||!Number.isSafeInteger(input.sequence)||input.sequence<1||!Array.isArray(input.counters)||input.counters.length>10000||!Array.isArray(input.presence)||input.presence.length>10000)throw new HttpError(400,'上报数据格式不正确');
+  const sampledAt=input.sampledAt??now();if(!Number.isSafeInteger(sampledAt)||sampledAt<0||sampledAt>now()+60000)throw new HttpError(400,'采样时间不正确');
+  const hash=digest(JSON.stringify(input));if(input.sequence<=n.sequence){if(input.sequence===n.sequence&&hash!==n.report_digest)throw new HttpError(409,'同一上报序号不能对应不同内容');return{ack:n.sequence,command:command(id)};}
+  integer(input.appliedRevision,'已应用版本');if(input.appliedRevision>n.revision)throw new HttpError(409,'已应用版本超过总控下发版本');
+  const snapshot=checkedSnapshot(input.snapshot);if(snapshot.nodeId!==id||snapshot.role!==n.role)throw new HttpError(409,'服务器身份发生变化');
+  input={...input,counters:input.counters.map(c=>({...c}))};
+  const countersSeen=new Set(),presenceSeen=new Set();
+  for(const c of input.counters){c.day??=usageDay(now());if(typeof c.day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(c.day)||!Number.isFinite(Date.parse(c.day+'T00:00:00+08:00'))||usageDay(Date.parse(c.day+'T00:00:00+08:00'))!==c.day||c.day>usageDay(now()))throw new HttpError(400,'流量日期不正确');}
+  for(const c of input.counters){if(!identifier(c?.userId)||!lineIds.includes(c?.stream)||!identifier(c?.epoch)||countersSeen.has(c.userId+':'+c.stream+':'+c.epoch+':'+c.day)||!db.prepare('SELECT 1 FROM cc_grants WHERE node_id=? AND user_id=? AND stream=?').get(id,c.userId,c.stream))throw new HttpError(400,'流量记录不属于该服务器的已分配用户');countersSeen.add(c.userId+':'+c.stream+':'+c.epoch+':'+c.day);integer(c.up,'上传流量');integer(c.down,'下载流量');}
+  for(const p of input.presence){if(!identifier(p?.userId)||presenceSeen.has(p.userId)||!db.prepare('SELECT 1 FROM cc_grants WHERE node_id=? AND user_id=?').get(id,p.userId)||typeof p.online!=='boolean'||![p.up,p.down].every(v=>Number.isFinite(v)&&v>=0&&v<=1e12))throw new HttpError(400,'在线数据格式不正确');presenceSeen.add(p.userId);}
+  return store.transaction(()=>{
+   const at=now(),day=usageDay(at),before=new Map(input.presence.map(p=>[p.userId,presence(p.userId)]));
+   for(const c of input.counters){const prior=db.prepare('SELECT up,down FROM cc_counters WHERE node_id=? AND user_id=? AND stream=? AND epoch=?').get(id,c.userId,c.stream,c.epoch+':'+c.day)||{up:0,down:0};if(c.up<prior.up||c.down<prior.down)throw new HttpError(409,'同一计数周期的流量不能倒退');const up=c.up-prior.up,down=c.down-prior.down,current=db.prepare('SELECT COALESCE(SUM(up),0) up,COALESCE(SUM(down),0) down FROM cc_days WHERE user_id=? AND substr(day,1,7)=?').get(c.userId,c.day.slice(0,7));if(![current.up+up,current.down+down,current.up+up+current.down+down].every(Number.isSafeInteger))throw new HttpError(400,'流量超出精确计数范围');db.prepare('INSERT INTO cc_counters VALUES(?,?,?,?,?,?) ON CONFLICT(node_id,user_id,stream,epoch) DO UPDATE SET up=excluded.up,down=excluded.down').run(id,c.userId,c.stream,c.epoch+':'+c.day,c.up,c.down);db.prepare('INSERT INTO cc_days VALUES(?,?,?,?,0) ON CONFLICT(user_id,day) DO UPDATE SET up=up+excluded.up,down=down+excluded.down').run(c.userId,c.day,up,down);}
+   db.prepare('UPDATE cc_nodes SET snapshot=?,applied=?,contact=?,sequence=?,report_digest=? WHERE id=?').run(JSON.stringify({...snapshot,serverName:n.name,observedAt:sampledAt}),input.appliedRevision,at,input.sequence,hash,id);
+   db.prepare('UPDATE cc_presence SET online=0,up=0,down=0 WHERE node_id=?').run(id);
+   for(const p of input.presence){const old=db.prepare('SELECT last_seen FROM cc_presence WHERE node_id=? AND user_id=?').get(id,p.userId);db.prepare('INSERT INTO cc_presence VALUES(?,?,?,?,?,?,?) ON CONFLICT(node_id,user_id) DO UPDATE SET at=excluded.at,online=excluded.online,up=excluded.up,down=excluded.down,last_seen=excluded.last_seen').run(id,p.userId,sampledAt,Number(p.online),p.up,p.down,p.online?Math.max(old?.last_seen||0,sampledAt):old?.last_seen??null);
+    if(p.online)db.prepare('INSERT INTO cc_last_seen VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET at=MAX(at,excluded.at)').run(p.userId,sampledAt);
+    // One aggregate interval per user, even if multiple nodes report simultaneously.
+    const key='cc-online-'+p.userId,last=store.get(key);if(presence(p.userId).online&&at>=sampledAt&&at-sampledAt<15000&&before.get(p.userId)?.online&&last!==undefined){const elapsed=Math.max(0,Math.min(15000,at-last,at-Date.parse(day+'T00:00:00+08:00')));db.prepare('INSERT INTO cc_days VALUES(?,?,0,0,?) ON CONFLICT(user_id,day) DO UPDATE SET online_ms=online_ms+excluded.online_ms').run(p.userId,day,elapsed);}if(at>=sampledAt&&at-sampledAt<15000)store.set(key,at);
+   }
+   const samples=users();db.prepare('INSERT INTO cc_history VALUES(?,?,?) ON CONFLICT(at) DO UPDATE SET up=excluded.up,down=excluded.down').run(Math.floor(at/5000)*5000,samples.reduce((s,u)=>s+u.speedUp,0),samples.reduce((s,u)=>s+u.speedDown,0));db.prepare('DELETE FROM cc_history WHERE at<?').run(at-86400000);
+   return{ack:input.sequence,command:command(id)};
+  });
+ }
+ function subscription(id){const u=account(id);return{id:u.id,token:u.subscription};}
+ function resolveSubscription(raw){const u=db.prepare('SELECT * FROM cc_users WHERE subscription=? AND deleted IS NULL').get(raw);if(!u)return null;const used=usage(u.id).month;if(!u.enabled||u.expires!==null&&u.expires<=now()||u.quota!==null&&used.up+used.down>=u.quota)return{body:'',title:store.get('cc-settings')?.subscriptionTitle||store.get('settings').serverName,userinfo:`upload=${used.up}; download=${used.down}; total=${u.quota??0}`};const credentials=JSON.parse(store.unseal(u.credentials)),links=[];
+  for(const g of grants(u.id)){const n=node(g.nodeId),line=JSON.parse(n.snapshot).lines.find(x=>x.id===g.stream);if(!line||n.removed!==null)continue;const available=n.contact!==null&&now()-n.contact<20000&&n.applied===n.revision&&presentLine(n.id,line).state==='available',name=presentLine(n.id,line).name+(available?'':' | 当前不可用');if(g.stream.startsWith('hy2'))links.push(`hysteria2://${encodeURIComponent(u.id+':'+credentials.hy2)}@${line.host}:${line.port}/?sni=${line.host}&insecure=0#${encodeURIComponent(name)}`);else links.push('vmess://'+Buffer.from(JSON.stringify({v:'2',ps:name,add:line.host,port:String(line.port),id:credentials.vmess,aid:'0',scy:'auto',net:'tcp',type:'none',host:'',path:'',tls:''})).toString('base64'));}
+  return{body:Buffer.from(links.join('\n')).toString('base64'),title:store.get('cc-settings')?.subscriptionTitle||store.get('settings').serverName,userinfo:`upload=${used.up}; download=${used.down}; total=${u.quota??0}${u.expires?'; expire='+Math.floor(u.expires/1000):''}`};
+ }
+ function removeNode(id){node(id);return store.transaction(()=>{const awaiting=store.get('cc-awaiting-enrollment')||{};delete awaiting[id];store.set('cc-awaiting-enrollment',awaiting);db.prepare('UPDATE cc_nodes SET removed=?,name=?,revision=revision+1 WHERE id=?').run(now(),'removed-'+id,id);db.prepare('UPDATE cc_grants SET enabled=0 WHERE node_id=?').run(id);store.audit('从总控移除服务器',{id});return{ok:true};});}
+ function renameLine(nodeId,id,name){const n=node(nodeId);if(n.removed!==null||!JSON.parse(n.snapshot).lines.some(l=>l.id===id))throw new HttpError(404,'线路不存在');name=text(name,'线路名称',{max:64});store.set('cc-line-names',{...store.get('cc-line-names'),[nodeId+':'+id]:name});store.audit('修改总控线路名称',{nodeId,id});return{ok:true};}
+ function history(range='5m'){const ms=({'5m':300000,'1h':3600000,'24h':86400000})[range];if(!ms)throw new HttpError(400,'请选择有效时间范围');const to=now(),from=to-ms,rows=db.prepare('SELECT * FROM cc_history WHERE at>=? AND at<=? ORDER BY at').all(from,to),step=Math.ceil(rows.length/150)||1,points=[];for(let i=0;i<rows.length;i+=step){const part=rows.slice(i,i+step);points.push({at:part.at(-1).at,up:part.reduce((s,p)=>s+p.up,0)/part.length,down:part.reduce((s,p)=>s+p.down,0)/part.length});}return{from,to,points};}
+ return{enrollmentPlan,removeNode,history,renameLine,nodes,addNode,users,saveUser,deleteUser,deletedUsage,command,report,subscription,resolveSubscription,usage,nodeTarget:id=>{const value=JSON.parse(store.unseal(node(id).target));if(!value)throw new HttpError(409,'该服务器尚未重新接入');return value;}};
+}

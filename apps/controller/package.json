@@ -1,0 +1,8 @@
+{
+  "name": "llhh-controller",
+  "version": "0.1.0-test1",
+  "private": true,
+  "type": "module",
+  "description": "LLHH独立总控开发版",
+  "scripts": { "start": "node src/server.mjs" }
+}

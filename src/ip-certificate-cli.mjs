@@ -1,3 +1,4 @@
+import{componentValue}from'./component.mjs';
 import{boundedIpAttempt}from'./ip-certificate-attempt.mjs';
 import{readFile,mkdir}from'node:fs/promises';
 import{execFile}from'node:child_process';import{fileURLToPath}from'node:url';
@@ -5,7 +6,7 @@ import{promisify}from'node:util';import{isIP}from'node:net';
 import{issueIpCertificate,installIpMaterial}from'./ip-certificate.mjs';
 import{createFirewall}from'./firewall.mjs';import{atomicWrite}from'./system-driver.mjs';
 import{ipCertificatePolicy}from'./ip-certificate-policy.mjs';import{parseWebEnvironment}from'./panel-network.mjs';
-const run=promisify(execFile),mode=process.argv[2],root='/etc/vps-panel',envFile=root+'/web.env',retryFile=root+'/certs/ip/retry.json';
+const run=promisify(execFile),mode=process.argv[2],root=componentValue('/etc/vps-panel'),envFile=root+'/web.env',retryFile=root+'/certs/ip/retry.json';
 if(process.platform!=='linux'||process.getuid()!==0||!['--initial','--renew','--attempt'].includes(mode))throw Error('IP证书只能由服务器安装或续签任务管理');
 const oldText=await readFile(envFile,'utf8'),env=parseWebEnvironment(oldText),origin=new URL(env.VPS_ORIGIN);let system={};try{system=JSON.parse(await readFile(root+'/system.json','utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
 const ip=new URL(system.initialOrigin||origin.origin).hostname;if(isIP(ip)!==4)throw Error('未找到面板初始公网IP');
@@ -18,18 +19,18 @@ if(!state.state&&env.VPS_HTTP_FALLBACK!=='1'&&mode==='--renew')state={state:'tru
 let info;try{info=JSON.parse(await readFile(root+'/certs/ip/status.json','utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
 if(state.state==='trusted'&&info?.ip===ip&&info.notAfter-Date.now()>72*3600000)process.exit(0);
 async function envWrite(value){await atomicWrite(envFile,Object.entries(value).map(([key,value])=>key+'='+value).join('\n')+'\n');}
-async function notify(value){if(mode==='--initial')return;await run('/usr/sbin/runuser',['-u','vps-panel','--',process.execPath,fileURLToPath(new URL('./ip-certificate-notice.mjs',import.meta.url)),JSON.stringify(value)],{timeout:10000,windowsHide:true});}
+async function notify(value){if(mode==='--initial')return;await run('/usr/sbin/runuser',['-u',componentValue('vps-panel'),'--',process.execPath,fileURLToPath(new URL('./ip-certificate-notice.mjs',import.meta.url)),JSON.stringify(value)],{timeout:10000,windowsHide:true});}
 const result=await ipCertificatePolicy({mode:mode==='--initial'?'initial':'renew',state,
  save:async value=>{await atomicWrite(retryFile,JSON.stringify({...value,ip}));await notify({...value,ip}).catch(()=>console.error('证书状态已保存，面板状态通知暂未完成'));},
- attempt:()=>boundedIpAttempt({script:fileURLToPath(import.meta.url),cleanup:()=>createFirewall().removeOwned(['vps-panel-ip-certificate'])}),
+ attempt:()=>boundedIpAttempt({script:fileURLToPath(import.meta.url),cleanup:()=>createFirewall().removeOwned([componentValue('vps-panel-ip-certificate')])}),
  fallback:async()=>{if(system.panelUseAcme||env.VPS_HTTP_FALLBACK==='1')return;const next={...env,VPS_ORIGIN:'http://'+origin.host,VPS_HTTP_FALLBACK:'1'};delete next.VPS_TLS_CERT;delete next.VPS_TLS_KEY;delete next.VPS_ALLOWED_ORIGINS;await envWrite(next);},
  activate:async()=>{
   if(system.panelUseAcme){const{copyFile}=await import('node:fs/promises');for(const name of['fullchain','privkey'])await copyFile(root+'/certs/ip/'+name+'.pem',root+'/certs/panel-initial/panel-'+name+'.pem');if(system.initialOrigin){system.initialOrigin=new URL('https://'+new URL(system.initialOrigin).host).origin;await atomicWrite(root+'/system.json',JSON.stringify(system));}return;}
   await installIpMaterial({ip});
   if(mode==='--initial'&&env.VPS_HTTP_FALLBACK!=='1')return;
-  const next={...env,VPS_ORIGIN:'https://'+origin.host,VPS_HTTP_FALLBACK:'0',VPS_TLS_CERT:'/run/credentials/vps-panel-web.service/fullchain.pem',VPS_TLS_KEY:'/run/credentials/vps-panel-web.service/privkey.pem'};delete next.VPS_ALLOWED_ORIGINS;
-  try{await envWrite(next);if(mode==='--renew'){await run('/usr/bin/systemctl',['restart','vps-panel-web'],{timeout:30000});const{managementHealth}=await import('./management-health.mjs');await managementHealth({attempts:10,totalTimeout:45000});await run('/usr/sbin/runuser',['-u','vps-panel','--',process.execPath,fileURLToPath(new URL('./panel-event.mjs',import.meta.url)),next.VPS_ORIGIN],{timeout:10000}).catch(()=>console.error('HTTPS已启用，地址变更通知暂未完成'));}if(system.initialOrigin){system.initialOrigin=new URL('https://'+new URL(system.initialOrigin).host).origin;await atomicWrite(root+'/system.json',JSON.stringify(system));}}
-  catch(e){await atomicWrite(envFile,oldText);if(mode==='--renew')await run('/usr/bin/systemctl',['restart','vps-panel-web'],{timeout:30000});throw e;}
+  const next={...env,VPS_ORIGIN:'https://'+origin.host,VPS_HTTP_FALLBACK:'0',VPS_TLS_CERT:componentValue('/run/credentials/vps-panel-web.service/fullchain.pem'),VPS_TLS_KEY:componentValue('/run/credentials/vps-panel-web.service/privkey.pem')};delete next.VPS_ALLOWED_ORIGINS;
+  try{await envWrite(next);if(mode==='--renew'){await run('/usr/bin/systemctl',['restart',componentValue('vps-panel-web')],{timeout:30000});const{managementHealth}=await import('./management-health.mjs');await managementHealth({attempts:10,totalTimeout:45000});await run('/usr/sbin/runuser',['-u',componentValue('vps-panel'),'--',process.execPath,fileURLToPath(new URL('./panel-event.mjs',import.meta.url)),next.VPS_ORIGIN],{timeout:10000}).catch(()=>console.error('HTTPS已启用，地址变更通知暂未完成'));}if(system.initialOrigin){system.initialOrigin=new URL('https://'+new URL(system.initialOrigin).host).origin;await atomicWrite(root+'/system.json',JSON.stringify(system));}}
+  catch(e){await atomicWrite(envFile,oldText);if(mode==='--renew')await run('/usr/bin/systemctl',['restart',componentValue('vps-panel-web')],{timeout:30000});throw e;}
  }
 });
 if(result.state==='trusted')console.log('受信任IP证书已就绪，HTTPS已启用，后续正常自动续期。');

@@ -1,0 +1,94 @@
+#!/bin/bash
+set -Eeuo pipefail
+[[ $(id -u) == 0 ]] || { printf '请以root或sudo运行 llhh。\n';exit 1; }
+C='';D='';G='';R='';Z=''
+if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR:-} ]];then C=$'\033[38;5;75m';D=$'\033[38;5;245m';G=$'\033[38;5;78m';R=$'\033[38;5;203m';Z=$'\033[0m';fi
+heading(){ printf '\n%s  LLHH%s  /  %s\n%s  ──────────────────────────────────────────────%s\n' "$C" "$Z" "$1" "$D" "$Z"; }
+ask(){ [[ -r /dev/tty ]] || { printf '当前无交互终端，请指定命令，例如 llhh controller status。\n';exit 1; };printf '\n  %s' "$2" >/dev/tty;IFS= read -r "$1" </dev/tty; }
+base_for(){ case "$1" in node)printf /usr/local/lib/vps-panel;;controller)printf /usr/local/lib/llhh-controller;;*)return 1;;esac; }
+etc_for(){ case "$1" in node)printf /etc/vps-panel;;controller)printf /etc/llhh-controller;;*)return 1;;esac; }
+installed(){ [[ -f $(base_for "$1")/app/package.json ]]; }
+label_for(){ [[ $1 == controller ]] && printf 总控面板 || printf 中转/出口面板; }
+summary(){
+ local part=$1 base; base=$(base_for "$part")
+ if ! installed "$part";then printf '%s尚未安装%s' "$D" "$Z";return;fi
+ python3 - "$base" "$part" <<'PY'
+import pathlib,json,sys
+base=pathlib.Path(sys.argv[1]);role=sys.argv[2]
+try:
+ p=base/'app'/('apps/controller/package.json'if role=='controller'else'package.json');v=json.loads(p.read_text())['version'];print(v,end='')
+except Exception:print('程序不完整，需修复',end='')
+PY
+ local name;name=$(basename "$base")
+ if systemctl is-active --quiet "$name-web.service";then printf '  · %s网页运行中%s' "$G" "$Z";else printf '  · 网页已停止或待修复';fi
+}
+run_cli(){ local base=$1 etc=$2;shift 2;local origin='';[[ ! -f $etc/web.env ]] || origin=$(sed -n 's/^VPS_ORIGIN=//p' "$etc/web.env");runuser -u "$NAME" -- env LLHH_COMPONENT="$PART" VPS_DATA_DIR="$DATA" VPS_ORIGIN="$origin" "$base/runtime/bin/node" "$base/app/src/cli.mjs" "$@"; }
+select_component(){
+ while true;do
+ heading '管理中心'
+ printf '  1  中转 / 出口面板     ';summary node;printf '\n'
+ printf '  2  总控面板            ';summary controller;printf '\n'
+ printf '\n  3  安装面板\n  0  退出\n'
+ ask choice '请选择 [0-3]：'
+ case "$choice" in 1)PART=node;return;;2)PART=controller;return;;3)ACTION=install;PART='';return;;0)exit 0;;*)printf '  请输入上方的数字。\n';;esac
+ done
+}
+PART=${1:-};ACTION=${2:-}
+case "$PART" in node|relay|exit)PART=node;;controller);;install)PART='';ACTION=install;;'')select_component;;*)
+ if installed node && ! installed controller;then ACTION=$PART;PART=node
+ elif installed controller && ! installed node;then ACTION=$PART;PART=controller
+ else printf '请明确选择面板：llhh node %s 或 llhh controller %s\n' "$PART" "$PART";exit 1;fi;;esac
+if [[ $ACTION == install ]];then
+ if [[ $PART == node ]] && ! installed node;then PART='';fi
+ if [[ -z $PART ]];then heading '安装面板';printf '  1  中转端\n  2  出口端\n  3  总控端\n  0  返回\n';ask choice '请选择 [0-3]：';case "$choice" in 1)ROLE=relay;PART=node;;2)ROLE=exit;PART=node;;3)ROLE=controller;PART=controller;;0)exec "$0";;*)exit 1;;esac
+ else ROLE=$([[ $PART == controller ]] && printf controller || python3 -c 'import json;print(json.load(open("/etc/vps-panel/system.json"))["role"])');fi
+ # Prefer the selected component's verified installed entry; otherwise use the
+ # surviving component. Downloads are still verified by the public bootstrap.
+ for owner in "$PART" node controller;do entry=$(base_for "$owner")/app/config/install-entry.sh;if [[ -f $entry ]];then exec bash "$entry" --role "$ROLE";fi;done
+ printf '未找到安装入口，请重新运行官方一行安装命令。\n';exit 1
+fi
+if ! installed "$PART";then heading "$(label_for "$PART")";printf '  此面板尚未安装。另一套面板保持不变。\n';printf '  安装请运行 llhh install。\n';exit 1;fi
+BASE=$(base_for "$PART");ETC=$(etc_for "$PART");NAME=$([[ $PART == controller ]] && printf llhh-controller || printf vps-panel);DATA=/var/lib/$NAME
+export LLHH_COMPONENT=$PART
+while true;do
+ if [[ -z $ACTION ]];then
+  heading "$(label_for "$PART")";printf '  当前版本  ';summary "$PART";printf '\n  操作仅作用于此面板\n\n'
+  printf '  日常与恢复\n  1  查看运行状态          2  查看访问链接\n  3  重置安全入口          4  重置管理员\n  5  启动 / 修复管理服务   6  停止%s\n  7  恢复IP访问\n' "$([[ $PART == controller ]] && printf 总控服务 || printf 所有线路)"
+  [[ $PART == controller ]] || printf '  8  急停并锁定线路        9  解除急停（保持停止）\n'
+  printf '\n  版本与维护\n  10 检查版本更新          11 安装更新\n  12 覆盖 / 全新安装       13 卸载并保留数据\n  14 彻底卸载此面板\n\n  0  返回管理中心\n'
+  ask choice '请选择：'
+  case "$choice" in 1)ACTION=status;;2)ACTION=address;;3)ACTION=reset-entry;;4)ACTION=reset-password;;5)ACTION=recover-web;;6)ACTION=stop;;7)ACTION=enable-ip-access;;8)ACTION=emergency-stop;;9)ACTION=release-emergency;;10)ACTION=check-update;;11)ACTION=update;;12)exec "$0" "$PART" install;;13)ACTION=uninstall-keep;;14)ACTION=uninstall-purge;;0)exec "$0";;*)printf '  输入无效，请重新选择。\n';continue;;esac
+ fi
+ case "$ACTION" in
+ uninstall-keep|uninstall-purge|update|emergency-stop)
+ heading "确认操作 · $(label_for "$PART")";printf '  将执行：%s\n  仅处理当前面板；另一套面板不卸载、不重启。\n' "$(case "$ACTION" in uninstall-purge)printf 彻底卸载;;uninstall-keep)printf 卸载并保留数据;;update)printf 安装更新;;*)printf 急停锁定;;esac)"
+ [[ $ACTION != uninstall-purge ]] || printf '  此面板的账户、配置、证书和统计将永久删除。\n'
+ ask answer '输入 YES 确认，其他输入取消：';[[ $answer == YES ]] || { ACTION='';continue; };;esac
+ if [[ $PART == controller && ( $ACTION == stop || $ACTION == recover-web ) && ${LLHH_CONTROLLER_LOCKED:-0} != 1 ]];then
+  /usr/bin/flock --exclusive "$ETC/controller-control.lock" /usr/bin/env LLHH_CONTROLLER_LOCKED=1 /bin/bash "$0" controller "$ACTION"
+  [[ $# == 0 ]] || exit 0
+  ask ignored '按回车继续…';ACTION='';continue
+ fi
+ printf '\n%s  › 正在处理，请稍候…%s\n' "$C" "$Z"
+ case "$ACTION" in
+ stop|stop-all)
+ if [[ $PART == controller ]];then
+  "$BASE/runtime/bin/node" "$BASE/app/apps/controller/src/control.mjs" stop
+  systemctl disable "$NAME-web.service" "$NAME-agent.service" "$NAME-ip-certificate.timer";systemctl stop "$NAME-web.service" "$NAME-agent.service" "$NAME-ip-certificate.timer"
+ else "$BASE/runtime/bin/node" "$BASE/app/src/emergency-cli.mjs" stop-all;fi;;
+ recover-web)
+ units=("$NAME-agent.service" "$NAME-web.service")
+ if [[ $PART == controller ]];then units+=("$NAME-ip-certificate.timer");"$BASE/runtime/bin/node" "$BASE/app/apps/controller/src/control.mjs" start;else units+=("$NAME-auth.service" "$NAME-worker.service");fi
+ for unit in "${units[@]}";do if systemctl is-failed --quiet "$unit";then systemctl reset-failed "$unit";fi;done
+ systemctl enable --now "${units[@]}";systemctl restart "$NAME-web.service";systemctl is-active --quiet "${units[@]}";;
+ emergency-stop) [[ $PART == node ]] || { printf '总控没有代理线路。\n';exit 1; };"$BASE/runtime/bin/node" "$BASE/app/src/emergency-cli.mjs" emergency-stop;;
+ status)run_cli "$BASE" "$ETC" status | python3 "$BASE/app/scripts/ssh_status.py";;
+ address|reset-entry|reset-password|enable-ip-access|release-emergency|check-update|update|uninstall-keep|uninstall-purge)run_cli "$BASE" "$ETC" "$ACTION";;
+ *)printf '不支持的操作，请直接运行 llhh。\n';exit 1;;esac
+ case "$ACTION" in update|uninstall-keep|uninstall-purge|enable-ip-access)notice='请求已提交';;*)notice='操作完成';;esac
+ printf '%s  ✓ %s%s\n' "$G" "$notice" "$Z"
+ # Explicit commands are suitable for scripts; interactive sessions return to
+ # the same component without losing the selected management target.
+ [[ $# == 0 ]] || exit 0
+ ask ignored '按回车继续…';ACTION=''
+done

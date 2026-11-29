@@ -23,4 +23,4 @@ curl --proto "=https" --tlsv1.2 -fsSL --retry 3 --connect-timeout 15 --max-time 
 step="检查下载脚本完整性"
 bash -n "$file"
 step="运行LLHH安装引导"
-bash "$file"
+bash "$file" "$@"

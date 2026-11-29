@@ -17,7 +17,7 @@ test('线路累计跨核心和面板重启持久保存，重复样本不累计�
  store.applyTraffic({...sample,up:120,down:250});store.applyTraffic({...sample,epoch:'second',up:10,down:20});
  store.db.prepare('DELETE FROM users').run();const route=lineUsage(store).routes.find(item=>item.id==='att');
  assert.equal(route.uploadBytes,130);assert.equal(route.downloadBytes,270);assert.equal(route.state,'unknown');assert.equal(route.uploadBytesPerSecond,null);
- const snapshot=nodeSnapshot(store);assert.equal(snapshot.management.controllerImplemented,false);assert.equal(snapshot.remoteConfiguration,false);
+ const snapshot=nodeSnapshot(store);assert.equal(snapshot.management.controllerImplemented,true);assert.equal(snapshot.remoteConfiguration,false);
  assert.ok(!JSON.stringify(snapshot).includes('unused-test-value'));assert.equal(snapshot.nodeId,store.get('identity'));
 });
 

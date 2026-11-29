@@ -72,10 +72,10 @@ test('首次选择出口角色同步系统管理器；同步失败不标记初�
  assert.equal(calls.at(-1)[0],'switch-role');assert.deepEqual(calls.at(-1)[1],{role:'exit',confirmed:true});assert.equal(f.app.store.get('settings').role,'exit');assert.equal(f.app.store.get('runtime').emergencyStop,true);
 });
 
-test('预留总控数据接口只读且需要管理员会话，未实现远程控制不开放写入',async t=>{
+test('总控发现接口只读且需要管理员会话，不开放通用远程写入',async t=>{
  const f=await fixture(t);assert.equal((await f.request('api/integration')).status,401);
  await f.login();const response=await f.auth('api/integration');assert.equal(response.status,200);
- const value=await response.json();assert.equal(value.contractVersion,1);assert.equal(value.management.mode,'standalone');assert.equal(value.management.controllerImplemented,false);
+ const value=await response.json();assert.equal(value.contractVersion,1);assert.equal(value.management.mode,'standalone');assert.equal(value.management.controllerImplemented,true);
  assert.equal(value.remoteConfiguration,false);assert.ok(!JSON.stringify(value).includes(f.app.store.get('entrance').value));
  assert.equal((await f.auth('api/integration',{method:'POST',data:{mode:'managed'}})).status,404);
  assert.equal((await f.auth('api/line-usage')).status,200);

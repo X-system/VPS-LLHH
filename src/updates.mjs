@@ -1,3 +1,5 @@
+import{componentValue}from'./component.mjs';
+import{updateComponent}from'./update-component.mjs';
 import{readFile,mkdir}from'node:fs/promises';
 import{join}from'node:path';
 import{fileURLToPath}from'node:url';
@@ -7,10 +9,10 @@ import{releasePolicy}from'./update-policy.mjs';
 
 export function repositoryName(value){if(typeof value!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(value)||value.split('/').some(part=>part==='..'||part.endsWith('.git')))throw new Error('仓库格式应为GitHub用户名/仓库名');return value;}
 export function releaseAsset(repository,release,{allowTest=false,role='relay'}={}){
- repositoryName(repository);if(!['relay','exit'].includes(role))throw new Error('安装角色错误');
+ repositoryName(repository);const component=updateComponent(role);
  const prefix=role+'-v',version=release?.tag_name?.startsWith(prefix)?release.tag_name.slice(prefix.length):null,parsed=parseVersion(version);
  if(!release||release.draft||!parsed||!Array.isArray(release.assets)||!!release.prerelease!==(parsed.test!==null)||parsed.test!==null&&!allowTest||release.body?.includes('<!-- llhh:installer -->'))throw new Error('没有可用的发布版本');
- const name='vps-panel-v'+version+'.tar.gz',asset=release.assets.find(item=>item.name===name);
+ const name=component.archive(version),asset=release.assets.find(item=>item.name===name);
  if(!asset||!Number.isInteger(asset.size)||asset.size<=0||asset.size>20*1024*1024||!/^sha256:[a-f0-9]{64}$/.test(asset.digest||''))throw new Error('发布包缺失、过大或没有GitHub SHA256校验');
  const expected=`https://github.com/${repository}/releases/download/${release.tag_name}/${name}`;
  if(asset.browser_download_url!==expected)throw new Error('发布包地址与配置仓库不一致');
@@ -20,18 +22,18 @@ export function newerVersion(candidate,current){return!!parseVersion(candidate)&
 export const builtInRepository='X-system/VPS-LLHH';
 export function beijingDay(now){return new Date(now+8*3600000).toISOString().slice(0,10);}
 export function dailyCheckDue(now,lastDay){return new Date(now+8*3600000).getUTCHours()>=8&&beijingDay(now)!==lastDay;}
-export function createUpdateManager({directory='/etc/vps-panel',coreDirectory='/usr/local/lib/vps-panel',fetchImpl=fetch,schedule,getRole=async()=> 'relay',clock=Date.now,sourceRepository=builtInRepository,isRunning=async()=>false}={}){
+export function createUpdateManager({directory=componentValue('/etc/vps-panel'),coreDirectory=componentValue('/usr/local/lib/vps-panel'),fetchImpl=fetch,schedule,getRole=async()=> 'relay',clock=Date.now,sourceRepository=builtInRepository,isRunning=async()=>false}={}){
  const repository=repositoryName(sourceRepository);let checking=null,ticking=null,queueing=false;
  const read=async(name,fallback=null)=>{try{return JSON.parse(await readFile(join(directory,name),'utf8'));}catch(e){if(e.code==='ENOENT')return fallback;throw e;}};
  const write=(name,value)=>atomicWrite(join(directory,name),JSON.stringify(value));
- async function version(){return JSON.parse(await readFile(fileURLToPath(new URL('../package.json',import.meta.url)),'utf8')).version;}
+ async function version(){return JSON.parse(await readFile(fileURLToPath(new URL('../'+updateComponent(await getRole()).packagePath,import.meta.url)),'utf8')).version;}
  async function check(){
   if(checking)return checking;
   checking=(async()=>{const current=await version(),allowTest=parseVersion(current)?.test!=null,role=await getRole(),found=[];
-   if(!['relay','exit'].includes(role))throw new Error('安装角色错误');
+   updateComponent(role);
    try{
     for(let page=1;page<=10;page++){
-     const response=await fetchImpl('https://api.github.com/repos/'+repository+'/releases?per_page=100&page='+page,{headers:{Accept:'application/vnd.github+json','User-Agent':'vps-panel-updater','X-GitHub-Api-Version':'2026-03-10'},redirect:'error',signal:AbortSignal.timeout(15000)});
+     const response=await fetchImpl('https://api.github.com/repos/'+repository+'/releases?per_page=100&page='+page,{headers:{Accept:'application/vnd.github+json','User-Agent':componentValue('vps-panel-updater'),'X-GitHub-Api-Version':'2026-03-10'},redirect:'error',signal:AbortSignal.timeout(15000)});
      if(!response.ok)throw new Error('暂时无法检查更新，请稍后重试');const releases=await response.json();if(!Array.isArray(releases))throw new Error('更新信息格式错误');
      for(const release of releases)try{found.push(releaseAsset(repository,release,{allowTest,role}));}catch{}
      if(releases.length<100)break;
@@ -93,7 +95,7 @@ export function createUpdateManager({directory='/etc/vps-panel',coreDirectory='/
    if(await isRunning())throw new Error('更新正在执行，不能重新预约');await write('update-plan.json',{state:'scheduled',at:input.at,version:asset.version,asset,confirmedAt:clock()});return{accepted:true,at:input.at,version:asset.version};
   },
   async cancel(){if((await status()).required)throw new Error('紧急安全更新不能取消');const plan=await read('update-plan.json');if(plan&&!['scheduled','failed'].includes(plan.state))throw new Error('更新已经开始，不能取消');await write('update-plan.json',null);return{cancelled:true};},
-  async diagnostics(){return{format:'vps-panel-update-diagnostics',at:clock(),status:await status(),history:await read('update-history.json',[])};},
-  async rollback(input){if((await status()).required)throw new Error('当前需要紧急安全更新，不能通过回退跳过');if(input.confirmed!==true)throw new Error('回滚会恢复升级前的配置与统计，请确认');await readFile('/var/cache/vps-panel-updates/previous/panel.sqlite');await schedule(join(coreDirectory,'app/src/update-runner.mjs'),'--rollback');return{accepted:true};}
+  async diagnostics(){return{format:componentValue('vps-panel-update-diagnostics'),at:clock(),status:await status(),history:await read('update-history.json',[])};},
+  async rollback(input){if(await getRole()==='controller')throw new Error('总控仅在更新失败时自动回退，不支持手动恢复旧用户权限与统计');if((await status()).required)throw new Error('当前需要紧急安全更新，不能通过回退跳过');if(input.confirmed!==true)throw new Error('回滚会恢复升级前的配置与统计，请确认');await readFile(componentValue('/var/cache/vps-panel-updates/previous/panel.sqlite'));await schedule(join(coreDirectory,'app/src/update-runner.mjs'),'--rollback');return{accepted:true};}
  };
 }

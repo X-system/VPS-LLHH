@@ -121,3 +121,11 @@ test('Hy2逐条线路权限实时生效；协议和出口的组合不能扩大�
  assert.equal((await f.request()).ok,false);assert.equal((await f.request({exit:'direct'})).ok,true);
  f.store.db.prepare('UPDATE user_lines SET lines=? WHERE user_id=?').run('[]',f.id);assert.equal((await f.request({exit:'direct'})).ok,false);
 });
+
+
+test('总控离线多日仍使用已接收权限，首次未授权、用户到期、停用与人工停止照常拒绝',async t=>{
+ const f=await fixture(t);f.store.set('controller-binding',{confirmed:true,receivedRevision:0});assert.equal((await f.request()).ok,false);
+ f.store.set('controller-binding',{confirmed:true,receivedRevision:2,commandHash:'a'.repeat(64),lastContact:f.store.clock()});f.advance(3*86400000);assert.equal((await f.request()).ok,true);
+ f.store.db.prepare('UPDATE users SET expires=? WHERE id=?').run(f.store.clock()-1,f.id);assert.equal((await f.request()).ok,false);f.store.db.prepare('UPDATE users SET expires=NULL,enabled=0 WHERE id=?').run(f.id);assert.equal((await f.request()).ok,false);
+ f.store.db.prepare('UPDATE users SET enabled=1 WHERE id=?').run(f.id);f.store.set('runtime',{maintenance:true,emergencyStop:false});assert.equal((await f.request()).ok,false);
+});

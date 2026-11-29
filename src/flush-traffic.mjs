@@ -1,10 +1,11 @@
+import{componentValue}from'./component.mjs';
 import{openStore}from'./store.mjs';
 import{readSecret}from'./deployment.mjs';
 import{agentRequest}from'./agent-client.mjs';
 import{readHy2,readXray,ingestSnapshot}from'./collectors.mjs';
 import{streams}from'./access.mjs';
 
-const store=await openStore({directory:'/var/lib/vps-panel'});
+const store=await openStore({directory:componentValue('/var/lib/vps-panel')});
 try{
  const config=readSecret(store,'relay-config');
  if(config){

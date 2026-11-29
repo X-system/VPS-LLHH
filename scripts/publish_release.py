@@ -4,11 +4,12 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 VERSION_PATTERN=r'v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-test[1-9]\d*)?'
 MARKER='<!-- llhh:installer -->'
 
-def release_notes(root,version,required=True):
-    path=root/'docs/releases'/(version.removeprefix('v')+'.md')
+def release_notes(root,version,required=True,component='node'):
+    folder='apps/controller/releases'if component=='controller'else'docs/releases'
+    path=root/folder/(version.removeprefix('v')+'.md')
     text=path.read_text(encoding='utf-8').strip()if path.exists()else''
     if required and(len(text)<80 or not re.search(r'新增|修复|改进|优化|调整|更新',text)):
-        raise RuntimeError('请先编写本版本更新说明：docs/releases/'+version.removeprefix('v')+'.md')
+        raise RuntimeError('请先编写本版本更新说明：'+folder+'/'+version.removeprefix('v')+'.md')
     return text
 def installer(repository,version,source):
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}',repository):raise ValueError('Invalid repository')
@@ -18,8 +19,10 @@ def installer(repository,version,source):
     return source.replace("REPOSITORY=''\n",'REPOSITORY='+repr(repository)+'\n')
 def main():
     repository=os.environ.get('GITHUB_REPOSITORY','');revision=os.environ.get('GITHUB_SHA','')
-    version='v'+json.loads((ROOT/'package.json').read_text(encoding='utf-8'))['version']
-    release_notes(ROOT,version)
+    component=os.environ.get('LLHH_RELEASE_COMPONENT','node')
+    if component not in('node','controller'):raise ValueError('Invalid release component')
+    version='v'+json.loads((ROOT/('apps/controller/package.json'if component=='controller'else'package.json')).read_text(encoding='utf-8'))['version']
+    release_notes(ROOT,version,component=component)
     bootstrap_source=(ROOT/'bootstrap.sh').read_text(encoding='utf-8')
     if '# LLHH_EMBED_ENVIRONMENT' in bootstrap_source:
         bootstrap_source=bootstrap_source.replace('# LLHH_EMBED_ENVIRONMENT',(ROOT/'config/install-environment.sh').read_text(encoding='utf-8'))
@@ -57,22 +60,24 @@ def main():
     installer_files={'bootstrap.sh':bootstrap,'bootstrap.sh.sha256':(hashlib.sha256(bootstrap).hexdigest()+'  bootstrap.sh\n').encode()}
     def publish(root,version,commit,role):
         tag=role+'-'+version
+        release_component='controller'if role=='controller'else'node'
+        notes_folder='apps/controller/releases'if role=='controller'else'docs/releases'
+        package_name=('llhh-controller-'if role=='controller'else'vps-panel-')+version+'.tar.gz'
         status,release=request(api+'/releases/tags/'+tag)
         test='-test'in tag
         if status==404:
-            notes=root/'docs/releases'/(version[1:]+'.md')
-            release_notes(root,version,required=root==ROOT)
-            body={'tag_name':tag,'target_commitish':commit,'name':'【'+('中转端'if role=='relay'else '出口端')+'】'+version[1:]+('（测试版）'if test else ''),'draft':True,'prerelease':test,'body':('测试版，尚非正式发布。'if test else '正式版本。')+' Debian 12 amd64。固定标签和程序包不覆盖。安装后按中文网页配置；代理默认停止。BBRX（如提供）为实验性功能，未验证提速收益。'}
+            notes=root/notes_folder/(version[1:]+'.md')
+            release_notes(root,version,required=root==ROOT,component=release_component)
+            body={'tag_name':tag,'target_commitish':commit,'name':'【'+({'relay':'中转端','exit':'出口端','controller':'总控端'}[role])+'】'+version[1:]+('（测试版）'if test else ''),'draft':True,'prerelease':test,'body':('测试版，尚非正式发布。'if test else '正式版本。')+' Debian 12 amd64。固定标签和程序包不覆盖。安装后按中文网页配置；代理默认停止。BBRX（如提供）为实验性功能，未验证提速收益。'}
             if notes.exists():body['body']=notes.read_text(encoding='utf-8')
             policy_file=root/'config/update-policy.json'
             if policy_file.exists():
                 policy=json.loads(policy_file.read_text(encoding='utf-8'))
-                if policy.get('required')is True and role in policy.get('roles',['relay','exit']):body['body']+='\n\n<!-- llhh:update-policy {"required":true} -->'
+                if policy.get('required')is True and role in policy.get('roles',['relay','exit','controller']):body['body']+='\n\n<!-- llhh:update-policy {"required":true} -->'
             _,release=request(api+'/releases','POST',json.dumps(body).encode())
         # Explicitly authorized replacement of this test build only. Preserve old
         # source refs and program assets rather than losing the previous build.
-        if root==ROOT and test and version=='v0.3.3-test2' and os.environ.get('LLHH_REPLACE_TEST_RELEASE')==version:
-            package_name='vps-panel-'+version+'.tar.gz'
+        if root==ROOT and test and (release_component,version) in (('node','v0.3.3-test2'),('controller','v0.1.0-test1')) and os.environ.get('LLHH_REPLACE_TEST_RELEASE')==version:
             package_digest='sha256:'+hashlib.sha256((root/'dist'/package_name).read_bytes()).hexdigest()
             current=next((a for a in release.get('assets',[])if a['name']==package_name),None)
             if not current or current.get('digest')!=package_digest:
@@ -100,25 +105,27 @@ def main():
         if not release['draft']:
             if root==ROOT and os.environ.get('LLHH_REFRESH_BOOTSTRAP')=='1':
                 upload(release,installer_files,rolling=True)
-                notes=release_notes(root,version)
+                notes=release_notes(root,version,component=release_component)
                 # Keep an existing required-update marker when refreshing public notes.
                 markers=re.findall(r'<!-- llhh:update-policy [^\n]*? -->',release.get('body',''))
                 if markers:notes+='\n\n'+'\n'.join(markers)
                 if notes!=release.get('body'):request(api+'/releases/'+str(release['id']),'PATCH',json.dumps({'body':notes}).encode())
             print(tag+' already published; immutable program release retained.');return
         if release.get('target_commitish')!=commit:raise RuntimeError('Draft belongs to another commit; inspect before resuming')
-        files={name:(root/'dist'/name).read_bytes()for name in ['vps-panel-'+version+'.tar.gz','vps-panel-'+version+'.tar.gz.sha256']}
+        files={name:(root/'dist'/name).read_bytes()for name in [package_name,package_name+'.sha256']}
         upload(release,{**files,**installer_files},rolling=root==ROOT and os.environ.get('LLHH_REPLACE_TEST_RELEASE')==version)
         published={'draft':False,'prerelease':test,'make_latest':'false'if test else 'true'}
         if root==ROOT:
-            published['body']=release_notes(root,version)
+            published['body']=release_notes(root,version,component=release_component)
             policy_path=root/'config/update-policy.json'
-            if policy_path.exists()and json.loads(policy_path.read_text()).get('required')is True:published['body']+='\n\n<!-- llhh:update-policy {"required":true} -->'
+            if policy_path.exists():
+                policy=json.loads(policy_path.read_text())
+                if policy.get('required')is True and role in policy.get('roles',['relay','exit','controller']):published['body']+='\n\n<!-- llhh:update-policy {"required":true} -->'
         request(api+'/releases/'+str(release['id']),'PATCH',json.dumps(published).encode())
         print('Published '+tag)
-    for role in ['relay','exit']:publish(ROOT,version,revision,role)
+    for role in (['controller']if component=='controller'else['relay','exit']):publish(ROOT,version,revision,role)
     historical=ROOT/'config/historical-releases.json'
-    if historical.exists():
+    if component=='node'and historical.exists():
         for item in json.loads(historical.read_text(encoding='utf-8')):
             tag=item['tag'];commit=item['commit']
             if not re.fullmatch(VERSION_PATTERN,tag)or not re.fullmatch('[a-f0-9]{40}',commit):raise ValueError('Invalid historical release')

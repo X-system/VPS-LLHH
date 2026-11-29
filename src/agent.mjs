@@ -1,8 +1,10 @@
+import{componentValue}from'./component.mjs';
 import http from'node:http';
 import{chmod,mkdir,lstat}from'node:fs/promises';
 import{resolve}from'node:path';
 import{fileURLToPath}from'node:url';
 import{createSystemDriver}from'./system-driver.mjs';
+import{agentRequest}from'./agent-client.mjs';
 
 export function createAgent({driver}){
  let busy=false,urgent=0,readers=0,pending=0;
@@ -32,12 +34,13 @@ export function createAgent({driver}){
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  if(process.platform!=='linux'||process.getuid()!==0)throw new Error('系统管理器必须在Linux中由root服务启动');
- const socket='/run/vps-panel/agent.sock';
- await mkdir('/run/vps-panel',{recursive:true,mode:0o750});
+ const socket=componentValue('/run/vps-panel/agent.sock');
+ await mkdir(componentValue('/run/vps-panel'),{recursive:true,mode:0o750});
  try{await lstat(socket);throw new Error('管理器套接字已存在，请通过systemd重启，避免覆盖其他进程');}catch(error){if(error.code!=='ENOENT')throw error;}
  const driver=createSystemDriver(),agent=createAgent({driver});
+ const listenerTimer=setInterval(()=>agentRequest('sync-panel-guard',{}, {socketPath:socket,timeout:15000}).catch(()=>{}),30000);listenerTimer.unref();
  const timer=setInterval(()=>driver.renewCertificates().catch(()=>{}),3600000);timer.unref();
  const updateTimer=setInterval(()=>driver.maintainUpdates().catch(()=>{}),30000);updateTimer.unref();
  agent.server.listen(socket,async()=>{await chmod(socket,0o660);console.log('本机系统管理器已启动');driver.renewCertificates().catch(()=>{});driver.maintainUpdates().catch(()=>{});});
- for(const signal of['SIGINT','SIGTERM'])process.once(signal,()=>agent.close().then(()=>process.exit(0)));
+ for(const signal of['SIGINT','SIGTERM'])process.once(signal,()=>{clearInterval(listenerTimer);clearInterval(timer);clearInterval(updateTimer);agent.close().then(()=>process.exit(0));});
 }

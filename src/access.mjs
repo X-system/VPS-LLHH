@@ -1,3 +1,4 @@
+import{controllerAuthorizationValid}from'./controller-mode.mjs';
 import { createHash } from 'node:crypto';
 import { kickHy2 } from './collectors.mjs';
 import{allowsLine,lineIds,linePermissions}from'./line-permissions.mjs';
@@ -10,7 +11,7 @@ export function permitted(user,stream,now,runtime,role='relay'){
     allowsLine(user,stream);
 }
 export function accessUsers(store){
-  return store.db.prepare('SELECT u.*,COALESCE(t.up,0) AS up,COALESCE(t.down,0) AS down FROM users u LEFT JOIN totals t ON t.user_id=u.id').all().map(row=>({...row,enabled:!!row.enabled,protocols:JSON.parse(row.protocols),exits:JSON.parse(row.exits),lines:linePermissions(store,row.id),credentials:JSON.parse(store.unseal(row.credentials))}));
+  return store.db.prepare('SELECT u.*,COALESCE(t.up,0) AS up,COALESCE(t.down,0) AS down FROM users u LEFT JOIN totals t ON t.user_id=u.id').all().map(row=>({...row,enabled:!!row.enabled&&controllerAuthorizationValid(store),protocols:JSON.parse(row.protocols),exits:JSON.parse(row.exits),lines:linePermissions(store,row.id),credentials:JSON.parse(store.unseal(row.credentials))}));
 }
 function fingerprint(user,protocol){return createHash('sha256').update(user.credentials[protocol]).digest('hex');}
 // Ports and process identities come from the trusted manager, never from a browser request.

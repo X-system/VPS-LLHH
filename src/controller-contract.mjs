@@ -1,10 +1,10 @@
 import{lineUsage}from'./line-usage.mjs';
 
-// Internal/read-only contract. Machine authentication and remote writes are deliberately absent.
+// Read-only discovery endpoint. Enrollment and user snapshots use separate authenticated machine routes.
 export function nodeCapabilities(store){
  return{contractVersion:1,nodeId:store.get('identity'),serverName:store.get('settings').serverName,role:store.get('settings').role,
-  management:{mode:'standalone',controllerImplemented:false},protocols:['vmess','hy2'],exits:['direct','att'],
-  telemetry:{lineUsage:true,userUsage:true,lastOnline:true,speedUnit:'bytes/second',trafficUnit:'bytes'},
+  management:{mode:store.get('controller-binding')?'controller':'standalone',controllerImplemented:true},protocols:['vmess','hy2'],exits:['direct','att'],
+  telemetry:{lineUsage:true,userUsage:!store.get('controller-binding'),lastOnline:!store.get('controller-binding'),speedUnit:'bytes/second',trafficUnit:'bytes'},
   remoteConfiguration:false};
 }
 export function nodeSnapshot(store){

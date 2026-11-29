@@ -1,3 +1,4 @@
+import{componentValue}from'./component.mjs';
 import{generateKeyPairSync,createPrivateKey,createPublicKey}from'node:crypto';
 import{isIP}from'node:net';
 import{interfaceName,publicKey,port}from'./core-config.mjs';
@@ -46,7 +47,7 @@ export function exitRules(raw){
  const config=validateNetwork(raw);check(config.role==='exit','此规则仅用于出口机');
  const wg=config.wireguardInterface,phy=config.physicalInterface;
  // Only traffic on our tunnel is constrained. Existing host firewall policies remain in force.
- return `table inet vps_panel_forward {
+ return componentValue(`table inet vps_panel_forward {
  chain forward {
   type filter hook forward priority -5; policy accept;
   iifname "${wg}" oifname "${phy}" ip saddr { ${config.peers.map(peer=>peer.address).join(', ')||'10.76.0.255'} } ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } counter reject
@@ -66,7 +67,7 @@ table ip vps_panel_nat {
   ip saddr 10.76.0.0/24 oifname "${phy}" masquerade
  }
 }
-`;
+`);
 }
 export function routePlan(raw){
  const config=validateNetwork(raw),wg=config.wireguardInterface;

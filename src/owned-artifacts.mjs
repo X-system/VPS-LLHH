@@ -1,9 +1,10 @@
+import{componentValue}from'./component.mjs';
 import{readFile,lstat,realpath,unlink,readdir,rm}from'node:fs/promises';
 import{resolve,dirname,join}from'node:path';
 import{createHash}from'node:crypto';
 import{atomicWrite}from'./system-driver.mjs';
 const digest=data=>createHash('sha256').update(data).digest('hex');
-const ledger='/etc/vps-panel/install-artifacts.json';
+const ledger=componentValue('/etc/vps-panel/install-artifacts.json');
 export async function registerInstallerArtifact(path,{ledgerPath=ledger,parents=['/tmp','/var/tmp']}={}){
  const full=resolve(path);if(!parents.includes(dirname(full)))return false;
  const stat=await lstat(full);if(!stat.isFile()||stat.isSymbolicLink()||await realpath(full)!==full)return false;
@@ -19,11 +20,11 @@ export async function removeInstallerArtifacts({ledgerPath=ledger,parents=['/tmp
 }
 export async function removeProgramResidues(){
  // Exact program-owned namespaces; never remove packages, shared logs or caches.
- for(const path of['/var/cache/vps-panel-updates','/var/cache/vps-panel','/var/log/vps-panel','/run/vps-panel',...['vmess-att','vmess-direct','hy2-att','hy2-direct'].map(s=>'/run/vps-panel-core-'+s)]){
+ for(const path of[componentValue('/var/cache/vps-panel-updates'),componentValue('/var/cache/vps-panel'),componentValue('/var/log/vps-panel'),componentValue('/run/vps-panel'),...['vmess-att','vmess-direct','hy2-att','hy2-direct'].map(s=>componentValue('/run/vps-panel-core-')+s)]){
   try{const stat=await lstat(path);if(!stat.isDirectory()||stat.isSymbolicLink()||await realpath(path)!==path)throw Error('残留目录身份不正确，拒绝删除：'+path);await rm(path,{recursive:true});}catch(e){if(e.code!=='ENOENT')throw e;}
  }
  for(const name of await readdir('/var/tmp')){
-  if(!/^vps-panel-(install|bootstrap)\.[A-Za-z0-9]{8}$/.test(name))continue;
+  if(!componentValue(/^vps-panel-(install|bootstrap)\.[A-Za-z0-9]{8}$/).test(name))continue;
   const path=join('/var/tmp',name);const stat=await lstat(path);if(!stat.isDirectory()||stat.isSymbolicLink()||stat.uid!==0)continue;
   let owned=false;for(const sub of['app/package.json','source/package.json'])try{if(JSON.parse(await readFile(join(path,sub),'utf8')).name==='vps-panel')owned=true;}catch{}
   if(owned)await rm(path,{recursive:true});

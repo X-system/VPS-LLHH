@@ -1,3 +1,4 @@
+import{componentValue}from'./component.mjs';
 import{readFile,lstat,realpath}from'node:fs/promises';
 
 export async function verifyUninstallRoots(roots){
@@ -22,8 +23,8 @@ export async function stopUninstallUnits(run,units){
  return present;
 }
 export async function deleteUninstallAccounts(run,identities={},accounts={}){
- const allowed=['vps-panel','vps-panel-vmess-att','vps-panel-vmess-direct','vps-panel-hy2-att','vps-panel-hy2-direct'];
- for(const name of allowed){const stream=name.slice(10).replace(/-(att|direct)$/,'.$1'),uid=accounts[name]?.uid??(name==='vps-panel'?undefined:identities[stream]);if(!Number.isInteger(uid))continue;
+ const allowed=[componentValue('vps-panel'),componentValue('vps-panel-vmess-att'),componentValue('vps-panel-vmess-direct'),componentValue('vps-panel-hy2-att'),componentValue('vps-panel-hy2-direct')];
+ for(const name of allowed){const stream=name.slice(10).replace(/-(att|direct)$/,'.$1'),uid=accounts[name]?.uid??(name===componentValue('vps-panel')?undefined:identities[stream]);if(!Number.isInteger(uid))continue;
   try{const actual=Number((await run('/usr/bin/id',['-u',name])).stdout.trim());if(actual===uid)await run('/usr/sbin/userdel',[name]);else throw Error('管理账户身份发生变化，拒绝删除：'+name);}catch(e){if(e.code!==1&&e.code!==6)throw e;}
  }
  for(const name of allowed){const gid=accounts[name]?.gid;if(!Number.isInteger(gid))continue;try{const line=(await run('/usr/bin/getent',['group',name])).stdout.trim().split(':');if(Number(line[2])===gid&&!line[3])await run('/usr/sbin/groupdel',[name]);}catch(e){if(![2,6,8].includes(e.code))throw e;}}

@@ -1,3 +1,4 @@
+import{componentValue}from'./component.mjs';
 import{readFile,lstat,realpath}from'node:fs/promises';
 import{resolve,join}from'node:path';
 import{execFile}from'node:child_process';
@@ -6,9 +7,9 @@ import{atomicWrite}from'./system-driver.mjs';
 import{nftFingerprint}from'./nft-integrity.mjs';
 
 if(process.platform!=='linux'||process.getuid()!==0)throw new Error('内核规则只能由root管理');
-const operation=process.argv[2],checking=operation?.startsWith('check-'),name=checking?operation.slice(6):operation,families={guard:[['inet','vps_panel_guard']],forward:[['inet','vps_panel_forward'],['ip','vps_panel_nat']]};
+const operation=process.argv[2],checking=operation?.startsWith('check-'),name=checking?operation.slice(6):operation,families={guard:[['inet',componentValue('vps_panel_guard')]],forward:[['inet',componentValue('vps_panel_forward')],['ip',componentValue('vps_panel_nat')]]};
 if(!Object.hasOwn(families,name))throw new Error('规则集标识错误');
-const directory=resolve(process.argv[3]||'/etc/vps-panel'),stat=await lstat(directory);
+const directory=resolve(process.argv[3]||componentValue('/etc/vps-panel')),stat=await lstat(directory);
 if(!stat.isDirectory()||stat.isSymbolicLink()||stat.uid!==0||(stat.mode&0o022)||await realpath(directory)!==directory)throw new Error('内核规则目录不安全');
 const run=promisify(execFile),options={timeout:15000,maxBuffer:1024*1024,windowsHide:true},deletes=[];
 if(checking){

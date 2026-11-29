@@ -1,3 +1,4 @@
+import{componentValue}from'./component.mjs';
 import { isIP } from 'node:net';
 import { HttpError } from './validation.mjs';
 import{allowsLine}from'./line-permissions.mjs';
@@ -50,12 +51,12 @@ export function buildRelayConfigs(raw,users,now=Date.now()){
     const device=exit==='att'?config.wireguardInterface:config.physicalInterface;
     const stats=config.stats[name];
     if(protocol==='hy2'){
-      result[name]={listen:`0.0.0.0:${config.ports.hy2[exit]}`,tls:{cert:'/etc/vps-panel/certs/fullchain.pem',key:'/etc/vps-panel/certs/privkey.pem',sniGuard:'strict'},
+      result[name]={listen:`0.0.0.0:${config.ports.hy2[exit]}`,tls:{cert:componentValue('/etc/vps-panel/certs/fullchain.pem'),key:componentValue('/etc/vps-panel/certs/privkey.pem'),sniGuard:'strict'},
         auth:config.authServices?{type:'http',http:{url:`http://127.0.0.1:${config.authServices.port}/hy2/${exit}/${config.authServices.secrets['hy2.'+exit]}`,insecure:false}}:{type:'userpass',userpass:Object.fromEntries(selected.map(user=>[user.id,user.credentials.hy2]))},
         ignoreClientBandwidth:true,resolver:{type:'udp',udp:{addr:'1.1.1.1:53',timeout:'4s'}},
         outbounds:[{name:'default',type:'direct',direct:{mode:'4',bindDevice:device}}],
         acl:{inline:['reject(0.0.0.0/8)','reject(127.0.0.0/8)','reject(10.0.0.0/8)','reject(100.64.0.0/10)','reject(172.16.0.0/12)','reject(192.168.0.0/16)','reject(169.254.0.0/16)','reject(198.18.0.0/15)','reject(224.0.0.0/3)','reject(::1/128)','reject(fc00::/7)','reject(fe80::/10)','default(all)']},
-        trafficStats:{listen:`127.0.0.1:${stats.port}`,secret:stats.secret},masquerade:{type:'file',file:{dir:'/usr/local/lib/vps-panel/site'}}};
+        trafficStats:{listen:`127.0.0.1:${stats.port}`,secret:stats.secret},masquerade:{type:'file',file:{dir:componentValue('/usr/local/lib/vps-panel/site')}}};
     }else{
       result[name]={log:{loglevel:'warning'},stats:{},api:{tag:'api',services:['HandlerService','StatsService']},
         policy:{levels:{'0':{statsUserUplink:true,statsUserDownlink:true,statsUserOnline:true}},system:{statsInboundUplink:true,statsInboundDownlink:true}},
@@ -69,13 +70,14 @@ export function buildRelayConfigs(raw,users,now=Date.now()){
   return result;
 }
 
-export function buildFailClosed(raw,{panelPort}={}){
+export function buildFailClosed(raw,{panelPort,panelPorts=[]}={}){
   const config=validateRelay(raw);
-  if(panelPort!==undefined){
+  const managementPorts=[...new Set([panelPort,...panelPorts].filter(value=>value!==undefined))].sort((a,b)=>a-b);
+  for(const panelPort of managementPorts){
     port(panelPort);
     requireValue(![...Object.values(config.stats).map(value=>value.port),config.authServices?.port,...Object.values(config.ports).flatMap(value=>Object.values(value))].includes(panelPort),'管理端口不能与协议或内部接口重叠');
   }
-  return `table inet vps_panel_guard {
+  return componentValue(`table inet vps_panel_guard {
  chain reply_route {
   type route hook output priority mangle; policy accept;
 ${['vmess','hy2'].map(protocol=>`  meta skuid ${config.uids[protocol+'.att']} ct direction reply ${protocol==='vmess'?'tcp':'udp'} sport ${config.ports[protocol].att} meta mark set 51821`).join('\n')}
@@ -91,12 +93,12 @@ ${['vmess','hy2'].flatMap(protocol=>['att','direct'].map(exit=>{
   const auth=protocol==='hy2'&&config.authServices?`  meta skuid ${uid} oifname "lo" ip daddr 127.0.0.1 tcp dport ${config.authServices.port} accept\n`:'';
   // Only direct profiles may reach this host's public management listener locally.
   // FIB lookup follows assigned addresses without trusting a stale configured public IP.
-  const panel=exit==='direct'&&panelPort!==undefined?`  meta skuid ${uid} oifname "lo" fib daddr type local ct direction original tcp dport ${panelPort} accept\n`:'';
+  const panel=exit==='direct'&&managementPorts.length?`  meta skuid ${uid} oifname "lo" fib daddr type local ct direction original tcp dport ${managementPorts.length===1?managementPorts[0]:'{ '+managementPorts.join(', ')+' }'} accept\n`:'';
   return `${auth}  meta skuid ${uid} oifname "lo" ct direction reply tcp sport ${config.stats[protocol+'.'+exit].port} accept\n  meta skuid ${uid} ct direction reply ${transport} sport ${listen} accept\n  meta skuid ${uid} meta nfproto ipv6 counter reject\n  meta skuid ${uid} ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } counter reject\n${panel}  meta skuid ${uid} oifname "${exit==='att'?config.wireguardInterface:config.physicalInterface}" accept\n  meta skuid ${uid} counter reject`;
 })).join('\n')}
  }
 }
-`;
+`);
 }
 
 export function clientLinks(raw,user,{names={},states={},serverName='服务器'}={}){

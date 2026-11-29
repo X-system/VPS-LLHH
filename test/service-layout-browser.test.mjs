@@ -10,7 +10,7 @@ test('中转和出口：字段不遮挡、单选项不拆字、加速提示正�
  const browser=await chromium.launch({args:process.platform==='win32'?['--disable-gpu','--disable-gpu-compositing']:[],headless:true,executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH||(process.platform==='win32'?'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe':undefined)});t.after(()=>browser.close());mkdirSync('test-results',{recursive:true});
  for(const role of['relay','exit']){
   const directory=mkdtempSync(join(tmpdir(),'vps-layout-')),driver=setupDriver({role}),app=await createApp({directory,password:'layout-test-password',systemRequest:driver.request,healthEnabled:false});
-  app.store.set('settings',{...app.store.get('settings'),role,uiVersion:2});app.store.set('onboarded',true);app.store.set('onboarding',{version:2,step:'done',completed:[],draft:{}});
+  app.store.set('settings',{...app.store.get('settings'),role,uiVersion:2});app.store.set('onboarded',true);app.store.set('first-user-mode',{mode:'independent'});app.store.set('onboarding',{version:2,step:'done',completed:[],draft:{}});
   await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   try{
    await page.goto('http://127.0.0.1:'+app.server.address().port+'/'+app.store.get('entrance').value+'/');await page.locator('#username').fill('admin');await page.locator('#password').fill('layout-test-password');await page.getByRole('button',{name:'登录',exact:true}).click();await page.locator('.sidebar').waitFor();

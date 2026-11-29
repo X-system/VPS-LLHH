@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { hashPassword, newEntrance, token, digest, encrypt, decrypt } from './security.mjs';
 import { addLineUsage } from './line-usage.mjs';
+import { usageDay } from './user-ledger.mjs';
 import { addUserUsage } from './user-ledger.mjs';
 
 export async function openStore({ directory, password, clock = Date.now }) {
@@ -32,6 +33,9 @@ export async function openStore({ directory, password, clock = Date.now }) {
     CREATE TABLE IF NOT EXISTS traffic (user_id TEXT NOT NULL, stream TEXT NOT NULL, epoch TEXT NOT NULL, up INTEGER NOT NULL, down INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(user_id,stream));
     CREATE TABLE IF NOT EXISTS totals (user_id TEXT PRIMARY KEY, up INTEGER NOT NULL DEFAULT 0, down INTEGER NOT NULL DEFAULT 0, last_activity INTEGER);
     CREATE TABLE IF NOT EXISTS line_periods (period TEXT NOT NULL,stream TEXT NOT NULL,up INTEGER NOT NULL,down INTEGER NOT NULL,first_at INTEGER NOT NULL,last_at INTEGER NOT NULL,PRIMARY KEY(period,stream));
+    CREATE TABLE IF NOT EXISTS controller_usage_days(user_id TEXT NOT NULL,stream TEXT NOT NULL,day TEXT NOT NULL,up INTEGER NOT NULL,down INTEGER NOT NULL,PRIMARY KEY(user_id,stream,day));
+    CREATE TABLE IF NOT EXISTS controller_sent_usage(user_id TEXT NOT NULL,stream TEXT NOT NULL,day TEXT NOT NULL,up INTEGER NOT NULL,down INTEGER NOT NULL,PRIMARY KEY(user_id,stream,day));
+    CREATE TABLE IF NOT EXISTS controller_usage(user_id TEXT NOT NULL,stream TEXT NOT NULL,up INTEGER NOT NULL,down INTEGER NOT NULL,PRIMARY KEY(user_id,stream));
     CREATE TABLE IF NOT EXISTS monitor_history (at INTEGER PRIMARY KEY,data TEXT NOT NULL);
     PRAGMA user_version=2;`);
   if (!db.prepare('PRAGMA table_info(events)').all().some(column=>column.name==='next_at')) db.exec('ALTER TABLE events ADD COLUMN next_at INTEGER NOT NULL DEFAULT 0');
@@ -83,6 +87,7 @@ export async function openStore({ directory, password, clock = Date.now }) {
       const deltaUp = up - (same ? prior.up : 0), deltaDown = down - (same ? prior.down : 0);
       const total=db.prepare('SELECT up,down FROM totals WHERE user_id=?').get(userId)||{up:0,down:0};
       if(![total.up+deltaUp,total.down+deltaDown,total.up+deltaUp+total.down+deltaDown].every(Number.isSafeInteger))throw new Error('累计流量超出可精确计数范围');
+      if(get('controller-binding')){db.prepare('INSERT INTO controller_usage VALUES(?,?,?,?) ON CONFLICT(user_id,stream) DO UPDATE SET up=up+excluded.up,down=down+excluded.down').run(userId,stream,deltaUp,deltaDown);db.prepare('INSERT INTO controller_usage_days VALUES(?,?,?,?,?) ON CONFLICT(user_id,stream,day) DO UPDATE SET up=up+excluded.up,down=down+excluded.down').run(userId,stream,usageDay(clock()),deltaUp,deltaDown);}
       addLineUsage({db},{stream,up:deltaUp,down:deltaDown,at:clock()});
       addUserUsage({db},{userId,up:deltaUp,down:deltaDown,at:clock()});
       db.prepare('INSERT INTO traffic VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,stream) DO UPDATE SET epoch=excluded.epoch,up=excluded.up,down=excluded.down,at=excluded.at').run(userId, stream, epoch, up, down, clock());
