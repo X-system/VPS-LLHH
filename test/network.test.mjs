@@ -26,6 +26,20 @@ test('共享路由优先级或协议号不足以认领规则，还必须匹配�
  assert.equal(ownsRouteRule({priority:11000,fwmark:'0xca6d',fwmask:'0xff',table:'main',protocol:'196'},[900,902]),false);
 });
 
+test('出口管理访问只放行已配对来源到本机公网的实际TCP管理端口，其他WG输入仍拒绝',()=>{
+ const config={...fixture(),role:'exit',address:'10.76.0.1',peers:[{publicKey:wgKeys().publicKey,address:'10.76.0.2'}]};
+ const input=exitRules(config,{panelPorts:[18445,18443,18445]}).split(' chain input {')[1].split('\n }')[0];
+ assert.match(input,/ip saddr \{ 10\.76\.0\.2 \} fib daddr type local ip daddr !=/);
+ assert.match(input,/127\.0\.0\.0\/8/);assert.match(input,/10\.0\.0\.0\/8/);
+ assert.match(input,/ct direction original tcp dport \{ 18443, 18445 \} accept/);
+ assert.ok(input.indexOf('tcp dport')<input.indexOf('counter reject'));
+ assert.equal((input.match(/^  iifname.* accept$/gm)||[]).length,1);
+ assert.equal((exitRules(config).split(' chain input {')[1].match(/^  iifname.* accept$/gm)||[]).length,0);
+ assert.equal((exitRules({...config,peers:[]},{panelPorts:[18443]}).split(' chain input {')[1].match(/^  iifname.* accept$/gm)||[]).length,0);
+ assert.throws(()=>exitRules(config,{panelPorts:[0]}),/端口/);
+ assert.match(exitRules(config,{panelPorts:[19445]}),/tcp dport 19445 accept/);
+});
+
 test('中转访问自身面板的隧道回包配置只作用于自有WG接口，出口和全局网卡不修改',()=>{
  const config=fixture();
  assert.deepEqual(routePlan(config).filter(([command])=>command==='sysctl'),[

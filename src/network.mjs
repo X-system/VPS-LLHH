@@ -43,9 +43,14 @@ export function wgConfig(raw){
  const config=validateNetwork(raw);
  return `[Interface]\nPrivateKey = ${config.privateKey}\nListenPort = ${config.listenPort}\nFwMark = 51820\n`+config.peers.map(peer=>`\n[Peer]\nPublicKey = ${peer.publicKey}\nAllowedIPs = ${config.role==='relay'?'0.0.0.0/0':peer.address+'/32'}\n`+(config.role==='relay'?`Endpoint = ${peer.endpointIPv4}:${peer.endpointPort}\nPersistentKeepalive = 25\n`:'')).join('');
 }
-export function exitRules(raw){
+export function exitRules(raw,{panelPorts=[]}={}){
  const config=validateNetwork(raw);check(config.role==='exit','此规则仅用于出口机');
  const wg=config.wireguardInterface,phy=config.physicalInterface;
+  check(Array.isArray(panelPorts),'管理端口列表错误');
+  const ports=[...new Set(panelPorts.map(port))].sort((a,b)=>a-b),peers=config.peers.map(peer=>peer.address);
+  // Only paired peers may reach this host's public management listeners.
+  // Private addresses, other local services and all other WG input stay blocked.
+  const management=ports.length&&peers.length?`  iifname "${wg}" ip saddr { ${peers.join(', ')} } fib daddr type local ip daddr != { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } ct direction original tcp dport ${ports.length===1?ports[0]:'{ '+ports.join(', ')+' }'} accept\n`:'';
  // Only traffic on our tunnel is constrained. Existing host firewall policies remain in force.
  return componentValue(`table inet vps_panel_forward {
  chain forward {
@@ -58,7 +63,7 @@ export function exitRules(raw){
  }
  chain input {
   type filter hook input priority -5; policy accept;
-  iifname "${wg}" counter reject
+${management}  iifname "${wg}" counter reject
  }
 }
 table ip vps_panel_nat {

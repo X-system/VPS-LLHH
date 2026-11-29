@@ -16,6 +16,18 @@ import{nftFingerprint}from'../src/nft-integrity.mjs';
 import{tripFuse}from'../src/safety-fuses.mjs';
 
 const uids={'vmess.att':900,'vmess.direct':901,'hy2.att':902,'hy2.direct':903};
+test('出口面板端口变化只同步精确管理放行，不重启隧道且尊重手动停止',async t=>{
+ const directory=mkdtempSync(join(tmpdir(),'vps-exit-management-'));t.after(()=>rmSync(directory,{recursive:true,force:true}));
+ const state={role:'exit',networkDesired:true,emergencyStop:false,network:{role:'exit',privateKey:wgKeys().privateKey,physicalInterface:'eth0',address:'10.76.0.1',listenPort:51820,peers:[{publicKey:wgKeys().publicKey,address:'10.76.0.2'}]}};
+ writeFileSync(join(directory,'system.json'),JSON.stringify(state));writeFileSync(join(directory,'web.env'),'VPS_HOST=0.0.0.0\nVPS_PORT=18443\n');
+ const calls=[],driver=createSystemDriver({directory,runner:async(binary,args)=>{calls.push([binary,args]);return{stdout:''};}});
+ await driver.syncPanelGuard();assert.match(readFileSync(join(directory,'forward-source.nft'),'utf8'),/tcp dport 18443 accept/);
+ const count=calls.length;await driver.syncPanelGuard();assert.equal(calls.length,count);
+ writeFileSync(join(directory,'web.env'),'VPS_HOST=0.0.0.0\nVPS_PORT=19443\n');await driver.syncPanelGuard();
+ const source=readFileSync(join(directory,'forward-source.nft'),'utf8');assert.match(source,/tcp dport 19443 accept/);assert.ok(!source.includes('18443'));assert.ok(calls.every(([binary])=>binary.endsWith('/flock')));
+ const after=calls.length;writeFileSync(join(directory,'system.json'),JSON.stringify({...state,networkDesired:false}));writeFileSync(join(directory,'web.env'),'VPS_HOST=0.0.0.0\nVPS_PORT=20443\n');await driver.syncPanelGuard();assert.equal(calls.length,after);
+ writeFileSync(join(directory,'system.json'),JSON.stringify(state));tripFuse(directory,'network');await driver.syncPanelGuard();assert.equal(calls.length,after);
+});
 test('WG服务仍active但接口消失时重新执行启动，恢复失败不返回成功，新的停止锁仍优先',{skip:process.platform!=='linux'},async t=>{
  const directory=mkdtempSync(join(tmpdir(),'vps-network-recovery-'));t.after(()=>rmSync(directory,{recursive:true,force:true}));
  writeFileSync(join(directory,'system.json'),JSON.stringify({role:'exit',network:{role:'exit',wireguardInterface:'vps-wg'},networkDesired:false}));

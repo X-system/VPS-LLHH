@@ -108,16 +108,21 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
   const other=layout.component==='controller'?'/etc/vps-panel/web.env':'/etc/llhh-controller/web.env';
   try{return parseWebEnvironment(await readFile(other,'utf8'));}catch(e){if(e.code==='ENOENT')return null;throw e;}
  }
- async function guardRules(relay){
-  const env=parseWebEnvironment(await readFile(join(directory,'web.env'),'utf8'));
+ async function managementPorts(){
+  let env={};try{env=parseWebEnvironment(await readFile(join(directory,'web.env'),'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
   const panelPorts=[];
+  if(env.VPS_HOST==='0.0.0.0')panelPorts.push(Number(env.VPS_PORT));
   const other=await otherPanelEnvironment();if(other?.VPS_HOST==='0.0.0.0')panelPorts.push(Number(other.VPS_PORT));
-  return buildFailClosed(relay,{...(env.VPS_HOST==='0.0.0.0'?{panelPort:Number(env.VPS_PORT)}:{}),panelPorts});
+  return [...new Set(panelPorts)];
  }
+ async function guardRules(relay){return buildFailClosed(relay,{panelPorts:await managementPorts()});}
  async function guardUp(){const current=await state();if(!current.relay)throw new Error('尚未配置协议内核保护');await applyRules('guard',await guardRules(current.relay));return{protected:true};}
  async function syncPanelGuard(){
   const current=await state();
   if(current.relay){const next=await guardRules(current.relay);let before;try{before=await readFile(join(directory,'guard-source.nft'),'utf8');}catch(e){if(e.code!=='ENOENT')throw e;}if(next!==before)await guardUp();}
+  else if(current.role==='exit'&&current.network&&current.networkDesired&&!current.emergencyStop&&!tripped(directory,'emergency')&&!tripped(directory,'network')){
+   const next=exitRules(current.network,{panelPorts:await managementPorts()});let before;try{before=await readFile(join(directory,'forward-source.nft'),'utf8');}catch(e){if(e.code!=='ENOENT')throw e;}if(next!==before)await applyRules('forward',next,[['inet',componentValue('vps_panel_forward')],['ip',componentValue('vps_panel_nat')]]);
+  }
   else if(layout.component==='controller'&&directory===layout.etc)try{await agentRequest('sync-panel-guard',{}, {socketPath:'/run/vps-panel/agent.sock',timeout:10000});}catch{}
  }
 
@@ -187,7 +192,7 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
    if(routes.some(route=>route.dev!==config.wireguardInterface))throw new Error('路由表51820已被其他程序占用');
    if(current.relay)await applyRules('guard',await guardRules(current.relay),[['inet',componentValue('vps_panel_guard')]]);
   }else{
-   await applyRules('forward',exitRules(config),[['inet',componentValue('vps_panel_forward')],['ip',componentValue('vps_panel_nat')]]);
+   await applyRules('forward',exitRules(config,{panelPorts:await managementPorts()}),[['inet',componentValue('vps_panel_forward')],['ip',componentValue('vps_panel_nat')]]);
    if(runtime.forwardPrior===undefined){const prior=(await call('sysctl',['-n','net.ipv4.ip_forward'])).stdout.trim();if(!['0','1'].includes(prior))throw new Error('IP转发状态错误');runtime={...runtime,forwardPrior:Number(prior)};await saveNetworkRuntime({...runtime,updating:true});}
    await call('sysctl',['-w','net.ipv4.ip_forward=1']);
   }
