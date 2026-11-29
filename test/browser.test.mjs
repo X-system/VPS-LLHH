@@ -11,7 +11,7 @@ import{newCredentials}from'../src/backup.mjs';
 
 test('真实浏览器：登录、角色向导、用户编辑、设置与移动端布局',async t=>{
   const directory=mkdtempSync(join(tmpdir(),'vps-panel-test-browser-'));
-  const app=await createApp({directory,password:'browser-test-password-only'});
+  const app=await createApp({directory,password:'browser-test-password-only'});app.store.set('first-user-mode',{mode:'independent',at:app.store.clock()});
   await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
   const executablePath=process.env.PLAYWRIGHT_EXECUTABLE_PATH || (process.platform==='win32'?'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe':undefined);
   let browser;
@@ -116,7 +116,7 @@ test('出口端网页：配对多台中转、证书进度不清空表单、告�
  const response=page.waitForResponse(response=>response.url().endsWith('/api/network')&&response.request().method()==='PUT');
  await page.getByRole('button',{name:'保存配对并保持停止',exact:true}).click();assert.equal((await response).status(),200);
  assert.equal(JSON.parse(app.store.unseal(app.store.get('network-config'))).peers.length,2);assert.equal(app.store.get('runtime').maintenance,true);
- await page.getByRole('button',{name:'中转机管理',exact:true}).click();await page.getByRole('cell',{name:/测试中转一/}).waitFor();await page.getByRole('cell',{name:/测试中转二/}).waitFor();
+ await page.getByRole('button',{name:'中转机管理',exact:true}).click();await page.locator('td:not(.peer-order-column)').filter({hasText:'测试中转一'}).waitFor();await page.locator('td:not(.peer-order-column)').filter({hasText:'测试中转二'}).waitFor();
  await page.screenshot({path:'test-results/exit-peers.png',fullPage:true});
  await page.getByRole('button',{name:'消息与告警',exact:true}).click();
  await page.locator('#bark-form input[name=pushUrl]').fill('https://bark.example.invalid/browser-test-device-key/示例内容?group=example');

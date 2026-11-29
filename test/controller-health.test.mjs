@@ -1,0 +1,20 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {controllerHealth} from '../apps/controller/src/health.mjs';
+test('总控健康来自实时任务及服务器通信，缺失或过期采集不能显示健康',()=>{
+ let now=100000;const values={},store={clock:()=>now,get:key=>values[key]};
+ assert.equal(controllerHealth(store,[]).state,'yellow');
+ values['worker-health']={at:now,ok:true};values['controller-host-health']={at:now,ok:true};
+ const node={id:'relay',name:'朋友线路服务器',lastContact:now,online:true,syncing:false};
+ assert.equal(controllerHealth(store,[node]).state,'green');
+ values['host-telemetry']={at:now,cpuPercent:96,memoryPercent:20,diskPercent:10};
+ assert.equal(controllerHealth(store,[node]).state,'yellow');
+ values['host-telemetry'].cpuPercent=10;
+ assert.equal(controllerHealth(store,[{...node,online:false}]).state,'red');
+ assert.equal(controllerHealth(store,[{...node,syncing:true}]).state,'yellow');
+ assert.equal(controllerHealth(store,[{...node,awaitingEnrollment:true,online:false}]).state,'green');
+ now+=41000;assert.equal(controllerHealth(store,[node]).state,'red');
+ values['worker-health']={at:now,ok:true};values['controller-host-health']={at:now,ok:false};
+ assert.equal(controllerHealth(store,[]).state,'red');
+ assert.equal(controllerHealth(store,[]).rows.some(r=>/Hy2|WireGuard|WG/.test(r.name)),false);
+});

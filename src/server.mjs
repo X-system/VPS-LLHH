@@ -1,3 +1,4 @@
+import{controllerHealth}from'../apps/controller/src/health.mjs';
 import{createControllerHost}from'../apps/controller/src/host.mjs';
 import{createControllerService}from'../apps/controller/src/service.mjs';
 import{createControllerNode}from'../apps/controller/src/node.mjs';
@@ -229,7 +230,7 @@ export async function createApp(options = {}) {
       if (!['GET','HEAD'].includes(req.method) && req.headers['x-csrf-token'] !== session.csrf) throw new HttpError(403,'操作验证失败，请刷新后重试');
       if (req.method === 'GET' && suffix === 'api/session') return json(res,200,{ csrf:session.csrf,...metadata(),username:store.db.prepare('SELECT username FROM admin WHERE id=1').get().username });
       if(controller){
-        const shared=new Set(['api/onboarding','api/logout','api/entrance/rotate','api/settings','api/appearance','api/account','api/bark','api/bark/test','api/notification-settings','api/notification-settings/test','api/notification-settings/preview','api/notification-control','api/notification-test','api/alerts','api/tcp-acceleration','api/controller-system/logs','api/certificate','api/panel-network','api/updates','api/updates/logs']);
+        const shared=new Set(['api/health','api/onboarding','api/logout','api/entrance/rotate','api/settings','api/appearance','api/account','api/bark','api/bark/test','api/notification-settings','api/notification-settings/test','api/notification-settings/preview','api/notification-control','api/notification-test','api/alerts','api/tcp-acceleration','api/controller-system/logs','api/certificate','api/panel-network','api/updates','api/updates/logs']);
         if(suffix.startsWith('api/controller/')){if(!store.get('onboarded'))throw new HttpError(409,'请先完成总控首次设置');return json(res,200,await controller.api(suffix.slice(15),req.method,['GET','HEAD'].includes(req.method)?null:await body(req,12*1024*1024),origin));}
         if(!shared.has(suffix))throw new HttpError(404,'总控不提供该节点操作');
       }
@@ -315,7 +316,7 @@ export async function createApp(options = {}) {
         if(req.method==='PUT')return json(res,200,saveSubscriptionSettings(store,await body(req)));
       }
       if (req.method === 'GET' && suffix === 'api/line-usage') return json(res,200,lineUsage(store));
-      if(req.method==='GET'&&suffix==='api/health')return json(res,200,health.view());
+      if(req.method==='GET'&&suffix==='api/health')return json(res,200,controller?controllerHealth(store,controller.model.nodes()):health.view());
       if(req.method==='GET'&&suffix==='api/notification-relay')return json(res,200,notificationRelayStatus(store));
       if(req.method==='GET'&&suffix==='api/history')return json(res,200,readHistory(store,new URL(req.url,'http://localhost').searchParams.get('range')||'5m'));
       if (req.method === 'GET' && suffix === 'api/integration') return json(res,200,nodeSnapshot(store));
