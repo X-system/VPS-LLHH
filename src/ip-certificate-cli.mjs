@@ -10,7 +10,7 @@ const run=promisify(execFile),mode=process.argv[2],root=componentValue('/etc/vps
 if(process.platform!=='linux'||process.getuid()!==0||!['--initial','--renew','--attempt'].includes(mode))throw Error('IP证书只能由服务器安装或续签任务管理');
 const oldText=await readFile(envFile,'utf8'),env=parseWebEnvironment(oldText),origin=new URL(env.VPS_ORIGIN);let system={};try{system=JSON.parse(await readFile(root+'/system.json','utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
 const ip=new URL(system.initialOrigin||origin.origin).hostname;if(isIP(ip)!==4)throw Error('未找到面板初始公网IP');
-if(mode==='--attempt'){await issueIpCertificate({ip,firewall:createFirewall()});process.exit(0);}
+if(mode==='--attempt'){try{await issueIpCertificate({ip,firewall:createFirewall()});process.exit(0);}catch(error){console.error(error.message);process.exit(1);}}
 await mkdir(root+'/certs/ip',{recursive:true,mode:0o700});
 let state={};try{state=JSON.parse(await readFile(retryFile,'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
 if(state.ip&&state.ip!==ip)state={};
@@ -33,6 +33,8 @@ const result=await ipCertificatePolicy({mode:mode==='--initial'?'initial':'renew
   catch(e){await atomicWrite(envFile,oldText);if(mode==='--renew')await run('/usr/bin/systemctl',['restart',componentValue('vps-panel-web')],{timeout:30000});throw e;}
  }
 });
+if(result.state!=='trusted'&&result.lastError)console.log('本次IP证书未签发原因：'+result.lastError);
+if(result.state!=='trusted'&&result.nextAttemptAt)console.log('下次自动重试：'+new Date(result.nextAttemptAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+'（北京时间）');
 if(result.state==='trusted')console.log('受信任IP证书已就绪，HTTPS已启用，后续正常自动续期。');
 else if(result.state==='exhausted')console.log('IP证书已完成3次每日重试，均未成功；自动申请已永久停止，保留HTTP的IP入口。');
 else console.log(`IP证书暂未签发，继续使用HTTP的IP入口（明文连接）。24小时后自动重试，每天一次，最多3次；已重试${result.attempts}次。`);

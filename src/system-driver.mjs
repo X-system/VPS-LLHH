@@ -358,6 +358,10 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
    await call('systemctl',['restart',componentValue('vps-panel-network.service')]);const checked=await networkStatus();return{repaired:checked.up&&checked.protected!==false};
   }
   if(action==='certificate-status')return certificates.status();
+  if(action==='pairing-ip-certificate'){
+   let retry=null;try{retry=JSON.parse(await readFile(join(directory,'certs/ip/retry.json'),'utf8'));}catch{}
+   try{const{ipCertificateInfo}=await import('./ip-certificate.mjs');const current=await state();const env=parseWebEnvironment(await readFile(join(directory,'web.env'),'utf8'));const ip=new URL(current.initialOrigin||env.VPS_ORIGIN).hostname;const[cert,key]=await Promise.all(['fullchain.pem','privkey.pem'].map(name=>readFile(join(directory,'certs/ip',name),'utf8')));const info=ipCertificateInfo(cert,key,ip);return{ip,cert,key,notAfter:info.notAfter,retry};}catch{return{retry};}
+  }
   if(action==='pairing-certificate'){
    const info=await certificates.status();if(info.certificateStaging!==false||!info.certificateDomain||info.notAfter<=Date.now())return null;
    const [cert,key]=await Promise.all(['fullchain.pem','privkey.pem'].map(name=>readFile(join(directory,'certs',name),'utf8')));

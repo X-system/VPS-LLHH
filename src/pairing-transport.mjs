@@ -11,12 +11,12 @@ export function decodeInvite(raw){
   if(typeof raw!=='string'||raw.length>4096||!/^ATT1\.[A-Za-z0-9_-]+$/.test(raw.trim()))throw new Error();
   const data=JSON.parse(Buffer.from(raw.trim().slice(5),'base64url'));
   const url=new URL(data.url),plain=url.protocol==='http:'&&data.insecure===true&&data.fingerprint===null,secure=url.protocol==='https:'&&data.insecure!==true&&/^[a-f0-9]{64}$/.test(data.fingerprint);if((!plain&&!secure)||url.username||url.password||url.pathname!==pairingPath||url.search||url.hash||!/^[A-Za-z0-9_-]{32,128}$/.test(data.token))throw new Error();
-  return{url:url.href,fingerprint:data.fingerprint,token:data.token,...(plain?{insecure:true}:{})};
+  return{url:url.href,fingerprint:data.fingerprint,token:data.token,...(data.address&&publicProbeIPv4(data.address)?{address:data.address}:{}),...(plain?{insecure:true}:{})};
  }catch{throw new HttpError(400,'这不是有效的ATT连接密钥，请复制中转端生成的完整密钥');}
 }
 export async function pairingRequest(target,payload,{allowLocal=false,resolve=lookup}={}){
  const url=new URL(target.url),plain=url.protocol==='http:'&&target.insecure===true&&target.fingerprint===null;if((!plain&&url.protocol!=='https:')||url.protocol==='https:'&&(target.insecure===true||!/^[a-f0-9]{64}$/.test(target.fingerprint))||url.pathname!==pairingPath||url.username||url.password||url.search||url.hash)throw new HttpError(400,'配对地址错误');
- const deadline=Date.now()+15000;let dnsTimer,addresses;try{addresses=await Promise.race([resolve(url.hostname,{family:4,all:true}),new Promise((_,reject)=>{dnsTimer=setTimeout(()=>reject(new HttpError(502,'ATT地址解析超时，请稍后重试')),15000);})]);}finally{clearTimeout(dnsTimer);}const address=addresses.find(row=>publicProbeIPv4(row.address)||allowLocal&&row.address==='127.0.0.1')?.address;
+ const deadline=Date.now()+15000;let dnsTimer,addresses;try{addresses=await Promise.race([target.address&&publicProbeIPv4(target.address)?Promise.resolve([{address:target.address}]):resolve(url.hostname,{family:4,all:true}),new Promise((_,reject)=>{dnsTimer=setTimeout(()=>reject(new HttpError(502,'ATT地址解析超时，请稍后重试')),15000);})]);}finally{clearTimeout(dnsTimer);}const address=addresses.find(row=>publicProbeIPv4(row.address)||allowLocal&&row.address==='127.0.0.1')?.address;
  if(!address)throw new HttpError(400,'配对地址必须指向公网IPv4');
  const body=Buffer.from(JSON.stringify(payload));if(body.length>16384)throw new HttpError(400,'配对请求过大');
  return new Promise((resolve,reject)=>{

@@ -18,3 +18,8 @@ test('相同授权版本生成稳定的用户及线路顺序，不受数据库�
  for(const name of['朋友C','朋友A','朋友B'])m.saveUser({name,grants:[{nodeId:'node-a',stream:'vmess.att'},{nodeId:'node-a',stream:'hy2.direct'}]});
  const before=m.command('node-a');store.db.exec('PRAGMA reverse_unordered_selects=ON');const after=m.command('node-a');assert.deepEqual(after,before);assert.deepEqual(after.users.map(u=>u.id),after.users.map(u=>u.id).sort());
 });
+
+test('服务器及组内线路顺序应用到授权订阅，拒绝过期排序且不改变授权版本',async t=>{
+ const{model:m}=await fixture(t);add(m,'node-a');add(m,'node-b');const u=m.saveUser({name:'排序用户',grants:[{nodeId:'node-a',stream:'hy2.direct'},{nodeId:'node-a',stream:'vmess.att'},{nodeId:'node-b',stream:'hy2.direct'}]}),revision=m.command('node-a').revision;
+ m.saveOrder({order:['node-b','node-a']});m.saveOrder({nodeId:'node-a',order:['vmess.att','hy2.direct']});assert.deepEqual(m.nodes().map(n=>n.id),['node-b','node-a']);assert.deepEqual(m.nodes()[1].lines.map(l=>l.id),['vmess.att','hy2.direct']);assert.equal(m.command('node-a').revision,revision);const links=Buffer.from(m.resolveSubscription(m.subscription(u.id).token).body,'base64').toString().split('\n');assert.ok(links[0].startsWith('hysteria2:'));assert.ok(links[1].startsWith('vmess:'));assert.ok(links[2].startsWith('hysteria2:'));assert.throws(()=>m.saveOrder({order:['node-a']}),/列表已变化/);assert.deepEqual(m.nodes().map(n=>n.id),['node-b','node-a']);
+});

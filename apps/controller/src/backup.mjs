@@ -1,3 +1,4 @@
+import{ordered,checkedOrder}from'../../../src/display-order.mjs';
 import{randomBytes,randomUUID,scrypt,createCipheriv,createDecipheriv}from'node:crypto';
 import{promisify}from'node:util';
 import{HttpError,text,settings as checkedSettings}from'../../../src/validation.mjs';
@@ -44,7 +45,8 @@ function validate(data,store){
  const lineNames={};if(!data.lineNames||typeof data.lineNames!=='object'||Array.isArray(data.lineNames)||Object.keys(data.lineNames).length>4000)fail('线路名称格式不正确');
  for(const [id,name]of Object.entries(data.lineNames)){const [nodeId,stream]=id.split(':');if(!nodeIds.has(nodeId)||!lineIds.includes(stream)||id!==nodeId+':'+stream)fail('线路名称引用了无效服务器');lineNames[id]=text(name,'线路名称',{max:64});}
  const notifications=validateNotificationProfiles(data.notifications);const bark=full&&data.bark?validateBark(data.bark):null;if(!full&&data.bark)fail('普通配置不能包含Bark密钥');
- return{full,settings,subscriptionTitle,nodes,users,grants,days,lastSeen:seen,lineNames,notifications,bark};
+ if(data.nodeOrder!==undefined&&!Array.isArray(data.nodeOrder))fail('服务器排序格式错误');if(data.lineOrder!==undefined&&(!data.lineOrder||typeof data.lineOrder!=='object'||Array.isArray(data.lineOrder)))fail('线路排序格式错误');const nodeOrder=checkedOrder(data.nodeOrder?.length?data.nodeOrder:nodes.map(n=>n.nodeId),nodes.map(n=>n.nodeId)),lineOrder={};if(data.lineOrder&&Object.keys(data.lineOrder).some(id=>!nodeIds.has(id)))fail('排序引用了无效服务器');for(const n of nodes)lineOrder[n.nodeId]=checkedOrder(data.lineOrder?.[n.nodeId]??n.lines.map(l=>l.id),n.lines.map(l=>l.id));
+ return{full,settings,subscriptionTitle,nodes,users,grants,days,lastSeen:seen,lineNames,notifications,bark,nodeOrder,lineOrder};
 }
 export function createControllerBackup(store){
  let busy=false;
@@ -57,7 +59,7 @@ export function createControllerBackup(store){
    const grants=store.db.prepare('SELECT * FROM cc_grants').all().filter(g=>nodeIds.has(g.node_id)&&ids.has(g.user_id)).map(g=>({userId:g.user_id,nodeId:g.node_id,stream:g.stream,enabled:!!g.enabled}));
    const cfg=store.get('settings'),settings=Object.fromEntries(['serverName','rotationDays','bandwidthMbps','logRetentionDays'].map(k=>[k,cfg[k]]));
    const lastSeen=full?users.map(u=>({userId:u.id,at:Math.max(store.db.prepare('SELECT MAX(last_seen) at FROM cc_presence WHERE user_id=?').get(u.id).at||0,store.db.prepare('SELECT at FROM cc_last_seen WHERE user_id=?').get(u.id)?.at||0)})).filter(s=>s.at>0):[];
-   return{kind:full?'full':'config',settings,subscriptionTitle:store.get('cc-settings')?.subscriptionTitle||cfg.serverName,nodes,users,grants,lineNames:Object.fromEntries(Object.entries(store.get('cc-line-names')||{}).filter(([id])=>nodeIds.has(id.split(':')[0]))),notifications:notificationProfiles(store),...(full?{days:store.db.prepare('SELECT user_id userId,day,up,down,online_ms onlineMs FROM cc_days').all(),lastSeen,bark:store.get('bark')?JSON.parse(store.unseal(store.get('bark'))):null}:{})};
+   return{nodeOrder:ordered(nodes,store.get('cc-node-order')||[],n=>n.nodeId).map(n=>n.nodeId),lineOrder:Object.fromEntries(nodes.map(n=>[n.nodeId,ordered(n.lines,store.get('cc-line-order')?.[n.nodeId]||[]).map(l=>l.id)])),kind:full?'full':'config',settings,subscriptionTitle:store.get('cc-settings')?.subscriptionTitle||cfg.serverName,nodes,users,grants,lineNames:Object.fromEntries(Object.entries(store.get('cc-line-names')||{}).filter(([id])=>nodeIds.has(id.split(':')[0]))),notifications:notificationProfiles(store),...(full?{days:store.db.prepare('SELECT user_id userId,day,up,down,online_ms onlineMs FROM cc_days').all(),lastSeen,bark:store.get('bark')?JSON.parse(store.unseal(store.get('bark'))):null}:{})};
   });
   const header={format:MAGIC,version:1,kind:data.kind,createdAt:store.clock()};let result;
   if(!full)result={...header,encrypted:false,data};else{const salt=randomBytes(16),iv=randomBytes(12),secret=await key(password,salt);try{const cipher=createCipheriv('aes-256-gcm',secret,iv);cipher.setAAD(Buffer.from(MAGIC+'/1'));const body=Buffer.concat([cipher.update(JSON.stringify(data)),cipher.final()]);result={...header,encrypted:true,kdf:'scrypt-32768-8-1',salt:salt.toString('base64'),iv:iv.toString('base64'),tag:cipher.getAuthTag().toString('base64'),body:body.toString('base64')};}finally{secret.fill(0);}}
@@ -76,7 +78,7 @@ export function createControllerBackup(store){
    for(const g of data.grants)store.db.prepare('INSERT INTO cc_grants VALUES(?,?,?,?)').run(ids.get(g.userId),g.nodeId,g.stream,Number(g.enabled));
    for(const d of data.days)store.db.prepare('INSERT INTO cc_days VALUES(?,?,?,?,?)').run(ids.get(d.userId),d.day,d.up,d.down,d.onlineMs);
    for(const s of data.lastSeen)store.db.prepare('INSERT INTO cc_last_seen VALUES(?,?)').run(ids.get(s.userId),s.at);
-   store.set('settings',data.settings);store.set('cc-settings',{subscriptionTitle:data.subscriptionTitle});store.set('cc-line-names',data.lineNames);store.set('notification-profiles',data.notifications);store.set('alert-rules',data.notifications[data.notifications.active].rules);if(data.bark)store.set('bark',store.seal(JSON.stringify(data.bark)));
+   store.set('settings',data.settings);store.set('cc-settings',{subscriptionTitle:data.subscriptionTitle});store.set('cc-line-names',data.lineNames);store.set('cc-node-order',data.nodeOrder);store.set('cc-line-order',data.lineOrder);store.set('notification-profiles',data.notifications);store.set('alert-rules',data.notifications[data.notifications.active].rules);if(data.bark)store.set('bark',store.seal(JSON.stringify(data.bark)));
    store.set('cc-awaiting-enrollment',Object.fromEntries(data.nodes.map(n=>[n.nodeId,true])));store.set('cc-import-preview',null);store.audit('导入总控配置，服务器等待重新接入',{full:data.full,users:data.users.length,servers:data.nodes.length});return{ok:true,requiresReconnect:true};
   });
  });}

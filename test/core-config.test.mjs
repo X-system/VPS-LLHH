@@ -82,3 +82,7 @@ test('同机两套面板只放行各自管理端口，直出可访问，总控�
  assert.doesNotMatch(rules,/meta skuid (900|902) oifname "lo" fib daddr type local/);
  assert.throws(()=>buildFailClosed(config,{panelPorts:[18002]}),/重叠/);
 });
+
+test('线路排序仅影响订阅输出，受限用户保留获授权线路相对顺序',()=>{
+ const config=fixture(),u=user({protocols:['vmess','hy2'],exits:['att','direct']}),order=['hy2.direct','vmess.direct','hy2.att','vmess.att'];const links=clientLinks(config,u,{order});assert.deepEqual(links.map(l=>l.protocol+'.'+l.exit),order);assert.deepEqual(clientLinks(config,{...u,exits:['att']},{order}).map(l=>l.protocol+'.'+l.exit),['hy2.att','vmess.att']);
+});

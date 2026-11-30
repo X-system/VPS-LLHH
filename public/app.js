@@ -1,3 +1,4 @@
+import{communicationCard,mountCommunication}from'./ui-communication.mjs';
 import{fetchPanel}from'./ui-request.mjs';
 import{firstUserGuide}from'./ui-first-user.mjs';
 import{updateControls as renderUpdateControls,updateReminder,showUpdating,checkUpdateGate,showUpdatePrompt,installUpdateChecks}from'./ui-updates.mjs';
@@ -99,7 +100,7 @@ async function panelConnectionControls(page){
  const section=document.createElement('article');section.className='card';
  section.innerHTML=`<div class="card-header"><h2>面板连接</h2></div><form class="card-body"><div class="field"><label>HTTPS管理端口</label><input name="port" type="number" min="1" max="65535" value="${value.port}" required><small>当前：${escape(value.origin)}。修改端口会改变订阅地址；已导入的代理线路不变。</small></div><label class="check-row"><input name="ipAccess" type="checkbox" ${value.ipAccess!==false?'checked':''}>启用IP地址访问</label><p>变更后会重启网页；自检失败自动恢复旧连接。更换域名后需要重新登录，安全入口保持不变。</p><button>保存并检查新连接</button><div id="new-panel-link"></div></form>`;
  page.append(section);
- const addressNote=document.createElement('p');addressNote.textContent='勾选允许IP地址访问；取消后只允许域名访问。关闭前会检查有效域名证书和解析，自检失败自动恢复旧设置。'+(value.availableDomain?' 域名：'+value.availableDomain:' 请先申请域名证书，才能关闭IP访问。');section.querySelector('form').append(addressNote);
+ const addressNote=document.createElement('p');addressNote.textContent='勾选允许IP地址访问；取消后只允许域名访问。关闭前会检查有效域名证书和解析，自检失败自动恢复旧设置。'+(value.availableDomain?' 域名：'+value.availableDomain:' 请先申请域名证书，才能关闭IP访问。');section.querySelector('form').append(addressNote);section.querySelector('form').insertAdjacentHTML('beforeend',communicationCard());mountCommunication(section.querySelector('[data-communication-state]'),ctx);
  section.querySelector('form').onsubmit=async event=>{event.preventDefault();if(!confirm('管理连接会短暂中断；端口改变后需要更新用户的订阅地址。确认继续？'))return;const form=event.currentTarget,button=form.querySelector('button');button.disabled=true;try{const result=await api('panel-network',{method:'PUT',data:{port:Number(form.elements.namedItem('port').value),ipAccess:form.elements.namedItem('ipAccess').checked}});section.querySelector('#new-panel-link').innerHTML=`<p>设置已提交，几秒后请打开新入口。若自检失败，旧连接会自动恢复。</p><a class="button" href="${escape(result.url)}" target="_blank" rel="noreferrer noopener">打开新入口</a>`;}catch(error){toast(error.message,undefined,'error');button.disabled=false;}};
 }
 async function appearanceControls(page){

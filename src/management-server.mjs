@@ -6,7 +6,7 @@ import{createSecureContext}from'node:tls';
 // One existing port, with separate HTTP management and HTTPS machine channels.
 // No listener, firewall rule, saved origin or proxy configuration is replaced.
 export function createManagementServer({tls,handler}){
- const contexts=new Map(),fallback=tls?createSecureContext(tls):undefined;
+ const contexts=new Map();let fallback=tls?createSecureContext(tls):undefined;
  const plain=http.createServer(handler),secure=https.createServer({...tls,SNICallback:(name,callback)=>callback(null,contexts.get(name.toLowerCase())||fallback)},handler);
  const sockets=new Set();
  const server=net.createServer(socket=>{
@@ -18,7 +18,7 @@ export function createManagementServer({tls,handler}){
   });
  });
  for(const key of ['requestTimeout','headersTimeout','keepAliveTimeout'])Object.defineProperty(server,key,{get:()=>plain[key],set:value=>{plain[key]=secure[key]=value;}});
- server.addPairingCertificate=({domain,cert,key})=>contexts.set(domain.toLowerCase(),createSecureContext({cert,key}));
+ server.addPairingCertificate=({domain,cert,key,ip})=>{const context=createSecureContext({cert,key});if(domain)contexts.set(domain.toLowerCase(),context);if(ip||!fallback){fallback=context;secure.setSecureContext({cert,key});}};
  server.closeIdleConnections=()=>{plain.closeIdleConnections();secure.closeIdleConnections();};
  server.closeAllConnections=()=>{for(const socket of sockets)socket.destroy();};
  const close=server.close.bind(server);server.close=callback=>{const result=close(callback);server.closeIdleConnections();return result;};

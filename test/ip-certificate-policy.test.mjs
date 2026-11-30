@@ -9,3 +9,7 @@ test('临时HTTP只允许显式IP回退，根路径仍404且登录保留会话�
 test('首次访问链接仅在明确的IP回退模式下接受HTTP',()=>{const entrance='AaBbCcDdEe1234567_~-',secret='x'.repeat(43);assert.throws(()=>firstLoginAddress('http://11.0.0.2:18443',entrance,secret));assert.match(firstLoginAddress('http://11.0.0.2:18443',entrance,secret,{httpFallback:true}),/^http:\/\/11/);assert.throws(()=>firstLoginAddress('http://example.com',entrance,secret,{httpFallback:true}));});
 
 test('实际子进程挂起时被截止并清理本次验证规则',async()=>{const directory=mkdtempSync(join(tmpdir(),'llhh-cert-timeout-')),script=join(directory,'hang.mjs');let cleaned=0;writeFileSync(script,'setInterval(()=>{},1000)');const start=performance.now();try{await assert.rejects(boundedIpAttempt({script,timeout:150,cleanup:async()=>cleaned++}),/自动跳过/);assert.equal(cleaned,1);assert.ok(performance.now()-start<3000);}finally{rmSync(directory,{recursive:true,force:true});}});
+
+test('签发限流等待不消耗失败预算，并遵守机构给出的更晚时间',async()=>{
+ let saved;const at=Date.parse('2026-12-01T00:00:00Z');const result=await ipCertificatePolicy({mode:'renew',state:{state:'waiting',attempts:1,nextAttemptAt:at-1},clock:()=>at,save:async s=>saved=s,attempt:async()=>{throw Error('签发机构限制：too many certificates, retry after 2026-12-03 04:00:00 UTC');},activate:async()=>assert.fail(),fallback:async()=>{}});assert.equal(result.attempts,1);assert.equal(saved.nextAttemptAt,Date.parse('2026-12-03T04:00:00Z'));
+});

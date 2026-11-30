@@ -129,7 +129,7 @@ export function importBackup(store,input,{password,mode='clone',confirmed=false,
     for(const user of users)store.db.prepare('INSERT INTO users VALUES(?,?,?,?,?,?,?,?,?)').run(user.id,user.name,Number(user.enabled),JSON.stringify(user.protocols),JSON.stringify(user.exits),user.quota,user.expires,store.seal(JSON.stringify(user.credentials)),store.clock());
     for(const user of users)saveLines(store,user.id,user.lines);
     restoreLedger(store,{userDays,deletedDays});
-    store.set('subscription-settings',naming);
+    store.set('subscription-settings',naming);if(naming?.order)store.set('line-display-order',naming.order);
     for(const row of totals)store.db.prepare('INSERT INTO totals VALUES(?,?,?,?)').run(row.user_id,row.up,row.down,row.last_activity);
     for(const row of presence)store.db.prepare('INSERT INTO user_presence VALUES(?,?)').run(row.user_id,row.seen);
     store.set('settings',{...config,role:data.settings.role,autoStart:false,autoRepair:false});

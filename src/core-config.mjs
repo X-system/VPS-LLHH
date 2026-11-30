@@ -101,7 +101,7 @@ ${['vmess','hy2'].flatMap(protocol=>['att','direct'].map(exit=>{
 `);
 }
 
-export function clientLinks(raw,user,{names={},states={},serverName='服务器'}={}){
+export function clientLinks(raw,user,{names={},states={},order=[],serverName='服务器'}={}){
   const config=validateRelay(raw),links=[];
   if(user.protocols.some(value=>!['vmess','hy2'].includes(value))||user.exits.some(value=>!['att','direct'].includes(value)))throw new HttpError(400,'协议或出口错误');
   for(const protocol of ['vmess','hy2'])for(const exit of ['att','direct']){
@@ -111,5 +111,5 @@ export function clientLinks(raw,user,{names={},states={},serverName='服务器'}
     if(protocol==='hy2')links.push({protocol,exit,url:`hysteria2://${encodeURIComponent(user.credentials.hy2LegacyAuth===true?user.credentials.hy2:user.id+':'+user.credentials.hy2)}@${config.domain}:${config.ports.hy2[exit]}/?sni=${encodeURIComponent(config.domain)}&insecure=0#${encodeURIComponent(label)}`});
     else links.push({protocol,exit,url:'vmess://'+Buffer.from(JSON.stringify({v:'2',ps:label,add:config.domain,port:String(config.ports.vmess[exit]),id:user.credentials.vmess,aid:'0',scy:'auto',net:'tcp',type:'none',host:'',path:'',tls:''})).toString('base64')});
   }
-  return links;
+  return links.sort((a,b)=>{const rank=id=>{const i=order.indexOf(id);return i<0?order.length:i;};return rank(a.protocol+'.'+a.exit)-rank(b.protocol+'.'+b.exit);});
 }
