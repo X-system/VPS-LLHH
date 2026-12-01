@@ -1,3 +1,5 @@
+import{portMonitorRows}from'./port-monitor-view.mjs';
+import{subscriptionSettings}from'./line-catalog.mjs';
 import{observeIncident}from'./incidents.mjs';
 import net from'node:net';
 import{performance}from'node:perf_hooks';
@@ -31,7 +33,7 @@ export function nodeHealth(store,{managed=true}={}){
  add('worker','数据采集与上报',fresh(worker,now)&&worker.ok?'green':managed?'red':'grey',fresh(worker,now)&&worker.ok?'正常':worker?'上报异常':'等待数据','本机统计后台约每5秒更新；超过25秒未更新视为异常。这里不是总控上报。',{critical:true,affects:managed});
  add('telemetry','服务器资源采集',fresh(host,now)?'green':managed?'yellow':'grey',fresh(host,now)?'正常':'暂无新数据','CPU、内存、磁盘和网卡采样，缺少采样不补造正常状态。',{affects:managed});
  const ids=['hy2.att','hy2.direct','vmess.att','vmess.direct'],known=!!system,blocked=runtime.emergencyStop||system?.emergencyStop||runtime.maintenance,active=known?(relay?ids.filter(id=>system.profiles[id].active):system.network.up?[true]:[]):[],attNeeded=known&&(relay?ids.some(id=>id.endsWith('att')&&(system.profiles[id].active||system.desired[id])):system.networkDesired||system.network.up);
- if(relay)for(const id of ids){const p=system?.profiles[id],wanted=system?.desired[id],transition=['activating','deactivating','reloading'].includes(p?.state),name=(id.startsWith('hy2')?'Hy2':'TCP')+' · '+(id.endsWith('att')?'经出口机':'本机直出');add('line-'+id,name,!known?'grey':p.active?'green':transition?'yellow':wanted&&!blocked?'red':'black',!known?'尚未确认':p.active?'运行中':transition?'正在切换':wanted&&!blocked?'启动失败':blocked?'已主动关闭':'未启用',!known?'尚未取得服务状态。':p.active?'进程正在运行；完整业务可达性还需结合隧道、认证与客户端实测。':wanted&&!blocked?'已要求运行，但进程没有正常启动，请查看线路日志。':'未运行的备用线路不算故障；全部业务线路关闭时，总灯显示黑色。',{critical:true,affects:known&&(p.active||wanted&&!blocked)});}
+ if(relay)for(const id of ids){const p=system?.profiles[id],wanted=system?.desired[id],transition=['activating','deactivating','reloading'].includes(p?.state),name=subscriptionSettings(store).names[id];add('line-'+id,name,!known?'grey':p.active?'green':transition?'yellow':wanted&&!blocked?'red':'black',!known?'尚未确认':p.active?'运行中':transition?'正在切换':wanted&&!blocked?'启动失败':blocked?'已主动关闭':'未启用',!known?'尚未取得服务状态。':p.active?'进程正在运行；完整业务可达性还需结合隧道、认证与客户端实测。':wanted&&!blocked?'已要求运行，但进程没有正常启动，请查看线路日志。':'未运行的备用线路不算故障；全部业务线路关闭时，总灯显示黑色。',{critical:true,affects:known&&(p.active||wanted&&!blocked)});}
  const net=system?.network;add('wg','WG 加密隧道',!known?'grey':!net.configured?(attNeeded?'red':'grey'):!net.up?(attNeeded?'red':'black'):net.protected!==true?(net.protected===false&&attNeeded?'red':'yellow'):'green',!known?'尚未确认':!net.configured?(attNeeded?'缺少隧道配置':'未配置'):!net.up?(attNeeded?'隧道不可用':'已关闭'):net.protected===false?'保护异常':net.protected===null?'保护尚未确认':'接口运行中','检查本机隧道接口与路由保护；接口存在不等于已完成端到端通信。',{critical:true,affects:known&&(attNeeded||net.configured&&net.up)});
  if(known&&net.up){const peers=net.peers||[],recent=peers.filter(p=>p.handshakeAt&&p.handshakeAt<=now&&now-p.handshakeAt<=180000).length;add('handshake',relay?'出口机通信状态':'中转机通信状态',recent===peers.length&&peers.length?'green':recent?'yellow':attNeeded?'red':'yellow',`${peers.length-recent}台异常，${recent}台正常`,'以最近3分钟的WireGuard握手为准；无近期握手需要检查对端，握手正常也不等于网站访问一定正常。',{critical:attNeeded,affects:true});}
  if(relay){const on=known&&active.length>0;add('guard','用户与出口保护',!known?'grey':!on?'black':system.guardPresent===true?'green':system.guardPresent===false?'red':'yellow',!on?'暂无运行线路':system.guardPresent===true?'保护正常':system.guardPresent===false?'保护规则异常':'尚未确认','检查本程序的访问限制与断线保护规则。发现异常只展示状态，不擅自修改防火墙。',{critical:true,affects:on});
@@ -41,6 +43,7 @@ export function nodeHealth(store,{managed=true}={}){
  }
 
  if(fresh(host,now))for(const[key,name,threshold]of[['cpuPercent','CPU 使用',95],['memoryPercent','内存使用',92],['diskPercent','磁盘使用',90]])if(Number.isFinite(host[key]))add('resource-'+key,name,host[key]>=threshold?'yellow':'green',host[key].toFixed(1)+'%',`达到${threshold}%时提醒关注；瞬间占用不等于服务已经停止。`);
+ rows.push(...portMonitorRows(store));
  add('controller','总控通信','grey','未接入','当前由本机独立管理，总控功能暂未开放，此项不计为故障。',{affects:false});
  let stoppedReason='全部业务线路当前已关闭，请结合日志确认停止原因。';
  const lastStop=store.db.prepare("SELECT event,detail FROM audit WHERE event IN ('执行服务操作','保护规则无法恢复，已停止全部线路','额度线路统计失效，已停止受影响线路','保存WG配对并保持停止','保存代理线路并保持停止') ORDER BY id DESC LIMIT 1").get();

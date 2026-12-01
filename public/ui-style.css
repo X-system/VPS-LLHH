@@ -64,3 +64,5 @@ body{font-feature-settings:"tnum";text-rendering:optimizeLegibility}button,a,inp
 .communication-state{margin-top:22px;padding-top:18px;border-top:1px solid #e3eaf4;font-size:13px;line-height:1.8}.communication-state p{color:#647791}.communication-state small{display:block;overflow-wrap:anywhere;margin-top:6px}.communication-peer{margin-top:14px;padding:12px;background:#f6f9fd;border-radius:8px}.communication-peer>strong{margin-right:12px}
 
 .line-control-title{display:flex;align-items:center;gap:8px;min-width:0}.line-control-title>strong{overflow-wrap:anywhere}.line-control-title .inline-order{margin:0}
+
+.port-change-dialog{max-width:480px}.port-candidate{display:flex;align-items:center;gap:14px;padding:20px;background:#f3f7fd;border:1px solid #dfe8f6;border-radius:12px;flex-wrap:wrap}.port-candidate strong{font-size:28px;font-variant-numeric:tabular-nums;color:#2463d3;margin-right:auto}.port-change-dialog [data-status]{min-height:22px;line-height:1.7}.port-change-dialog [data-status].good{color:#137d65}

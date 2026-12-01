@@ -1,3 +1,6 @@
+import{listenPorts}from'./listen-ports.mjs';
+import{setTimeout as portWait}from'node:timers/promises';
+import{createLinePortDriver}from'./line-port-driver.mjs';
 import{componentValue,layout}from'./component.mjs';
 import{execFile}from'node:child_process';
 import{promisify}from'node:util';
@@ -289,6 +292,15 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
    const fallback=new URL(env.VPS_ORIGIN).hostname,publicIPv4=assigned||(isIP(fallback)===4?fallback:null);
    return{uids,controlUid:accounts[componentValue('vps-panel')].uid,panelPort:Number(env.VPS_PORT),panelPorts:[Number(env.VPS_PORT),Number((await otherPanelEnvironment())?.VPS_PORT)].filter(Number.isInteger),publicIPv4,physicalInterface:iface||null,systemChangesEnabled:true,stopTokens:Object.fromEntries(['emergency','network','automation',...streams].map(name=>[name,readFuse(directory,name)]))};
  }
+ const portChanges=createLinePortDriver({directory,coreDirectory,state,save,atomicWrite,call,runner,unitFor,firewall,inspect:actionInspect,status,validate:validateRelay,verifyListener:async(stream,port)=>{for(let attempt=0;attempt<8;attempt++){const profile=await status(stream),rows=listenPorts((await runner('/usr/bin/ss',['-H','-lntup'],{timeout:8000,maxBuffer:1024*1024,windowsHide:true})).stdout);if(profile.active&&rows.some(row=>row.port===port&&row.protocol===(stream.startsWith('hy2')?'udp':'tcp')&&row.pids.includes(profile.pid)))return true;await portWait(250);}return false;},guard:async config=>applyRules('guard',await guardRules(config),[['inet',componentValue('vps_panel_guard')]])});
+ async function probeStatus(){
+  const current=await state(),info=await actionInspect();
+  const output=(await runner('/usr/bin/ss',['-H','-lntup'],{timeout:8000,maxBuffer:1024*1024,windowsHide:true})).stdout;
+  const sockets=listenPorts(output),listeners=sockets.map(({port,protocol})=>({port,protocol})),sshPorts=sockets.filter(row=>row.ssh).map(row=>row.port);
+  const profiles={};for(const stream of streams)profiles[stream]=await status(stream);
+  const fallback=new URL(current.initialOrigin||'http://0.0.0.0').hostname;
+  return{publicIPv4:info.publicIPv4||current.relay?.publicIPv4||(publicProbeIPv4(fallback)?fallback:null),sshPorts:[...new Set(sshPorts)],listeners,profiles};
+ }
  async function action(action,data={}){
   if(action==='sync-panel-guard'){await assertMaintenanceIdle();await syncPanelGuard();return{updated:true};}
   if(action==='tcp-acceleration-status')return tcpAcceleration.status();
@@ -297,6 +309,10 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
   if(['stop','stop-all','network-down','emergency-stop'].includes(action)&&!Object.hasOwn(data,'expectedAutomationToken'))tripFuse(directory,'automation');
   if(Object.hasOwn(data,'expectedAutomationToken')&&readFuse(directory,'automation')!==data.expectedAutomationToken)throw new Error('已收到新的手动停止操作，自动配置已取消');
   if(['start','restart','configure-relay','configure-network','switch-role','release-emergency','policy','certificate-configure','certificate-issue','update-source','update-start','update-reserve','update-cancel','update-rollback','network-up','panel-configure','reload-panel-certificate','reload-hy2-certificate','repair-profile','repair-network','repair-guard','forget-network'].includes(action))await assertMaintenanceIdle();
+  if(action==='probe-status')return probeStatus();
+  if(action==='line-port-plan'){await assertMaintenanceIdle();return portChanges.plan(data.stream);}
+  if(action==='line-port-change'){await assertMaintenanceIdle();return portChanges.action(data);}
+  if(['start','restart','configure-relay','configure-network','switch-role','network-up','repair-profile'].includes(action)&&await portChanges.pending())throw new Error('线路端口正在同步，请稍后再进行配置操作');
   if(action==='inspect')return actionInspect();
   if(action==='plan-relay'){
    const current=await state(),info=await actionInspect();

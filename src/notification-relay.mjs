@@ -1,8 +1,9 @@
+import{receivePortChange}from'./port-transaction.mjs';
 import{digest}from'./security.mjs';
 import{HttpError}from'./validation.mjs';
 import{pairingRequest,decodeInvite}from'./pairing-transport.mjs';
 
-export const relayEventTypes=new Set(['monitor.recovered','monitor.unresolved','monitor.closed','service.recovered','repair.started','repair.succeeded','upstream.connected','upstream.disconnected','service.failed','tunnel.failed','certificate.failed','maintenance.failed']);
+export const relayEventTypes=new Set(['port.blocked','monitor.recovered','monitor.unresolved','monitor.closed','service.recovered','repair.started','repair.succeeded','upstream.connected','upstream.disconnected','service.failed','tunnel.failed','certificate.failed','maintenance.failed']);
 function load(store){const value=store.get('notification-peers');return value?JSON.parse(store.unseal(value)):[];}
 function active(store,peer){const encoded=store.get('network-config');const network=encoded?JSON.parse(store.unseal(encoded)):{};return(network.peers||[]).some(p=>p.publicKey===peer.publicKey);}
 export function registerNotificationPeer(store,{id,name,publicKey,target,key,allowHttp=false}){
@@ -42,4 +43,11 @@ export async function receiveNotification(store,key,payload,{fetchImpl=fetch,sec
   if(!response.ok||(await response.json()).code!==200)throw new Error();
   const current=store.get(receiptKey)||{};current[id]={peer:peer.id,at:now,accepted:true};store.set(receiptKey,current);store.audit('已代发配对服务器故障告警',{peer:peer.name,eventId:payload.eventId});return{accepted:true};
  }catch{store.audit('配对服务器故障告警代发未受理',{peer:peer.name,eventId:payload.eventId});return{accepted:false};}
+}
+
+export function receivePeerPortChange(store,key,payload,{secure}={}){
+ const peer=load(store).find(p=>p.inboundHash===digest(key)&&active(store,p));
+ if(!peer||secure===false&&!peer.allowHttp||store.get('settings').role!=='exit')throw new HttpError(404,'Not found');
+ const read=()=>store.get('peer-ingress-ports')||{};
+ return receivePortChange(store,peer.id,payload,{getPort:stream=>read()[peer.id]?.[stream]??payload.oldPort,setPort:(stream,port)=>{const values=read();values[peer.id]={...values[peer.id],[stream]:port};store.set('peer-ingress-ports',values);}});
 }

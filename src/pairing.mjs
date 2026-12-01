@@ -1,5 +1,5 @@
 import{createPairingChannel}from'./pairing-channel.mjs';
-import{registerNotificationPeer,receiveNotification}from'./notification-relay.mjs';
+import{registerNotificationPeer,receiveNotification,receivePeerPortChange}from'./notification-relay.mjs';
 import{token,digest}from'./security.mjs';
 import{HttpError,text}from'./validation.mjs';
 import{publicKey,port}from'./core-config.mjs';
@@ -76,6 +76,7 @@ export function createPairing({store,request,origin,tls,transport=pairingRequest
   save('binding',{name:answer.relay.name,publicIPv4:answer.relay.publicIPv4,connectedAt:store.clock()});save('outgoing',{...outgoing,state:'bound'});store.audit('ATT配对完成');return view();
  }
  async function machine(secret,payload,{secure}={}){
+  if(payload?.action==='port-change')return receivePeerPortChange(store,secret,payload,{secure});
   if(payload?.action==='notification')return receiveNotification(store,secret,payload,{fetchImpl,secure});
   if(role()!=='relay'||typeof secret!=='string'||!payload||typeof payload!=='object')throw new HttpError(404,'Not found');
   const invitation=load('invitation');let pending=load('pending');

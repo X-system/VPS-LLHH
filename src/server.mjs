@@ -1,3 +1,5 @@
+import{createPortMonitor}from'./port-monitor.mjs';
+import{createPortChanges}from'./port-change.mjs';
 import{createAttCommunication,attIdentityPath}from'./att-communication.mjs';
 import{saveLineOrder}from'./line-catalog.mjs';
 import{controllerHealth}from'../apps/controller/src/health.mjs';
@@ -51,7 +53,7 @@ import{connectionStates}from'./line-state.mjs';
 import{notificationSettingsView,saveNotificationProfile,setNotificationEnabled,notificationTestMessage}from'./alert-settings.mjs';
 
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
-const assets = new Map([['', ['index.html','text/html; charset=utf-8']],...['ui-communication.mjs','ui-order.mjs','app.js','ui-controller-link.mjs','ui-alert-settings.mjs','ui-updates.mjs','presence.mjs','ui-kit.mjs','ui-help.mjs','ui-pages.mjs','ui-peer-order.mjs','ui-config.mjs','ui-mobile.mjs','ui-monitor.mjs','ui-feedback.mjs','ui-health.mjs','ui-user-details.mjs','ui-first-user.mjs','ui-request.mjs','ui-onboarding.mjs','ui-pairing.mjs','ui-service-settings.mjs'].map(name=>[name,[name,'text/javascript; charset=utf-8']]),...['style.css','ui-style.css','ui-mobile.css','ui-monitor.css','ui-feedback.css','ui-health.css'].map(name=>[name,[name,'text/css; charset=utf-8']]),['login-background.png',['login-background.png','image/png']]]);
+const assets = new Map([['', ['index.html','text/html; charset=utf-8']],...['ui-port-change.mjs','ui-communication.mjs','ui-order.mjs','app.js','ui-controller-link.mjs','ui-alert-settings.mjs','ui-updates.mjs','presence.mjs','ui-kit.mjs','ui-help.mjs','ui-pages.mjs','ui-peer-order.mjs','ui-config.mjs','ui-mobile.mjs','ui-monitor.mjs','ui-feedback.mjs','ui-health.mjs','ui-user-details.mjs','ui-first-user.mjs','ui-request.mjs','ui-onboarding.mjs','ui-pairing.mjs','ui-service-settings.mjs'].map(name=>[name,[name,'text/javascript; charset=utf-8']]),...['style.css','ui-style.css','ui-mobile.css','ui-monitor.css','ui-feedback.css','ui-health.css'].map(name=>[name,[name,'text/css; charset=utf-8']]),['login-background.png',['login-background.png','image/png']]]);
 const DAY = 86400_000;
 const controllerVersion=JSON.parse(readFileSync(new URL('../apps/controller/package.json',import.meta.url),'utf8')).version;
 const nodeVersion=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
@@ -93,6 +95,7 @@ export async function createApp(options = {}) {
   const systemRequest=options.systemRequest;
   const controller=options.controller?createControllerService({store,origin:options.origin,tls,transport:options.controllerTransport,allowLocal:!!options.allowLocalController}):null;
   const controllerNode=controller?null:createControllerNode({stop:systemRequest?()=>serviceAction(store,{action:'stop-all'},systemRequest):undefined,store,origin:options.origin,tls,transport:options.controllerTransport,allowLocal:!!options.allowLocalController});
+  const portChanges=createPortChanges({store,request:systemRequest,controllerNode,nodeTransport:options.controllerTransport,attTransport:options.pairingTransport,allowLocal:!!options.allowLocalController||!!options.allowLocalPairing});
   if(options.onboarding===true&&!store.get('onboarded')&&!store.get('onboarding')){store.set('onboarding',{version:2,step:'account',completed:[],draft:{}});store.set('settings',{...store.get('settings'),uiVersion:2});}
   const onboarding=createOnboarding({store,request:systemRequest,fetchImpl:options.fetchImpl,allowLocalBark:!!options.allowLocalBark,resolve:options.resolveDomain});
   const pairingMux=!options.controller&&!!(options.production&&systemRequest||options.pairingCertificateProvider);
@@ -152,7 +155,7 @@ export async function createApp(options = {}) {
         if(req.method!=='POST'||options.origin&&!requestOrigin(req)||!pairingLimiter.allow(req.socket.remoteAddress))return json(res,404,{error:'Not found'});
         const match=/^Bearer ([A-Za-z0-9_-]{32,128})$/.exec(req.headers.authorization||'');if(!match)return json(res,404,{error:'Not found'});
         const input=await body(req,1024*1024);
-        if(controller&&pathname===controllerReportPath){const phase=(await updateView())?.job?.step;if(['installing','checking'].includes(phase))return json(res,503,{error:'总控正在完成升级自检，请保留报告稍后重试'});return json(res,200,controller.model.report(input.nodeId,match[1],input));}
+        if(controller&&pathname===controllerReportPath){const phase=(await updateView())?.job?.step;if(['installing','checking'].includes(phase))return json(res,503,{error:'总控正在完成升级自检，请保留报告稍后重试'});return json(res,200,input.action==='port-change'?controller.model.portChange(input.nodeId,match[1],input):controller.model.report(input.nodeId,match[1],input));}
         if(controllerNode&&pathname===controllerPath)return json(res,200,await controllerNode.machine(match[1],input));
         return json(res,404,{error:'Not found'});
       }
@@ -440,12 +443,19 @@ export async function createApp(options = {}) {
         if(req.method==='GET')return json(res,200,await systemRequest('tcp-acceleration-status'));
         if(req.method==='PUT'){const data=await body(req);if(Object.keys(data).length!==1||!['off','bbr','bbrx'].includes(data.mode))throw new HttpError(400,'请选择关闭、BBR或BBRX');store.audit('切换TCP加速',{mode:data.mode});return json(res,202,await systemRequest('tcp-acceleration-set',data));}
       }
+      if(suffix==='api/services/port'){
+        if(!systemRequest)throw new HttpError(501,'此实例未连接系统管理器');
+        if(req.method==='GET')return json(res,200,{job:portChanges.view(),ports:relayView(store).ports});
+        const input=await body(req);
+        if(req.method==='POST')return json(res,200,await systemRequest('line-port-plan',{stream:input.stream}));
+        if(req.method==='PUT')return json(res,202,{job:portChanges.start(input)});
+      }
       if(['api/network','api/relay','api/services','api/system/inspect'].includes(suffix)){
         if(!systemRequest)throw new HttpError(501,'此实例未连接Linux系统管理器');
         if(req.method==='GET'&&suffix==='api/system/inspect')return json(res,200,await systemRequest('inspect'));
         if(req.method==='GET'&&suffix==='api/services'){const status=await systemRequest('status');return json(res,200,{...status,connections:connectionStates(store,status),runtime:store.get('runtime'),autoStart:store.get('settings').autoStart,autoRepair:store.get('settings').autoRepair});}
         if(req.method==='PUT'&&suffix==='api/network'){const result=await saveNetwork(store,await body(req),systemRequest);health.sample(true);return json(res,200,result);}
-        if(req.method==='PUT'&&suffix==='api/relay'){const result=await saveRelay(store,await body(req),systemRequest);health.sample(true);return json(res,200,result);}
+        if(req.method==='PUT'&&suffix==='api/relay'){if(portChanges.view()&&!['complete','failed'].includes(portChanges.view().state))throw new HttpError(409,'端口同步尚未完成');const result=await saveRelay(store,await body(req),systemRequest);health.sample(true);return json(res,200,result);}
         if(req.method==='POST'&&suffix==='api/services'){const input=await body(req);if(Object.hasOwn(input,'expectedAutomationToken'))throw new HttpError(400,'此字段仅供本机自动配置使用');const result=await serviceAction(store,input,systemRequest);health.sample(true);return json(res,200,result);}
       }
       if (req.method === 'GET' && suffix === 'api/audit') return json(res,200,{ entries:store.db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 100').all().map(row=>({...row,detail:JSON.parse(row.detail)})) });
@@ -458,8 +468,8 @@ export async function createApp(options = {}) {
       if(req.method==='PUT'&&suffix==='api/notification-settings')return json(res,200,saveNotificationProfile(store,await body(req)));
       if(req.method==='POST'&&suffix==='api/notification-control')return json(res,200,setNotificationEnabled(store,await body(req)));
       if(req.method==='POST'&&suffix==='api/notification-test'){
-        if(!notificationTestLimiter.allow('manual-tests'))throw new HttpError(429,'测试发送过于频繁，请稍后再试');
-        const message=notificationTestMessage(store,await body(req)),encoded=store.get('bark');if(!encoded)throw new HttpError(409,'请先保存上方Bark推送链接');
+        const message=notificationTestMessage(store,await body(req)),encoded=store.get('bark');
+        if(!notificationTestLimiter.allow('manual-tests'))throw new HttpError(429,'测试发送过于频繁，请稍后再试');if(!encoded)throw new HttpError(409,'请先保存上方Bark推送链接');
         try{await sendBark(JSON.parse(store.unseal(encoded)),message,{fetchImpl:options.fetchImpl});}catch{throw new HttpError(502,'测试通知未被Bark受理，请检查推送链接后重试');}
         store.audit('手动发送通知项目测试');return json(res,200,{accepted:true});
       }
@@ -527,13 +537,13 @@ export async function createApp(options = {}) {
   function flushEvents(){if(dispatching)return;dispatching=true;return dispatchEvents(store,{fetchImpl:options.fetchImpl,origin:options.origin,...(options.notificationTransport?{delegate:event=>delegateNotification(store,event,{transport:options.notificationTransport,allowLocal:!!options.allowLocalPairing})}:{})}).catch(()=>{}).finally(()=>{dispatching=false;});}
   const timer=setInterval(()=>{
     try { maintenance(); } catch { /* Keep authentication fail-closed on maintenance errors. */ }
-    void communication.tick();onboarding.syncCertificate().catch(()=>{});if(pairingMux)void pairingChannel.refresh();
+    void portChanges.tick().catch(()=>{});void communication.tick();onboarding.syncCertificate().catch(()=>{});if(pairingMux)void pairingChannel.refresh();
     flushEvents();
   },30000);
   const controllerHost=controller?createControllerHost({store,request:systemRequest,enabled:options.production===true&&process.platform==='linux'&&!!systemRequest}):null;void controllerHost?.tick();
   const controllerTick=()=>{if(!controller)return;try{void controller.repair().catch(()=>{});}catch{store.set('worker-health',{at:store.clock(),ok:false});}};const controllerTimer=controller?setInterval(controllerTick,5000):null;controllerTimer?.unref();controllerTick();
-  timer.unref();const history=createHistorySampler(store);const health=createNodeHealth({store,request:systemRequest,enabled:options.healthEnabled??(options.production===true&&!!systemRequest),...options.healthOptions});
-  return { server,store,maintenance,history,health,onboarding,pairing,communication,controller,controllerNode, async close() { clearInterval(timer);if(controllerTimer)clearInterval(controllerTimer);history.close();await controllerHost?.close();await health.close(); await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve())); await pairingChannel.wait();await communication.close();while(dispatching)await new Promise(resolve=>setTimeout(resolve,20));await onboarding.wait();await controller?.wait();store.close(); } };
+  timer.unref();const portMonitor=createPortMonitor({store,request:systemRequest,enabled:options.portMonitorEnabled??(options.production===true&&!!systemRequest),...options.portMonitorOptions});void portChanges.tick().catch(()=>{});const history=createHistorySampler(store);const health=createNodeHealth({store,request:systemRequest,enabled:options.healthEnabled??(options.production===true&&!!systemRequest),...options.healthOptions});
+  return { server,store,maintenance,history,health,onboarding,pairing,communication,controller,controllerNode, async close() { clearInterval(timer);if(controllerTimer)clearInterval(controllerTimer);history.close();await controllerHost?.close();await health.close();await portMonitor.close();await portChanges.close(); await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve())); await pairingChannel.wait();await communication.close();while(dispatching)await new Promise(resolve=>setTimeout(resolve,20));await onboarding.wait();await controller?.wait();store.close(); } };
 }
 
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {

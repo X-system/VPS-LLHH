@@ -5,7 +5,7 @@ import { HttpError } from './validation.mjs';
 import{renderNotification}from'./alert-settings.mjs';
 
 export const eventTypes = {
-  'monitor.recovered':'监控项目已恢复','monitor.unresolved':'异常超过一小时未恢复','monitor.closed':'异常监控已结束',
+  'port.blocked':'端口阻断提醒','monitor.recovered':'监控项目已恢复','monitor.unresolved':'异常超过一小时未恢复','monitor.closed':'异常监控已结束',
   'entrance.rotated':'安全入口已更新','panel.changed':'管理连接已变更','login.failures':'登录失败过于频繁','user.quota':'用户流量接近额度',
   'user.spike':'用户流量异常消耗','user.bandwidth':'用户长期占用带宽','host.bandwidth':'线路持续高占用',
   'host.cpu':'CPU 持续高占用','host.memory':'内存持续高占用','host.disk':'磁盘空间不足',

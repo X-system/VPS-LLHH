@@ -1,3 +1,4 @@
+import{receivePortChange,reportedPort}from'../../../src/port-transaction.mjs';
 import{ordered,checkedOrder}from'../../../src/display-order.mjs';
 import {randomUUID} from 'node:crypto';
 import {HttpError,text} from '../../../src/validation.mjs';
@@ -72,13 +73,18 @@ export function createControllerModel(store){
  function deletedUsage(){return db.prepare('SELECT COALESCE(SUM(d.up),0) up,COALESCE(SUM(d.down),0) down FROM cc_days d JOIN cc_users u ON u.id=d.user_id WHERE u.deleted IS NOT NULL AND substr(d.day,1,7)=?').get(period(now()));}
  function refreshQuotas(){for(const u of db.prepare('SELECT id,quota FROM cc_users WHERE enabled=1 AND deleted IS NULL AND quota IS NOT NULL').all()){const used=usage(u.id).month,blocked=used.up+used.down>=u.quota,key='cc-quota-'+u.id;if(store.get(key)!==blocked){store.set(key,blocked);for(const n of new Set(grants(u.id).map(g=>g.nodeId)))db.prepare('UPDATE cc_nodes SET revision=revision+1 WHERE id=?').run(n);}}}
  function command(id){refreshQuotas();const n=node(id);return{controllerId:store.get('identity'),nodeId:id,revision:n.revision,offlinePolicy:'keep-last',users:db.prepare('SELECT DISTINCT u.* FROM cc_users u JOIN cc_grants g ON g.user_id=u.id WHERE g.node_id=? ORDER BY u.id').all(id).map(u=>{const current=usage(u.id).month;return{id:u.id,name:u.name,enabled:n.removed===null&&!u.deleted&&!!u.enabled&&(u.quota===null||current.up+current.down<u.quota),expires:u.expires,credentials:JSON.parse(store.unseal(u.credentials)),lines:u.deleted?[]:grants(u.id).filter(g=>g.nodeId===id).map(g=>g.stream)};})};}
+ function portChange(id,bearer,input){
+  const n=node(id);if(n.removed!==null||typeof bearer!=='string'||digest(bearer)!==n.report_hash)throw new HttpError(401,'服务器上报验证失败');
+  const snapshot=JSON.parse(n.snapshot);if(!snapshot.lines.some(l=>l.id===input.stream))throw new HttpError(409,'线路不存在');
+  return receivePortChange(store,id,input,{getPort:stream=>snapshot.lines.find(l=>l.id===stream).port,setPort:(stream,port)=>{snapshot.lines.find(l=>l.id===stream).port=port;db.prepare('UPDATE cc_nodes SET snapshot=? WHERE id=?').run(JSON.stringify(snapshot),id);}});
+ }
  function report(id,bearer,input){
   const n=node(id);if(typeof bearer!=='string'||digest(bearer)!==n.report_hash)throw new HttpError(401,'服务器上报验证失败');
   if(!input||!Number.isSafeInteger(input.sequence)||input.sequence<1||!Array.isArray(input.counters)||input.counters.length>10000||!Array.isArray(input.presence)||input.presence.length>10000)throw new HttpError(400,'上报数据格式不正确');
   const sampledAt=input.sampledAt??now();if(!Number.isSafeInteger(sampledAt)||sampledAt<0||sampledAt>now()+60000)throw new HttpError(400,'采样时间不正确');
   const hash=digest(JSON.stringify(input));if(input.sequence<=n.sequence){if(input.sequence===n.sequence&&hash!==n.report_digest)throw new HttpError(409,'同一上报序号不能对应不同内容');return{ack:n.sequence,command:command(id)};}
   integer(input.appliedRevision,'已应用版本');if(input.appliedRevision>n.revision)throw new HttpError(409,'已应用版本超过总控下发版本');
-  const snapshot=checkedSnapshot(input.snapshot);if(snapshot.nodeId!==id||snapshot.role!==n.role)throw new HttpError(409,'服务器身份发生变化');
+  const snapshot=checkedSnapshot(input.snapshot);for(const line of snapshot.lines)line.port=reportedPort(store,id,line.id,line.port);if(snapshot.nodeId!==id||snapshot.role!==n.role)throw new HttpError(409,'服务器身份发生变化');
   input={...input,counters:input.counters.map(c=>({...c}))};
   const countersSeen=new Set(),presenceSeen=new Set();
   for(const c of input.counters){c.day??=usageDay(now());if(typeof c.day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(c.day)||!Number.isFinite(Date.parse(c.day+'T00:00:00+08:00'))||usageDay(Date.parse(c.day+'T00:00:00+08:00'))!==c.day||c.day>usageDay(now()))throw new HttpError(400,'流量日期不正确');}
@@ -107,5 +113,5 @@ export function createControllerModel(store){
  function renameLine(nodeId,id,name){const n=node(nodeId);if(n.removed!==null||!JSON.parse(n.snapshot).lines.some(l=>l.id===id))throw new HttpError(404,'线路不存在');name=text(name,'线路名称',{max:64});store.set('cc-line-names',{...store.get('cc-line-names'),[nodeId+':'+id]:name});store.audit('修改总控线路名称',{nodeId,id});return{ok:true};}
  function history(range='5m'){const ms=({'5m':300000,'1h':3600000,'24h':86400000})[range];if(!ms)throw new HttpError(400,'请选择有效时间范围');const to=now(),from=to-ms,rows=db.prepare('SELECT * FROM cc_history WHERE at>=? AND at<=? ORDER BY at').all(from,to),step=Math.ceil(rows.length/150)||1,points=[];for(let i=0;i<rows.length;i+=step){const part=rows.slice(i,i+step);points.push({at:part.at(-1).at,up:part.reduce((s,p)=>s+p.up,0)/part.length,down:part.reduce((s,p)=>s+p.down,0)/part.length});}return{from,to,points};}
  function saveOrder(input){const list=nodes();if(input.nodeId){const n=list.find(n=>n.id===input.nodeId);if(!n)throw new HttpError(409,'服务器已变化');store.set('cc-line-order',{...store.get('cc-line-order'),[n.id]:checkedOrder(input.order,n.lines.map(l=>l.id))});}else store.set('cc-node-order',checkedOrder(input.order,list.map(n=>n.id)));store.audit('调整总控线路显示与订阅顺序');return{ok:true};}
- return{saveOrder,enrollmentPlan,removeNode,history,renameLine,nodes,addNode,users,saveUser,deleteUser,deletedUsage,command,report,subscription,resolveSubscription,usage,nodeTarget:id=>{const value=JSON.parse(store.unseal(node(id).target));if(!value)throw new HttpError(409,'该服务器尚未重新接入');return value;}};
+ return{saveOrder,enrollmentPlan,removeNode,history,renameLine,nodes,addNode,users,saveUser,deleteUser,deletedUsage,command,report,portChange,subscription,resolveSubscription,usage,nodeTarget:id=>{const value=JSON.parse(store.unseal(node(id).target));if(!value)throw new HttpError(409,'该服务器尚未重新接入');return value;}};
 }

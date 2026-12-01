@@ -1,0 +1,15 @@
+export function portMonitorRows(store) {
+  const now = store.clock(), encoded = store.get('relay-config'), config = encoded ? JSON.parse(store.unseal(encoded)) : null;
+  return Object.values(store.get('port-monitor') || {}).filter(row => {
+    if (row.id.startsWith('ssh:')) return true;
+    const [protocol, exit] = row.id.split('.');return config?.publicIPv4 === row.address && config?.ports[protocol]?.[exit] === row.port;
+  }).map(row => {
+    const stale = !row.at || now < row.at || now - row.at > 80 * 60000 || store.get('port-monitor-health')?.ok === false;
+    const state = ['stopped', 'unsupported'].includes(row.state) ? row.state : stale ? 'unavailable' : row.state;
+    return {id: 'port-' + row.id, name: row.name + ' · ' + row.protocol.toUpperCase() + ' ' + row.port,
+      state: ({normal: 'green', blocked: 'red', checking: 'yellow', stopped: 'black'})[state] || 'grey',
+      status: ({normal: '正常', blocked: '疑似被阻断', checking: '正在复测', stopped: '已停止', unsupported: '检测待接入'})[state] || '检测暂不可用',
+      detail: state === 'unsupported' ? 'UDP外部检测接口已预留，尚未接入检测服务。' : state === 'stopped' ? '当前未监听，不进行外部端口检测。' : state === 'blocked' ? '连续三轮检测海外可达、大陆多地不可达；疑似被阻断，需要进一步核查。' : state === 'checking' ? '首次异常后间隔5分钟复测，共三轮；复测完成前不推送阻断告警。' : state === 'normal' ? '外部大陆节点可达；每小时检查一次，不代表全部网站或UDP业务正常。' : '尚未取得完整的新结果，不把检测网站故障当成端口阻断。',
+      critical: state === 'blocked', affects: state === 'blocked'};
+  });
+}
