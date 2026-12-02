@@ -2,14 +2,14 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {publicProbeIPv4} from './node-health.mjs';
 
 // Adapters return observations, never a verdict about the server itself.
-// A future UDP adapter must verify an actual protocol response, not merely send a datagram.
+// UDP adapters must verify an actual protocol response, not merely send a datagram.
 export function createProbeRegistry(adapters = []) {
   const providers = new Map(adapters.map(adapter => [adapter.id, adapter]));
   return {
     capabilities: () => [...providers.values()].map(({id, protocols}) => ({id, protocols})),
     async probe(target, options = {}) {
       if (!publicProbeIPv4(target.address) || !Number.isInteger(target.port) || target.port < 1 || target.port > 65535) throw new Error('检测目标不正确');
-      const adapter = [...providers.values()].find(p => p.protocols.includes(target.protocol));
+      const adapter = [...providers.values()].find(p => p.protocols.includes(target.protocol) && (!p.supports || p.supports(target)));
       if (!adapter) return {state: 'unsupported', reason: '尚未接入此协议的检测服务'};
       try { return {...await adapter.probe(target, options), provider: adapter.id}; }
       catch { return {state: 'unavailable', provider: adapter.id, reason: '检测服务暂不可用'}; }
