@@ -66,6 +66,7 @@ export function createOnboarding({store,request,fetchImpl=fetch,allowLocalBark=f
    }
   }
   if(state.step==='review'){
+   if(state.job?.state==='done'&&input.confirmed===true){store.set('onboarded',true);store.set('onboarding',{...state,step:'done'});return view();}
    if(input.confirmed!==true)throw new HttpError(409,'请确认完成配置并开启所选服务');
    if(state.draft.recovery&&input.releaseRecovery!==true)throw new HttpError(409,'恢复配置后，请明确确认解除恢复保护并启动服务');
    if(store.get('settings').role==='controller'){store.transaction(()=>{store.set('onboarded',true);store.set('onboarding',{...state,step:'done',completed:[...state.completed,'review'],job:null});store.audit('完成总控首次设置');});return view();}
@@ -109,7 +110,7 @@ export function createOnboarding({store,request,fetchImpl=fetch,allowLocalBark=f
     if(readSecret(store,'network-config')?.peers?.length){await phase('检查已配对出口隧道');await serviceAction(store,{action:'network-up',expectedAutomationToken:expected},request);const status=await request('status');if(!status.network?.up||status.network.protected!==true)throw new Error('出口隧道未通过本机检查');}
    }
    await phase('保存配置与检查结果');const current=read(),verified=await request('status');store.set('service-status',{at:store.clock(),profiles:verified.profiles});if(verified.network)store.set('network-status',{at:store.clock(),...verified.network});
-   store.transaction(()=>{store.set('onboarded',true);store.set('onboarding',{...current,step:'done',completed:steps(),job:{...current.job,state:'done',phase:role==='exit'?'出口端已准备好，可随时配对中转':started.length?'所选服务已通过本机检查':'配置已更新，线路保持停止',finished:store.clock()}});store.audit('自动初始化完成',{role});});
+   store.transaction(()=>{store.set('onboarding',{...current,step:current.step==='done'?'done':'review',completed:steps(),job:{...current.job,state:'done',phase:role==='exit'?'出口端已准备好，可随时配对中转':started.length?'所选服务已通过本机检查':'配置已更新，线路保持停止',finished:store.clock()}});store.audit('自动初始化完成',{role});});
   }catch(error){
    for(const stream of started)try{await serviceAction(store,{action:'stop',stream},request);}catch{}
    store.set('runtime',{...store.get('runtime'),maintenance:true});

@@ -19,7 +19,7 @@ test('更新说明和紧急策略只从通过角色、地址和摘要验证的�
  assert.throws(()=>releaseAsset('example/panel',{...release('0.6.0',true),assets:[]}));assert.equal(releasePolicy('普通文字 required=true').required,false);assert.equal(releasePolicy('<!-- llhh:update-policy {"required":"true"} -->').required,false);
 });
 test('更新状态统一标题，按版本或任务去重，关闭报警不补发旧消息，角色不显示无关事件',async t=>{
- let now=1800000000000;const directory=mkdtempSync(join(tmpdir(),'llhh-update-notices-')),store=await openStore({directory,password:'fixture',clock:()=>now});t.after(()=>{store.close();rmSync(directory,{recursive:true,force:true});});configureBark(store,{pushUrl:'https://api.day.app/fixtureUpdateOnlyKey'});
+ let now=1800000000000;const directory=mkdtempSync(join(tmpdir(),'llhh-update-notices-')),store=await openStore({directory,password:'fixture',clock:()=>now});store.set('notification-ready-at',0);t.after(()=>{store.close();rmSync(directory,{recursive:true,force:true});});configureBark(store,{pushUrl:'https://api.day.app/fixtureUpdateOnlyKey'});
  observeUpdateNotices(store,{history:[{at:now-1000,step:'complete'}]});assert.equal(store.db.prepare('SELECT count(*) n FROM events').get().n,0);
  const view={required:true,hasUpdate:true,available:{version:'0.5.0'},history:[]};observeUpdateNotices(store,view);observeUpdateNotices(store,view);for(const phase of['upcoming','started','completed','failed']){emitUpdateNotice(store,phase,'task-one',{version:'0.5.0'});emitUpdateNotice(store,phase,'task-one',{version:'0.5.0'});}
  const sent=[];await dispatchEvents(store,{max:10,fetchImpl:async(_url,options)=>{sent.push(JSON.parse(options.body));return{ok:true,json:async()=>({code:200})};}});assert.equal(sent.length,5);assert.ok(sent.every(m=>m.title.endsWith('更新状态提醒')));assert.ok(sent.some(m=>m.body.includes('高危版本')));

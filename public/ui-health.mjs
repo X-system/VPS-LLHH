@@ -17,6 +17,6 @@ export function installHealth(ctx){
  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&panel){event.preventDefault();close(true);}});
  document.addEventListener('scroll',()=>{if(panel)place();},true);window.addEventListener('resize',()=>close());
  new MutationObserver(()=>{if(panel&&document.querySelector('dialog[open]'))close();}).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['open']});
- setInterval(()=>{if(!ctx.state.csrf||document.visibilityState!=='visible')return;if(data&&!data.stale&&Date.now()-lastFetch>20000){data={...data,stale:true,state:'red',label:'监控数据已过期',reason:'未取得新的监测结果，旧数据不再作为正常依据。'};draw();}poll();},5000);
+ setInterval(()=>{if(!ctx.state.csrf||document.visibilityState!=='visible')return;if(data&&!data.stale&&Date.now()-lastFetch>20000){data={...data,stale:true,state:'red',label:'监控数据已过期',reason:'未取得新的监测结果，旧数据不再作为正常依据。'};draw();}poll();},3000);
  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')poll();});mount();
 }

@@ -1,3 +1,4 @@
+import{diagnosticSchema}from'./diagnostic-log.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
@@ -39,6 +40,7 @@ export async function openStore({ directory, password, clock = Date.now }) {
     CREATE TABLE IF NOT EXISTS monitor_history (at INTEGER PRIMARY KEY,data TEXT NOT NULL);
     PRAGMA user_version=2;`);
   if (!db.prepare('PRAGMA table_info(events)').all().some(column=>column.name==='next_at')) db.exec('ALTER TABLE events ADD COLUMN next_at INTEGER NOT NULL DEFAULT 0');
+  db.exec(diagnosticSchema);
   const get = name => { const row = db.prepare('SELECT value FROM config WHERE key=?').get(name); return row ? JSON.parse(row.value) : undefined; };
   const set = (name, value) => db.prepare('INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(name, JSON.stringify(value));
   if(get('line-metering-started')===undefined)set('line-metering-started',clock());
@@ -63,6 +65,7 @@ export async function openStore({ directory, password, clock = Date.now }) {
     set('entrance', { value: newEntrance(), changed: clock() });
     set('runtime', { maintenance: true, emergencyStop: false });
     set('identity', randomUUID());
+    set('notification-ready-at',clock()+300000);
     audit('初始化完成');
     });
   }

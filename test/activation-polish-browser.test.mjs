@@ -20,7 +20,7 @@ async function fixture(t, role, welcome = false) {
   t.after(async () => {await browser.close();await app.close();rmSync(directory, {recursive: true, force: true});});
   const errors = [];page.on('pageerror', e => errors.push(e.message));
   const url = `http://127.0.0.1:${app.server.address().port}/${app.store.get('entrance').value}/`;
-  return {app, page, url: url + (secret ? '#setup=' + secret : ''), errors};
+  return {driver,app, page, url: url + (secret ? '#setup=' + secret : ''), errors};
 }
 const geometry = button => button.evaluate(el => {
   const icon = el.querySelector('.nav-icon').getBoundingClientRect(), box = el.getBoundingClientRect();
@@ -64,4 +64,20 @@ test('已成功激活但配置页读取失败时只重试读取，不重复提�
   });
   await page.getByRole('button', {name: '立即激活'}).click();await page.locator('.activation-error').filter({hasText: '面板已激活'}).waitFor();assert.equal(app.store.get('onboarding').step, 'account');
   failRead = false;await page.getByRole('button', {name: '继续配置'}).click();await page.locator('[name=username]').waitFor();assert.equal(submitted, 1);
+});
+
+for(const role of ['relay','exit','controller'])test(role+'：引导Bark测试按填写显示，受理和失败均显示在输入框内',async t=>{
+ const {app,page,url,errors}=await fixture(t,role);app.store.set('onboarded',false);app.store.set('onboarding',{version:2,step:'bark',completed:['account','name'],draft:{protocols:['vmess']}});
+ await page.route('**/api/bark/test',route=>route.fulfill({status:200,contentType:'application/json',body:'{"accepted":true}'}));await page.goto(url);await page.locator('#username').fill('admin');await page.locator('#password').fill('local-fixture-only');await page.getByRole('button',{name:'登录',exact:true}).click();const input=page.locator('[name=url]'),test=page.getByRole('button',{name:'推送测试',exact:true});await input.waitFor();assert.equal(await test.isVisible(),false);await input.fill('https://bark.example.test/test-device-key');await test.click();await page.locator('.input-result:not([hidden])').waitFor();assert.equal(await page.locator('.input-result').innerText(),'✓');await input.fill('https://bark.example.test/another-device-key');assert.equal(await page.locator('.input-result').isVisible(),false);
+ await page.route('**/api/bark/test',route=>route.fulfill({status:502,contentType:'application/json',body:'{"error":"测试失败"}'}));await test.click();await page.locator('.input-result.failed:not([hidden])').waitFor();assert.equal(await page.locator('.input-result').innerText(),'×');assert.deepEqual(errors,[]);
+});
+
+test('证书成功停留显示绿色确认，返回后不会自动跳走',async t=>{
+ const {app,page,url,driver,errors}=await fixture(t,'relay');app.store.set('onboarded',false);app.store.set('onboarding',{version:2,step:'certificate',completed:['account','name','protocols'],draft:{serverName:'测试',protocols:['hy2'],domain:'panel.example.com'}});
+ await driver.request('certificate-configure',{domain:'panel.example.com',email:'certificate@example.com'});await driver.request('certificate-issue');
+ await page.goto(url);await page.locator('#username').fill('admin');await page.locator('#password').fill('local-fixture-only');await page.getByRole('button',{name:'登录',exact:true}).click();await page.locator('.certificate-job-state[data-success]').waitFor();await page.waitForTimeout(2200);assert.equal(await page.getByRole('heading',{name:'域名与证书',exact:true}).count(),1);await page.getByRole('button',{name:'下一步',exact:true}).click();await page.getByRole('heading',{name:'手机提醒',exact:true}).waitFor();await page.getByRole('button',{name:'上一步',exact:false}).click();await page.locator('.certificate-job-state[data-success]').waitFor();await page.waitForTimeout(2200);assert.equal(await page.getByRole('heading',{name:'域名与证书',exact:true}).count(),1);assert.deepEqual(errors,[]);
+});
+
+test('总控入口主脚本加载失败显示重试，重试成功后正常显示登录',async t=>{
+ const {page,url}=await fixture(t,'controller');const block=route=>route.abort('failed');await page.route('**/controller.js',block);await page.goto(url,{waitUntil:'commit'});await page.getByRole('button',{name:'重新加载',exact:true}).waitFor();assert.match(await page.locator('body').innerText(),/面板加载暂未完成/);await page.unroute('**/controller.js',block);await page.getByRole('button',{name:'重新加载',exact:true}).click();await page.locator('#username').waitFor();assert.equal(await page.locator('[data-startup-retry]').count(),0);
 });

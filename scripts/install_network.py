@@ -1,5 +1,5 @@
 """Resolve the management listener without changing the host's network."""
-import os,sys,json,pathlib,ipaddress,re,socket,subprocess,urllib.request,urllib.parse
+import os,sys,json,pathlib,ipaddress,re,socket,subprocess,urllib.request,urllib.parse,errno
 
 def public_ip():
  routes=json.loads(subprocess.check_output(['ip','-j','-4','route','show','default'],text=True))
@@ -32,11 +32,38 @@ def resolve_settings(environment,prior,detect=public_ip):
   san='DNS:'+host
  return bind,host,port,san
 
+
+def listener_description(port,component):
+ # Report only listener identities, never command lines or environment values.
+ try:
+  result=subprocess.run(['ss','-H','-lntp','sport = :'+str(port)],capture_output=True,text=True,timeout=5,check=True)
+  identities=[]
+  for pid in sorted(set(re.findall(r'pid=(\d+)',result.stdout))):
+   try:groups=pathlib.Path('/proc/'+pid+'/cgroup').read_text()
+   except OSError:groups=''
+   units=re.findall(r'(?:^|/)((?:vps-panel|llhh-controller)-[a-z0-9-]+\.service)(?:/|$)',groups,re.M)
+   prefix='llhh-controller-'if component=='controller'else'vps-panel-'
+   owner='当前面板服务尚未退出'if any(unit.startswith(prefix)for unit in units)else'其他服务或进程'
+   identities.append(owner+' PID '+pid+(' ('+', '.join(units)+')'if units else''))
+  return '；'.join(identities)or'未取得监听进程信息，请用 ss -lntp 检查'
+ except (OSError,subprocess.SubprocessError):return '未取得监听进程信息，请用 ss -lntp 检查'
+
+def check_listener(bind,port,component='node'):
+ try:
+  with socket.socket()as server:
+   # Match the production listener: a stopped server's accepted connections may
+   # remain in TIME_WAIT. Reuse never permits taking over an active TCP listener.
+   if os.name=='posix':server.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+   server.bind((bind,port))
+ except OSError as error:
+  if error.errno!=errno.EADDRINUSE:raise
+  raise ValueError('管理端口 '+str(port)+' 已被占用：'+listener_description(port,component)+'。未停止占用服务；请先确认服务归属或通过 VPS_INSTALL_PORT 指定空闲端口。')from None
+
 if __name__=='__main__':
  try:
   prior={};path=pathlib.Path('/etc/llhh-controller/web.env'if os.environ.get('LLHH_COMPONENT')=='controller'else'/etc/vps-panel/web.env')
   if sys.argv[1]=='1'and path.exists():prior=dict(line.split('=',1)for line in path.read_text().splitlines()if'='in line)
   values=resolve_settings(os.environ,prior)
-  with socket.socket()as server:server.bind((values[0],values[2]))
+  check_listener(values[0],values[2],os.environ.get('LLHH_COMPONENT','node'))
   for value in values:print(value)
  except Exception as error:print('面板地址或端口检查失败：'+str(error),file=sys.stderr);sys.exit(1)

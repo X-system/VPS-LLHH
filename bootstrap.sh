@@ -264,6 +264,8 @@ for unit in "${VERIFY_RUNNING_UNITS[@]}";do
 done
 "$PANEL_BASE/runtime/bin/node" --input-type=module - <<'CHECK'
 import{pathToFileURL}from'node:url';const{managementHealth}=await import(pathToFileURL((process.env.LLHH_COMPONENT==='controller'?'/usr/local/lib/llhh-controller':'/usr/local/lib/vps-panel')+'/app/src/management-health.mjs'));
+const{agentRequest,retryAgentBusy}=await import(pathToFileURL((process.env.LLHH_COMPONENT==='controller'?'/usr/local/lib/llhh-controller':'/usr/local/lib/vps-panel')+'/app/src/agent-client.mjs'));
+await retryAgentBusy(()=>agentRequest('sync-panel-guard'));
 await managementHealth({attempts:30});
 CHECK
 heading 'LLHH 安装完成 · 管理服务验收通过'

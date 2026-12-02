@@ -1,3 +1,6 @@
+import{recordDiagnostic,diagnosticEntries}from'./diagnostic-log.mjs';
+import{randomUUID as diagnosticId}from'node:crypto';
+import{sendStaticAsset}from'./static-assets.mjs';
 import{createPortMonitor}from'./port-monitor.mjs';
 import{createPortChanges}from'./port-change.mjs';
 import{createAttCommunication,attIdentityPath}from'./att-communication.mjs';
@@ -28,7 +31,7 @@ import { randomUUID } from 'node:crypto';
 import { openStore } from './store.mjs';
 import { RateLimiter, token, digest, verifyPassword, hashPassword } from './security.mjs';
 import { HttpError, settings as validateSettings, user as validateUser, text } from './validation.mjs';
-import { barkStatus,configureBark,sendBark,dispatchEvents,enqueueEvent } from './bark.mjs';
+import { barkStatus,validateBark,configureBark,sendBark,dispatchEvents,enqueueEvent } from './bark.mjs';
 import { exportBackup,previewBackup,importBackup,rollbackImport } from './backup.mjs';
 import { agentRequest } from './agent-client.mjs';
 import { networkView,relayView,saveNetwork,saveRelay,serviceAction,liveUsers,readSecret } from './deployment.mjs';
@@ -52,8 +55,9 @@ import{pairingPath}from'./pairing-transport.mjs';
 import{connectionStates}from'./line-state.mjs';
 import{notificationSettingsView,saveNotificationProfile,setNotificationEnabled,notificationTestMessage}from'./alert-settings.mjs';
 
+const controllerAssets=new Set(['controller.js','controller.css','backup-ui.js','maintenance-ui.js','access-ui.js','alerts-ui.js','updates-ui.js']);
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
-const assets = new Map([['', ['index.html','text/html; charset=utf-8']],...['ui-dialog.mjs','ui-activation.mjs','ui-port-change.mjs','ui-communication.mjs','ui-order.mjs','app.js','ui-controller-link.mjs','ui-alert-settings.mjs','ui-updates.mjs','presence.mjs','ui-kit.mjs','ui-help.mjs','ui-pages.mjs','ui-peer-order.mjs','ui-config.mjs','ui-mobile.mjs','ui-monitor.mjs','ui-feedback.mjs','ui-health.mjs','ui-user-details.mjs','ui-first-user.mjs','ui-request.mjs','ui-onboarding.mjs','ui-pairing.mjs','ui-service-settings.mjs'].map(name=>[name,[name,'text/javascript; charset=utf-8']]),...['ui-dialog.css','ui-activation.css','style.css','ui-style.css','ui-mobile.css','ui-monitor.css','ui-feedback.css','ui-health.css'].map(name=>[name,[name,'text/css; charset=utf-8']]),['login-background.png',['login-background.png','image/png']]]);
+const assets = new Map([['', ['index.html','text/html; charset=utf-8']],...['ui-diagnostics.mjs','ui-startup.js','ui-dialog.mjs','ui-activation.mjs','ui-port-change.mjs','ui-communication.mjs','ui-order.mjs','app.js','ui-controller-link.mjs','ui-alert-settings.mjs','ui-updates.mjs','presence.mjs','ui-kit.mjs','ui-help.mjs','ui-pages.mjs','ui-peer-order.mjs','ui-config.mjs','ui-mobile.mjs','ui-monitor.mjs','ui-feedback.mjs','ui-health.mjs','ui-user-details.mjs','ui-first-user.mjs','ui-request.mjs','ui-onboarding.mjs','ui-pairing.mjs','ui-service-settings.mjs'].map(name=>[name,[name,'text/javascript; charset=utf-8']]),...['ui-dialog.css','ui-activation.css','style.css','ui-style.css','ui-mobile.css','ui-monitor.css','ui-feedback.css','ui-health.css'].map(name=>[name,[name,'text/css; charset=utf-8']]),['login-background.png',['login-background.png','image/png']]]);
 const DAY = 86400_000;
 const controllerVersion=JSON.parse(readFileSync(new URL('../apps/controller/package.json',import.meta.url),'utf8')).version;
 const nodeVersion=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
@@ -84,6 +88,8 @@ export async function createApp(options = {}) {
   const store = await openStore({ directory: options.directory || resolve('data'), password: options.password, clock: options.clock || Date.now });
   if(!options.controller&&store.get('settings').role==='controller'){store.close();throw new Error('此目录是总控数据，请使用总控程序启动');}
   if(options.controller){if(store.get('settings').role!=='controller'&&(store.get('onboarded')||store.get('relay-config')||store.get('network-config')||store.db.prepare('SELECT COUNT(*) n FROM users').get().n>0)){store.close();throw new Error('已有中转或出口配置，不能作为总控目录使用');}store.set('settings',{...store.get('settings'),role:'controller',uiVersion:2});}
+  const browserLogLimiter=new RateLimiter({max:12,window:60000,capacity:256,clock:store.clock});
+  const browserGlobalLimiter=new RateLimiter({max:120,window:60000,capacity:1,clock:store.clock});
   const loginLimiter = new RateLimiter({ clock: store.clock });
   const loginProtection=createLoginProtection(store);
   const subscriptionLimiter=new RateLimiter({max:30,window:60000,capacity:1024,clock:store.clock});
@@ -139,6 +145,15 @@ export async function createApp(options = {}) {
     const cached=store.get('required-update'),minimum=cached?.available?.requiredVersion;if(!parseVersion(minimum)||compareVersions(appVersion,minimum)>=0){if(cached)store.set('required-update',null);return null;}return cached;
   }
   const handler = async (req, res) => {
+    const requestId=diagnosticId(),started=Date.now();let diagnosticResource=null,diagnosticFailure=null;
+    res.setHeader('X-Request-Id',requestId);
+    const logRequest=aborted=>{
+      if(!diagnosticResource||diagnosticResource==='api/client-diagnostics')return;
+      const durationMs=Date.now()-started;
+      if(!aborted&&res.statusCode<500&&res.statusCode!==429&&durationMs<2000)return;
+      try{recordDiagnostic(store,{category:'request',code:aborted?'http.aborted':res.statusCode>=500?'http.error':'http.slow',requestId,resource:diagnosticResource,method:req.method,status:aborted?undefined:res.statusCode,durationMs,...diagnosticFailure});}catch{}
+    };
+    res.once('finish',()=>logRequest(false));res.once('close',()=>{if(!res.writableFinished)logRequest(true);});
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('X-Frame-Options','DENY');
@@ -149,6 +164,8 @@ export async function createApp(options = {}) {
       const entrance = store.get('entrance');
       const prefix = `/${entrance.value}/`;
       const pathname = String(req.url || '').split('?')[0];
+      const diagnosticSuffix=pathname.startsWith(prefix)?pathname.slice(prefix.length):null;
+      diagnosticResource=assets.has(diagnosticSuffix)?diagnosticSuffix||'index.html':controllerAssets.has(diagnosticSuffix)||['panel.css','appearance.css'].includes(diagnosticSuffix)?diagnosticSuffix:diagnosticSuffix?.startsWith('api/')?'api/'+(['meta','session','bootstrap','onboarding','diagnostics','diagnostic-log','client-diagnostics','services','certificate','panel-network','updates','controller','users','settings','health','logs','bark','network','relay','notification-settings','notification-test'].includes(diagnosticSuffix.split('/')[1])?diagnosticSuffix.split('/')[1]:'other'):null;
       const auxiliaryTls=pairingMux&&req.socket.encrypted&&(!tls||!configuredOrigins.has(req.headers.host));
       if(pairingMux&&((tls&&!req.socket.encrypted)||auxiliaryTls)&&pathname!==pairingPath&&pathname!==attIdentityPath)return json(res,404,{error:'Not found'});
       if(pathname===controllerPath||pathname===controllerReportPath){
@@ -188,7 +205,21 @@ export async function createApp(options = {}) {
         if (!['127.0.0.1','localhost','[::1]'].includes(host)) throw new HttpError(421,'需要配置管理域名');
       } else if (!origin) throw new HttpError(421,'请求地址错误');
       if (req.headers.origin && req.headers.origin !== origin) throw new HttpError(403,'请求来源错误');
+      if(suffix==='api/client-diagnostics'&&req.method==='POST'){
+        if(req.headers.origin!==origin)throw new HttpError(403,'请求来源错误');
+        if(!browserLogLimiter.allow(req.socket.remoteAddress)||!browserGlobalLimiter.allow('browser'))throw new HttpError(429,'诊断上报过于频繁');
+        const entry=await body(req,2048),allowed=new Set(['page.timeout','page.script','page.resource','api.timeout','api.network','api.http']);
+        if(!allowed.has(entry.code))throw new HttpError(400,'诊断类型无效');
+        const resource=typeof entry.resource==='string'&&assets.has(entry.resource)?entry.resource:controllerAssets.has(entry.resource)||entry.resource==='panel.css'?entry.resource:undefined;
+        recordDiagnostic(store,{category:'browser',code:entry.code,occurredAt:entry.at,resource,requestId:entry.requestId,status:entry.status,durationMs:entry.durationMs,errorName:entry.errorName,line:entry.line,column:entry.column});
+        return json(res,202,{accepted:true});
+      }
       if(req.method==='GET'&&suffix==='maintenance.css'){res.writeHead(200,{'Content-Type':'text/css; charset=utf-8'});return res.end(updatePageCss);}
+      if(req.method==='GET'&&suffix==='panel.css'){
+        const names=controller?['style.css','ui-style.css','ui-feedback.css','ui-mobile.css','ui-monitor.css','ui-health.css','controller.css','ui-activation.css','ui-dialog.css']:['style.css','ui-style.css','ui-mobile.css','ui-monitor.css','ui-feedback.css','ui-health.css','ui-activation.css','ui-dialog.css'];
+        const css=names.map(name=>readFileSync(name==='controller.css'?new URL('../apps/controller/public/controller.css',import.meta.url):join(publicDirectory,name),'utf8')).join('\n');
+        return sendStaticAsset(req,res,css,'text/css; charset=utf-8',controller?'controller-styles':'node-styles');
+      }
       if(req.method==='GET'&&suffix==='appearance.css'){
         const value=appearanceView(store),css=value.hasBackground?`.login-page{background-image:linear-gradient(90deg,#14294a44,#14294a11),url('${prefix}appearance/background.png')}`:'';
         res.writeHead(200,{'Content-Type':'text/css; charset=utf-8'});return res.end(css);
@@ -200,9 +231,9 @@ export async function createApp(options = {}) {
       if (req.method === 'GET' && assets.has(suffix)) {
         const [file, type] = assets.get(suffix);
         const data = readFileSync(controller&&file==='index.html'?new URL('../apps/controller/public/index.html',import.meta.url):join(publicDirectory,file));
-        res.writeHead(200,{'Content-Type':type,'Content-Length':data.length}); return res.end(data);
+        return sendStaticAsset(req,res,data,type,(controller?'controller:':'node:')+file);
       }
-      if(controller&&req.method==='GET'&&['controller.js','controller.css','backup-ui.js','maintenance-ui.js','access-ui.js','alerts-ui.js','updates-ui.js'].includes(suffix)){const data=readFileSync(new URL('../apps/controller/public/'+suffix,import.meta.url));res.writeHead(200,{'Content-Type':suffix.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8'});return res.end(data);}
+      if(controller&&req.method==='GET'&&controllerAssets.has(suffix)){const data=readFileSync(new URL('../apps/controller/public/'+suffix,import.meta.url));return sendStaticAsset(req,res,data,suffix.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8','controller:'+suffix);}
       if (req.method === 'GET' && suffix === 'api/meta') return json(res,200,metadata());
       if(req.method==='POST'&&suffix==='api/bootstrap'){
         if(!loginLimiter.allow(req.socket.remoteAddress))throw new HttpError(429,'请求过于频繁，请稍后再试');
@@ -237,7 +268,7 @@ export async function createApp(options = {}) {
       if (!['GET','HEAD'].includes(req.method) && req.headers['x-csrf-token'] !== session.csrf) throw new HttpError(403,'操作验证失败，请刷新后重试');
       if (req.method === 'GET' && suffix === 'api/session') return json(res,200,{ csrf:session.csrf,...metadata(),username:store.db.prepare('SELECT username FROM admin WHERE id=1').get().username });
       if(controller){
-        const shared=new Set(['api/att-communication','api/health','api/onboarding','api/logout','api/entrance/rotate','api/settings','api/appearance','api/account','api/bark','api/bark/test','api/notification-settings','api/notification-settings/test','api/notification-settings/preview','api/notification-control','api/notification-test','api/alerts','api/tcp-acceleration','api/controller-system/logs','api/certificate','api/panel-network','api/updates','api/updates/logs']);
+        const shared=new Set(['api/diagnostic-log','api/diagnostics','api/audit','api/att-communication','api/health','api/onboarding','api/logout','api/entrance/rotate','api/settings','api/appearance','api/account','api/bark','api/bark/test','api/notification-settings','api/notification-settings/test','api/notification-settings/preview','api/notification-control','api/notification-test','api/alerts','api/tcp-acceleration','api/controller-system/logs','api/certificate','api/panel-network','api/updates','api/updates/logs']);
         if(suffix.startsWith('api/controller/')){if(!store.get('onboarded'))throw new HttpError(409,'请先完成总控首次设置');return json(res,200,await controller.api(suffix.slice(15),req.method,['GET','HEAD'].includes(req.method)?null:await body(req,12*1024*1024),origin));}
         if(!shared.has(suffix))throw new HttpError(404,'总控不提供该节点操作');
       }
@@ -458,9 +489,9 @@ export async function createApp(options = {}) {
         if(req.method==='PUT'&&suffix==='api/relay'){if(portChanges.view()&&!['complete','failed'].includes(portChanges.view().state))throw new HttpError(409,'端口同步尚未完成');const result=await saveRelay(store,await body(req),systemRequest);health.sample(true);return json(res,200,result);}
         if(req.method==='POST'&&suffix==='api/services'){const input=await body(req);if(Object.hasOwn(input,'expectedAutomationToken'))throw new HttpError(400,'此字段仅供本机自动配置使用');const result=await serviceAction(store,input,systemRequest);health.sample(true);return json(res,200,result);}
       }
+      if(req.method==='GET'&&suffix==='api/diagnostic-log')return json(res,200,{entries:diagnosticEntries(store)});
       if (req.method === 'GET' && suffix === 'api/audit') return json(res,200,{ entries:store.db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 100').all().map(row=>({...row,detail:JSON.parse(row.detail)})) });
       if(req.method==='GET'&&suffix==='api/diagnostics'){
-        if(!systemRequest)throw new HttpError(501,'系统日志需要Linux系统管理器');
         return json(res,200,await diagnostics(store,systemRequest));
       }
       if (req.method==='GET'&&suffix==='api/bark') return json(res,200,barkStatus(store));
@@ -479,8 +510,9 @@ export async function createApp(options = {}) {
       }
       if (req.method==='PUT'&&suffix==='api/bark') return json(res,200,configureBark(store,await body(req),{allowLocalHttp:!!options.allowLocalBark}));
       if (req.method==='POST'&&suffix==='api/bark/test') {
-        const encoded=store.get('bark');if(!encoded)throw new HttpError(409,'请先保存 Bark 配置');
-        try {await sendBark(JSON.parse(store.unseal(encoded)),{title:`【${store.get('settings').serverName}】推送通道测试`,body:'本条消息用于验证 Bark 通道。服务受理不代表设备已收到。'},{fetchImpl:options.fetchImpl});}
+        const input=req.headers['content-type']?await body(req):{},encoded=store.get('bark');if(!input.pushUrl&&!encoded)throw new HttpError(409,'请先填写 Bark 推送链接');
+        const config=input.pushUrl?validateBark({pushUrl:input.pushUrl},{allowLocalHttp:!!options.allowLocalBark}):JSON.parse(store.unseal(encoded));
+        try {await sendBark(config,{title:'LLHH',body:'欢迎使用LLHH面板，推送通道已激活，您将获得即时的告警信息'},{fetchImpl:options.fetchImpl});}
         catch {throw new HttpError(502,'Bark 未受理测试消息，请检查配置');}
         store.audit('Bark 测试消息已受理');return json(res,200,{accepted:true});
       }
@@ -519,6 +551,7 @@ export async function createApp(options = {}) {
       if (['api/services','api/pairing','api/role'].some(path=>suffix===path || suffix.startsWith(path+'/'))) throw new HttpError(501,'此功能正在开发，尚未接入系统管理器');
       return json(res,404,{ error:'Not found' });
     } catch (error) {
+      diagnosticFailure={failureClass:error.code==='AGENT_ERROR'?'unavailable':error instanceof HttpError?'validation':'internal',errorCode:typeof error.code==='string'&&/^[A-Z_]{1,32}$/.test(error.code)?error.code:undefined};
       if (res.headersSent) return res.destroy();
       json(res,error instanceof HttpError ? error.status : error.code==='AGENT_ERROR'?502:500,{ error:error instanceof HttpError||error.code==='AGENT_ERROR' ? error.message : '操作未完成，请查看诊断记录' });
     }
@@ -531,6 +564,7 @@ export async function createApp(options = {}) {
     const config = store.get('settings'), entrance=store.get('entrance');
     if (store.clock()>=entrance.changed+config.rotationDays*DAY) store.rotateEntrance();
     store.db.prepare('DELETE FROM sessions WHERE expires<=?').run(store.clock());
+    store.db.prepare('DELETE FROM diagnostic_log WHERE at<?').run(store.clock()-config.logRetentionDays*DAY);
     store.db.prepare('DELETE FROM audit WHERE at<?').run(store.clock()-config.logRetentionDays*DAY);
   }
   let dispatching=false;

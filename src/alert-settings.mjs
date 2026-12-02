@@ -18,7 +18,7 @@ export function notificationSettingsView(store){
  const controller=store.get('settings').role==='controller';
  const controllerEvents=new Set(['port.blocked','service.failed','service.recovered','entrance.rotated','panel.changed','login.failures','user.quota','certificate.failed','maintenance.failed','update.status','monitor.recovered','monitor.unresolved','monitor.closed','bark.test']);
  const availableEvents=Object.fromEntries(Object.entries(eventTypes).filter(([type])=>controller?controllerEvents.has(type)||type.startsWith('host.'):(store.get('settings').role==='exit'||store.get('controller-binding'))?!type.startsWith('user.'):!type.startsWith('upstream.')));
- return{...profiles,enabled:profiles.enabled!==false,availableEvents,variables:templateVariables,monitoring:{state,configured:!!encoded||!!store.get('notification-profiles'),label:({off:'报警已关闭',unconfigured:'待配置Bark',disabled:'未选择报警事件',waiting:'等待监控数据',running:'监控中',unavailable:'监控异常'})[state]}};
+ return{initializationUntil:store.get('notification-ready-at')||0,...profiles,enabled:profiles.enabled!==false,availableEvents,variables:templateVariables,monitoring:{state,configured:!!encoded||!!store.get('notification-profiles'),label:({off:'报警已关闭',unconfigured:'待配置Bark',disabled:'未选择报警事件',waiting:'等待监控数据',running:'监控中',unavailable:'监控异常'})[state]}};
 }
 function validateTemplate(item){
  for(const[field,max]of[['title',120],['body',2000]]){const text=item?.[field];if(typeof text!=='string'||!text.trim()||text.length>max||/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(text))throw new HttpError(400,'报警标题或正文格式不正确');for(const match of text.matchAll(/\{([^{}]+)\}/g))if(!templateVariables.includes(match[1]))throw new HttpError(400,'未知模板变量：'+match[1]);}

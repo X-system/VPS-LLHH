@@ -46,7 +46,7 @@ export function enhanceForms(scope){
   const key=field.name==='mode'&&field.closest('#tcp-acceleration')?'tcpMode-'+field.value:field.name,info=fieldInfo(key);if(!info)continue;
   field.dataset.helpReady='1';if(!field.id)field.id='field-'+Math.random().toString(36).slice(2,11);
   const label=field.closest('label')||field.closest('.field')?.querySelector('label');
-  if(label&&!label.querySelector('.help-trigger')){if(!field.closest('label'))label.htmlFor=field.id;let heading=label;if(label.classList.contains('field')){heading=label.querySelector('.field-label');if(!heading){heading=document.createElement('span');heading.className='field-label';for(const child of [...label.childNodes]){if(child===field)break;heading.append(child);}label.prepend(heading);}}heading.insertAdjacentHTML('beforeend',helpButton(key,'填写说明：'+heading.textContent.trim()));}
+  if(label&&!label.querySelector('.help-trigger')){if(!field.closest('label'))label.htmlFor=field.id;let heading=label.classList.contains('protocol-choice')?label.querySelector('strong')||label:label;if(label.classList.contains('field')){heading=label.querySelector('.field-label');if(!heading){heading=document.createElement('span');heading.className='field-label';for(const child of [...label.childNodes]){if(child===field||child.nodeType===1&&child.contains(field))break;heading.append(child);}label.prepend(heading);}}heading.insertAdjacentHTML('beforeend',helpButton(key,'填写说明：'+heading.textContent.trim()));}
   else if(!label&&field.closest('td')){field.setAttribute('aria-label',info[0]);field.insertAdjacentHTML('afterend',helpButton(key));}
   if(!field.placeholder&&field.type!=='checkbox'&&!field.readOnly&&!['number','file','datetime-local'].includes(field.type))field.placeholder=info[1];
  }

@@ -10,7 +10,7 @@ import{configureBark,enqueueEvent,dispatchEvents}from'../src/bark.mjs';
 import{registerNotificationPeer,delegateNotification,receiveNotification,notificationRelayStatus}from'../src/notification-relay.mjs';
 import{exportBackup,importBackup}from'../src/backup.mjs';
 
-async function fixture(t){const directory=mkdtempSync(join(tmpdir(),'vps-notifications-'));let now=1800000000000;const store=await openStore({directory,password:'network-test-password',clock:()=>now});t.after(()=>{store.close();rmSync(directory,{recursive:true,force:true});});configureBark(store,{pushUrl:'https://api.day.app/originalDeviceKey'});return{store,advance(ms){now+=ms;}};}
+async function fixture(t){const directory=mkdtempSync(join(tmpdir(),'vps-notifications-'));let now=1800000000000;const store=await openStore({directory,password:'network-test-password',clock:()=>now});store.set('notification-ready-at',0);t.after(()=>{store.close();rmSync(directory,{recursive:true,force:true});});configureBark(store,{pushUrl:'https://api.day.app/originalDeviceKey'});return{store,advance(ms){now+=ms;}};}
 function peers(store,n=5){const rows=Array.from({length:n},(_,i)=>({id:randomUUID(),name:'对端'+i,publicKey:'key'+i,target:{url:'https://11.0.0.'+(i+2)+':18443/node-link/att',fingerprint:'a'.repeat(64)},key:String(i).repeat(43)}));store.set('network-config',store.seal(JSON.stringify({peers:rows.map(p=>({publicKey:p.publicKey}))})));for(const row of rows)registerNotificationPeer(store,row);return rows;}
 test('顺序尝试五个对端，收到Bark受理才停止；全失败记录，不泄露密钥',async t=>{
  const{store}=await fixture(t);const rows=peers(store),seen=[];

@@ -1,7 +1,7 @@
 import {createSystemDriver} from '../../../src/system-driver.mjs';
 
 // Controllers never acquire node routing, proxy processes or node user actions.
-const allowed=new Set(['inspect','tcp-acceleration-status','tcp-acceleration-set','certificate-status','certificate-configure','certificate-issue','panel-status','panel-configure','reload-panel-certificate','uninstall','update-status','update-start','update-reserve','update-cancel','update-logs']);
+const allowed=new Set(['sync-panel-guard','inspect','tcp-acceleration-status','tcp-acceleration-set','certificate-status','certificate-configure','certificate-issue','panel-status','panel-configure','reload-panel-certificate','uninstall','update-status','update-start','update-reserve','update-cancel','update-logs']);
 const logTargets=new Set(['web','agent','tcp-apply','tcp-acceleration']);
 export function createControllerSystem({driver=createSystemDriver()}={}){
  return{

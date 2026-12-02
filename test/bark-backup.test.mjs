@@ -11,6 +11,7 @@ import { exportBackup,previewBackup,importBackup,newCredentials } from '../src/b
 async function fixture(t,clock=Date.now) {
   const directory=mkdtempSync(join(tmpdir(),'vps-panel-test-backup-'));
   const store=await openStore({directory,password:'local-backup-test-password',clock});
+  store.set('notification-ready-at',0);
   t.after(()=>{store.close();const path=resolve(directory);assert.ok(path.startsWith(resolve(tmpdir())+sep));assert.ok(path.split(sep).at(-1).startsWith('vps-panel-test-backup-'));rmSync(path,{recursive:true,force:true});});
   return store;
 }
@@ -108,4 +109,10 @@ test('导入先校验再原子应用，保持停机；搬家保留用户凭证�
   const bad=exportBackup(source);bad.users[0].protocols=['anytls'];
   assert.throws(()=>importBackup(destination,bad,{confirmed:true}));
   assert.equal(destination.db.prepare('SELECT id FROM users').get().id,row.id);
+});
+
+test('初始化五分钟静默，期间手动通道测试可受理，到时自动恢复事件入队',async t=>{
+ let now=1000000;const store=await fixture(t,()=>now);configureBark(store,{server:'https://bark.example.test',deviceKey:'test-device-key'});store.set('notification-ready-at',now+300000);
+ assert.equal(enqueueEvent(store,'service.failed',{body:'测试'}),null);let calls=0;await dispatchEvents(store,{fetchImpl:async()=>{calls++;return{ok:true,json:async()=>({code:200})};}});assert.equal(calls,0);
+ now+=300000;assert.ok(enqueueEvent(store,'service.failed',{body:'测试'}));
 });

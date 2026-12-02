@@ -82,14 +82,19 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
     const status=profiles[stream];if(!status?.active||!status.epoch)continue;
     try{
      const options={...config.stats[stream],ids:accessUsers(store).filter(user=>allowsLine(user,stream)).map(user=>user.id)};
-     const samples=await(stream.startsWith('hy2')?collectHy2(options):collectXray(options));
+     let samples;
+     for(let attempt=0;attempt<3;attempt++){
+      try{samples=await(stream.startsWith('hy2')?collectHy2(options):collectXray(options));break;}
+      catch(error){if(attempt===2)throw error;await new Promise(resolve=>setTimeout(resolve,250));}
+     }
      ingestSnapshot(store,{stream,epoch:status.epoch,samples});
      store.set('collector-health.'+stream,{at:store.clock(),ok:true});
-    }catch{
-     store.set('collector-health.'+stream,{at:store.clock(),ok:false});
+    }catch(error){
+     const reason=/计数|统计格式|采集包含|精确计数/.test(error.message||'')?'统计数据校验失败':'统计接口连续三次读取失败';
+     store.set('collector-health.'+stream,{at:store.clock(),ok:false,reason});
      // Stop an unmetered line if it serves users with an enforced quota.
      const quota=accessUsers(store).some(user=>user.enabled&&user.quota!==null&&allowsLine(user,stream));
-     if(quota){const line=subscriptionSettings(store).names[stream];observeIncident(store,'line:'+stream,{failed:true,type:'service.failed',line,body:`“${line}”流量统计异常，为确保流量限制有效，已执行保护性停止，请检查统计服务。`});store.set('fault-stopped-lines',{...store.get('fault-stopped-lines'),[stream]:{at:store.clock(),reason:'流量统计异常，线路已执行保护性停止'}});await request('stop',{stream});profiles[stream].active=false;store.audit('额度线路统计失效，已停止受影响线路',{stream});}
+     if(quota){const line=subscriptionSettings(store).names[stream];observeIncident(store,'line:'+stream,{failed:true,type:'service.failed',line,body:`“${line}”流量统计异常，为确保流量限制有效，已执行保护性停止，请检查统计服务。`});store.set('fault-stopped-lines',{...store.get('fault-stopped-lines'),[stream]:{at:store.clock(),reason:'流量统计异常，线路已执行保护性停止'}});await request('stop',{stream});profiles[stream].active=false;store.audit('额度线路统计失效，已停止受影响线路',{stream,reason});}
     }
    }
    if(certificate?.fingerprint&&certificate.fingerprint!==store.get('certificate-applied')){

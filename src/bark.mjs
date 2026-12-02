@@ -68,11 +68,12 @@ export function configureBark(store,input,options={}) {
 }
 export function barkStatus(store) {
   const encoded=store.get('bark');
-  if (!encoded) return {configured:false,encrypted:false,events:[],availableEvents:eventTypes};
+  if (!encoded) return {initializationUntil:store.get('notification-ready-at')||0,configured:false,encrypted:false,events:[],availableEvents:eventTypes};
   const config=JSON.parse(store.unseal(encoded));
-  return {configured:true,server:config.server,encrypted:!!config.encryptionKey,events:config.events,availableEvents:eventTypes};
+  return {initializationUntil:store.get('notification-ready-at')||0,configured:true,server:config.server,encrypted:!!config.encryptionKey,events:config.events,availableEvents:eventTypes};
 }
 export function enqueueEvent(store,type,data,{cooldown=30*60000,key=type}={}) {
+  if(store.clock()<(store.get('notification-ready-at')||0))return null;
   if (!Object.hasOwn(eventTypes,type)) throw new Error('未知事件类型');
   data=notificationData(store,{status:notificationStatus(type),...data});
   if(store.get('notification-profiles')?.enabled===false)return null;
@@ -93,6 +94,7 @@ export function enqueueEvent(store,type,data,{cooldown=30*60000,key=type}={}) {
   });
 }
 export async function dispatchEvents(store,{fetchImpl=fetch,origin,max=5,eventId,delegate=event=>delegateNotification(store,event)}={}) {
+  if(store.clock()<(store.get('notification-ready-at')||0))return;
   if(store.get('notification-profiles')?.enabled===false)return;
   const encoded=store.get('bark');if(!encoded)return;
   const config=JSON.parse(store.unseal(encoded));

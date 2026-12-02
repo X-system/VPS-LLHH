@@ -12,6 +12,7 @@ import{counterRate,parseNetDev}from'../src/telemetry.mjs';
 async function fixture(t){
  const directory=mkdtempSync(join(tmpdir(),'vps-worker-test-'));const store=await openStore({directory,password:'test-password'});
  t.after(()=>{store.close();rmSync(directory,{recursive:true,force:true});});
+ store.set('notification-ready-at',0);
  const id=randomUUID();store.db.prepare('INSERT INTO users VALUES(?,?,?,?,?,?,?,?,?)').run(id,'测试',1,'["hy2"]','["att"]',100,null,store.seal(JSON.stringify(newCredentials())),store.clock());
  store.set('runtime',{maintenance:false,emergencyStop:false});store.set('relay-config',store.seal(JSON.stringify({stats:{'hy2.att':{port:19003,secret:'test-statistics-secret'}}})));
  const calls=[],profiles={'hy2.att':{active:true,epoch:'a'}};
@@ -61,4 +62,10 @@ test('维护失败在代理停用时仍可入队，同一次状态重复上报�
  const worker=createRuntimeWorker({...f,request:async action=>action==='status'?{profiles:{},emergencyStop:true,maintenance:{update:{at,failed:true}}}:{}});
  await worker.tick();await worker.tick();assert.equal(f.store.db.prepare("SELECT COUNT(*) AS n FROM events WHERE type='maintenance.failed'").get().n,1);
  assert.equal(f.store.get('worker-health').ok,true);
+});
+
+test('统计接口瞬时失败复测成功后继续计量，不停止有限额线路',async t=>{
+ const f=await fixture(t);let attempts=0;
+ const worker=createRuntimeWorker({...f,collectHy2:async()=>{if(++attempts<3)throw new Error('fetch failed');return[{id:f.id,up:1,down:2,connections:1}];},kick:async()=>{}});
+ await worker.tick();assert.ok(attempts>=3);assert.ok(!f.calls.some(([action])=>action==='stop'));assert.equal(f.store.get('collector-health.hy2.att').ok,true);
 });

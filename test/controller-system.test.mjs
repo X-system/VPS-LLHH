@@ -41,3 +41,8 @@ test('总控首次安装生成网页激活链接，覆盖安装保留管理员�
 test('总控手动停止锁阻止重启和升级自动拉起，明确启动后才解除',async t=>{
  const {controllerControl}=await import('../apps/controller/src/control.mjs'),directory=mkdtempSync(join(tmpdir(),'llhh-controller-stop-'));t.after(()=>rmSync(directory,{recursive:true,force:true}));writeFileSync(join(directory,'system.json'),JSON.stringify({role:'controller'}));assert.equal(controllerControl('check',{directory}).allowed,true);controllerControl('stop',{directory});assert.throws(()=>controllerControl('check',{directory}),/手动停止/);const units=controllerServiceUnits();for(const name of ['llhh-controller-web.service','llhh-controller-agent.service'])assert.match(units[name],/ExecStartPre=.*controller\/src\/control.mjs check/);controllerControl('start',{directory});assert.equal(controllerControl('check',{directory}).allowed,true);writeFileSync(join(directory,'system.json'),JSON.stringify({role:'relay'}));assert.throws(()=>controllerControl('stop',{directory}),/不是总控/);
 });
+
+test('总控允许固定的共存管理端口同步，代理与路由配置操作仍被拒绝',async()=>{
+ const calls=[],system=createControllerSystem({driver:{action:async(action,data)=>{calls.push({action,data});return{updated:true};}}});
+ assert.deepEqual(await system.action('sync-panel-guard'),{updated:true});assert.deepEqual(calls,[{action:'sync-panel-guard',data:{}}]);await assert.rejects(system.action('configure-network',{}));await assert.rejects(system.action('start',{stream:'hy2.att'}));assert.equal(calls.length,1);
+});

@@ -21,7 +21,7 @@ test('首次引导逐步保存；TCP直出不出现证书要求，不要求WG，
  await untilReview(f);assert.equal(f.flow.view().step,'review');assert.ok(!f.flow.view().steps.includes('certificate'));
  const admin=f.store.db.prepare('SELECT * FROM admin').get();assert.equal(admin.username,'我的管理员');assert.equal(await verifyPassword('1',admin.password),true);assert.ok(!JSON.stringify(f.flow.view()).includes('new-test-password'));
  const result=await f.flow.advance({step:'review',confirmed:true});assert.equal(result.job.state,'running');await f.flow.wait();
- assert.equal(f.flow.view().active,false);assert.equal(f.store.get('onboarded'),true);assert.equal(f.driver.state().relay.attEnabled,false);
+ assert.equal(f.flow.view().step,'review');assert.equal(f.flow.view().job.state,'done');await f.flow.advance({step:'review',confirmed:true});assert.equal(f.flow.view().active,false);assert.equal(f.store.get('onboarded'),true);assert.equal(f.driver.state().relay.attEnabled,false);
  assert.deepEqual(f.driver.calls.filter(call=>call.action==='start').map(call=>call.data.stream),['vmess.direct']);
  assert.ok(!f.driver.calls.some(call=>call.action==='configure-network'));assert.equal(f.store.get('settings').autoRepair,true);
 });
@@ -48,7 +48,7 @@ test('出口端引导不要求协议或证书，不伪造已连接中转；保�
  const f=await fixture(t);f.store.set('settings',{...f.store.get('settings'),role:'exit'});
  await f.flow.advance({step:'account',username:'exit-admin',password:'exit-test-password'});await f.flow.advance({step:'name',serverName:'测试出口'});assert.equal(f.flow.view().step,'bark');
  await f.flow.advance({step:'bark',skip:true});await f.flow.advance({step:'pairing'});await f.flow.advance({step:'review',confirmed:true});await f.flow.wait();
- assert.equal(f.flow.view().active,false);assert.ok(!f.driver.calls.some(call=>call.action==='configure-network'||call.action==='start'));
+ await f.flow.advance({step:'review',confirmed:true});assert.equal(f.flow.view().active,false);assert.ok(!f.driver.calls.some(call=>call.action==='configure-network'||call.action==='start'));
  assert.equal(f.store.get('settings').autoStart,true);
 });
 
@@ -69,11 +69,11 @@ test('Hy2域名未指向本机时不启动，不伪装完成；修改解析后�
  const f=await fixture(t);await f.flow.advance({step:'account',username:'admin-test',password:'new-test-password'});await f.flow.advance({step:'name',serverName:'测试'});await f.flow.advance({step:'protocols',protocols:['hy2']});
  await f.flow.advance({step:'certificate',domain:'not-resolving.example.test',zoneId:'a'.repeat(32),token:'isolated-cloudflare-token-12345',email:'test@example.test',termsAccepted:true});await f.flow.advance({step:'certificate',check:true});await f.flow.advance({step:'bark',skip:true});await f.flow.advance({step:'pairing',useAtt:false});
  await f.flow.advance({step:'review',confirmed:true});await f.flow.wait();assert.equal(f.flow.view().job.state,'failed');assert.match(f.flow.view().job.message,/A记录/);assert.ok(!f.driver.calls.some(call=>call.action==='start'));
- const retry=createOnboarding({store:f.store,request:f.driver.request,resolve:async()=>[{address:'11.0.0.2'}]});await retry.advance({step:'review',confirmed:true});await retry.wait();assert.equal(retry.view().active,false);
+ const retry=createOnboarding({store:f.store,request:f.driver.request,resolve:async()=>[{address:'11.0.0.2'}]});await retry.advance({step:'review',confirmed:true});await retry.wait();await retry.advance({step:'review',confirmed:true});assert.equal(retry.view().active,false);
 });
 
 test('证书域名变更自动应用新域名，保留已手动停止的协议状态',async t=>{
- const f=await fixture(t);await untilReview(f);await f.flow.advance({step:'review',confirmed:true});await f.flow.wait();f.store.set('settings',{...f.store.get('settings'),uiVersion:2});
+ const f=await fixture(t);await untilReview(f);await f.flow.advance({step:'review',confirmed:true});await f.flow.wait();await f.flow.advance({step:'review',confirmed:true});f.store.set('settings',{...f.store.get('settings'),uiVersion:2});
  const current=JSON.parse(f.store.unseal(f.store.get('relay-config')));current.enabledProtocols=['hy2','vmess'];f.store.set('relay-config',f.store.seal(JSON.stringify(current)));await f.driver.request('stop',{stream:'vmess.direct'});
  const certificate={domain:'new.example.test',zoneId:'a'.repeat(32),token:'test-cloudflare-token-123456',email:'test@example.test',termsAccepted:true};f.store.set('certificate-settings',f.store.seal(JSON.stringify(certificate)));await f.driver.request('certificate-configure',certificate);await f.driver.request('certificate-issue');
  const resumed=createOnboarding({store:f.store,request:f.driver.request,resolve:async()=>[{address:'11.0.0.2'}]});const before=f.driver.calls.filter(row=>row.action==='start').length;await resumed.syncCertificate();await resumed.wait();

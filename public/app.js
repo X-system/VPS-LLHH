@@ -116,11 +116,7 @@ async function appearanceControls(page){
  };
 }
 async function logs(page) {
-  const data=await api('audit');
-  page.innerHTML=`<article class="card"><div class="card-header"><h2>管理操作记录</h2><span class="status-note">最近100条</span></div>${data.entries.map(entry=>`<div class="audit-item"><time>${when(entry.at)}</time><span>${escape(entry.event)}</span></div>`).join('')||'<div class="empty">暂无记录</div>'}</article>`;
-  let diagnostic;try{diagnostic=await api('diagnostics');}catch(error){if(error.status===501)return;throw error;}
-  const card=document.createElement('article');card.className='card';card.innerHTML=`<div class="card-header"><h2>系统诊断与服务日志</h2><button id="export-diagnostics">导出脱敏诊断</button></div><div class="card-body"><p>导出包含服务状态、资源采样、最近操作和系统服务日志。</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${escape(diagnostic.logs||'暂无服务日志')}</pre></div>`;page.prepend(card);
-  card.querySelector('#export-diagnostics').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(diagnostic,null,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='vps-panel-diagnostics.json';link.click();toast('文件已生成，请查看浏览器下载列表');setTimeout(()=>URL.revokeObjectURL(url),1000);};
+ const{mountDiagnostics}=await import('./ui-diagnostics.mjs');await mountDiagnostics(page,ctx);
 }
 async function lines(page){
  const network=await api('network'),relay=await api('relay'),exit=state.meta.role==='exit';state.networkConfig=network;state.lineConfig=relay;
@@ -294,4 +290,4 @@ installUpdateChecks(ctx);
 window.addEventListener('popstate',()=>{const page=location.hash.slice(1);if(allowedPages.has(page)&&page!==state.page){state.page=page;render().catch(error=>toast(error.message));}});
 try{state.meta=await api('meta');title();const initial=/^#setup=([A-Za-z0-9_-]{32,128})$/.exec(location.hash);if(initial){history.replaceState(null,'',location.pathname);const session=await api('bootstrap',{method:'POST',data:{token:initial[1]}});state.csrf=session.csrf;state.meta=session;}else try{const session=await api('session');state.csrf=session.csrf;state.meta=session;}catch(error){if(error.status!==401)throw error;}await render();}
 catch(error){if(!error.updating&&!error.mandatory){root.innerHTML='<div class="connection-error" role="alert"><h2>暂时无法获取数据</h2><p>'+escape(error.message||'请检查网络或当前管理入口。')+'</p><button id="retry-connection" class="primary">重新连接</button><p>若安全入口已更新，请查看 Bark 通知或 SSH 应急菜单。</p></div>';root.querySelector('#retry-connection').onclick=()=>location.reload();}}
-setInterval(()=>{if(!state.csrf||!state.meta?.setupComplete||document.visibilityState!=='visible'||document.querySelector('dialog[open]'))return;if(['overview','users','traffic','lines','services','monitor'].includes(state.page))refreshCurrent();},5000);
+setInterval(()=>{if(!state.csrf||!state.meta?.setupComplete||document.visibilityState!=='visible'||document.querySelector('dialog[open]'))return;if(['overview','users','traffic','lines','services','monitor'].includes(state.page))refreshCurrent();},3000);

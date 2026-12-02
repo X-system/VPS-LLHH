@@ -9,6 +9,7 @@ import {notificationSettingsView} from '../src/alert-settings.mjs';
 
 test('总控资源采集不会重叠，连续失败后通知，恢复通知只产生一次，停止等待任务结束',async t=>{
  const directory=mkdtempSync(join(tmpdir(),'llhh-controller-host-')),store=await openStore({directory,password:'fixture-only'});let calls=0,fail=false,release;const waiting=new Promise(r=>{release=r;});
+ store.set('notification-ready-at',0);
  store.set('settings',{...store.get('settings'),role:'controller'});
  const sampler=createControllerHost({store,intervalMs:60000,request:async()=>({physicalInterface:'eth0'}),collect:async()=>{calls++;if(calls===1)await waiting;if(fail)throw Error('fixture');}});
  t.after(async()=>{await sampler.close();store.close();rmSync(directory,{recursive:true,force:true});});
