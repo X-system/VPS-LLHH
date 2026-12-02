@@ -1,3 +1,4 @@
+import{frameDialog}from'./ui-dialog.mjs';
 import{showOverlay,hideOverlay}from'./ui-feedback.mjs';
 import{esc,icon,tone}from'./ui-kit.mjs';
 export const guides={
@@ -37,7 +38,7 @@ export function openGuide(topic,ctx){
  const guide=ctx.guides?.[topic]||guides[topic]||guides.start,dialog=document.createElement('dialog');dialog.className='guide-dialog';
  const destination=ctx.guideDestinations?.[topic]||({start:'lines',users:'users',traffic:'traffic',network:'lines',certificates:'certificates',bark:'events',security:'settings',maintenance:'logs',tcpAcceleration:'services'})[topic]||'overview';
  dialog.innerHTML=`<div class="dialog-heading"><div><span class="eyebrow">一步一步来</span><h2>${esc(guide.title)}</h2></div><button class="icon-button" data-close-guide aria-label="关闭教程">×</button></div>${guideBody(topic,guide)}${topic==='certificates'?'<div class="guide-links"><a href="https://dash.cloudflare.com/" target="_blank" rel="noreferrer noopener">打开 Cloudflare DNS 控制台 ↗</a><a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noreferrer noopener">打开 Cloudflare API 令牌 ↗</a></div>':''}${topic==='bark'?'<div class="guide-links"><a href="https://bark.day.app/" target="_blank" rel="noreferrer noopener">查看 Bark 使用说明 ↗</a></div>':''}<div class="settings-actions"><button data-close-guide>我知道了</button><button class="primary" data-open-destination>前往相关设置 ${icon('arrow')}</button></div>`;
- document.body.append(dialog);dialog.showModal();const close=()=>{dialog.close();dialog.remove();};dialog.querySelectorAll('[data-close-guide]').forEach(b=>b.onclick=close);dialog.addEventListener('cancel',close,{once:true});if(parentDialog)dialog.querySelector('[data-open-destination]').textContent='返回继续填写';dialog.querySelector('[data-open-destination]').onclick=()=>{close();if(parentDialog?.isConnected)parentDialog.focus({preventScroll:true});else ctx.navigate(destination);};
+ frameDialog(dialog);document.body.append(dialog);dialog.showModal();const close=()=>{dialog.close();dialog.remove();};dialog.querySelectorAll('[data-close-guide]').forEach(b=>b.onclick=close);dialog.addEventListener('cancel',close,{once:true});if(parentDialog)dialog.querySelector('[data-open-destination]').textContent='返回继续填写';dialog.querySelector('[data-open-destination]').onclick=()=>{close();if(parentDialog?.isConnected)parentDialog.focus({preventScroll:true});else ctx.navigate(destination);};
 }
 export function enhanceForms(scope){
  for(const field of scope.querySelectorAll('input[name],select[name],textarea[name]')){

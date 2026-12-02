@@ -1,3 +1,4 @@
+import{frameDialog}from'./ui-dialog.mjs';
 import{actionFeedback}from'./ui-feedback.mjs';
 import{esc}from'./ui-kit.mjs';
 let prompted=null,notifying=false,shownError=null;
@@ -6,7 +7,7 @@ async function confirmPlainPairing(policy,action){
  const dialog=document.createElement('dialog');dialog.className='pairing-request-dialog';
  const retry=policy.retry||{},next=retry.state==='waiting'&&retry.nextAttemptAt?'下一次自动申请：'+new Date(retry.nextAttemptAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+'。':retry.state==='exhausted'?'IP证书自动申请次数已用完，可在“域名与证书”中配置有效证书。':'IP证书会按面板已保存的重试计划再次申请。';
  dialog.innerHTML=`<h2>确认使用HTTP明文对接</h2><p>当前至少一端没有可用的HTTPS对接地址。继续将通过HTTP明文传输连接密钥和配对信息，存在被截取或篡改的风险。</p><p>${esc(next)}你也可以返回，待证书就绪后再对接。</p><p>此选择不会修改管理地址、端口或已有线路；业务隧道仍使用WireGuard加密。</p><div class="actions"><button type="button" data-plain-back>返回</button><button type="button" class="primary" data-plain-confirm>我已知晓，${action==='invite'?'继续生成密钥':'继续对接'}</button></div>`;
- document.body.append(dialog);dialog.showModal();return new Promise(resolve=>{const close=value=>{dialog.close();dialog.remove();resolve(value);};dialog.oncancel=e=>{e.preventDefault();close(false);};dialog.querySelector('[data-plain-back]').onclick=()=>close(false);dialog.querySelector('[data-plain-confirm]').onclick=()=>close(true);});
+ frameDialog(dialog);document.body.append(dialog);dialog.showModal();return new Promise(resolve=>{const close=value=>{dialog.close();dialog.remove();resolve(value);};dialog.oncancel=e=>{e.preventDefault();close(false);};dialog.querySelector('[data-plain-back]').onclick=()=>close(false);dialog.querySelector('[data-plain-confirm]').onclick=()=>close(true);});
 }
 
 export async function pairingControls(container,ctx,options={}){
@@ -49,7 +50,7 @@ export function installPairingNotifications(ctx){
   try{
    const data=await ctx.api('pairing'),pending=data.pending;if(data.error&&data.error!==shownError){shownError=data.error;ctx.toast(data.error,undefined,'error');}if(!pending||pending.state!=='pending'||prompted===pending.id||document.querySelector('dialog[open]'))return;
    prompted=pending.id;const dialog=document.createElement('dialog');dialog.className='pairing-request-dialog';dialog.innerHTML=`<h2>收到ATT绑定请求</h2><p><strong>${esc(pending.name)}</strong> 希望成为这台中转机的出口。</p><p>服务器地址：${esc(pending.publicIPv4)}</p><p>请核对这是你刚才操作的服务器。已有线路可能在应用配对时短暂重连。</p><p class="form-error" hidden role="alert"></p><div class="actions"><button type="button" data-reject>拒绝</button><button type="button" class="primary" data-approve>确认绑定</button></div>`;
-   document.body.append(dialog);dialog.showModal();dialog.oncancel=()=>{dialog.remove();prompted=null;};
+   frameDialog(dialog);document.body.append(dialog);dialog.showModal();dialog.oncancel=()=>{dialog.remove();prompted=null;};
    for(const[key,action]of[['approve','approve'],['reject','reject']])dialog.querySelector('[data-'+key+']').onclick=async()=>{
     const buttons=[...dialog.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);
     try{await ctx.api('pairing',{method:'POST',data:{action,id:pending.id,confirmed:action==='approve'}});dialog.close();dialog.remove();ctx.toast(action==='approve'?'已批准接入ATT服务器，正在进行通信配置':'已拒绝此请求');}

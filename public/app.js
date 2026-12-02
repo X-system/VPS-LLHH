@@ -1,3 +1,4 @@
+import{frameDialog}from'./ui-dialog.mjs';
 import{navigationFeedback}from'./ui-activation.mjs';
 import{communicationCard,mountCommunication}from'./ui-communication.mjs';
 import{fetchPanel}from'./ui-request.mjs';
@@ -80,7 +81,7 @@ async function users(page){return livePage('users',page,ctx,state.userFilters);}
 async function showLinks(id){
  const result=await api('users/'+id+'/links'),dialog=document.createElement('dialog');dialog.className='links-dialog';
  dialog.innerHTML=`<div class="dialog-heading"><div><span class="eyebrow">导入 v2rayN 或手机客户端</span><h2>客户端导入链接</h2></div><button class="icon-button" id="close-links" aria-label="关闭导入链接">×</button></div><p class="muted">推荐使用订阅地址，用户可用的协议和出口会一起导入。链接包含个人凭证，请勿公开分享。</p><div class="subscription-box"><label>订阅：${escape(result.subscriptionName||state.meta.serverName)}</label><textarea readonly rows="2">${escape(result.subscriptionUrl)}</textarea><button class="primary" data-copy="subscription">${icon('copy')} 复制订阅地址</button><button class="link-button" data-guide-open="users">怎么导入客户端？</button></div><details class="advanced-details"><summary>单条线路链接与二维码</summary>${result.links.map((link,index)=>`<div class="link-entry"><label>${link.protocol==='hy2'?'Hy2':'TCP'} · ${link.exit==='att'?'经 ATT 出口':'本机直出'}</label><textarea readonly rows="2">${escape(link.url)}</textarea><button data-copy="${index}">${icon('copy')} 复制此线路</button><img class="link-qr" loading="lazy" src="${escape(link.qr)}" alt="此线路的导入二维码"></div>`).join('')}</details>`;
- document.body.append(dialog);dialog.showModal();dialog.querySelector('#close-links').onclick=()=>dialog.remove();dialog.addEventListener('cancel',()=>dialog.remove(),{once:true});
+ frameDialog(dialog);document.body.append(dialog);dialog.showModal();dialog.querySelector('#close-links').onclick=()=>dialog.remove();dialog.addEventListener('cancel',()=>dialog.remove(),{once:true});
  dialog.querySelectorAll('[data-copy]').forEach(button=>button.onclick=()=>copyText(button.dataset.copy==='subscription'?result.subscriptionUrl:result.links[Number(button.dataset.copy)].url));
 }
 async function copyText(value){
@@ -243,8 +244,8 @@ async function maintenance(page) {
     try{
       const backup=JSON.parse(await file.text());const password=form.elements.namedItem('password').value;const mode=form.elements.namedItem('mode').value;
       const preview=await api('backup/preview',{method:'POST',data:{backup,password}});
-      const dialog=document.createElement('dialog');dialog.innerHTML=`<h2>确认导入</h2><p>服务器：${escape(preview.serverName)}</p><p>角色：${preview.role==='exit'?'出口机':'中转机'} · 用户：${preview.users} 位</p><p class="muted">${mode==='move'?'完整备份会保留用户凭证。':'将重新生成用户凭证，旧链接不能用于此副本。'}</p>${preview.requiresConfirmation.map(value=>`<p>· ${escape(value)}</p>`).join('')}<div class="settings-actions"><button id="cancel-import">取消</button><button class="primary" id="confirm-import">确认覆盖并保持停止</button></div>`;document.body.append(dialog);dialog.showModal();
-      const close=()=>{dialog.close();dialog.remove();};dialog.querySelector('#cancel-import').onclick=close;
+      const dialog=document.createElement('dialog');dialog.innerHTML=`<h2>确认导入</h2><p>服务器：${escape(preview.serverName)}</p><p>角色：${preview.role==='exit'?'出口机':'中转机'} · 用户：${preview.users} 位</p><p class="muted">${mode==='move'?'完整备份会保留用户凭证。':'将重新生成用户凭证，旧链接不能用于此副本。'}</p>${preview.requiresConfirmation.map(value=>`<p>· ${escape(value)}</p>`).join('')}<div class="settings-actions"><button id="cancel-import">取消</button><button class="primary" id="confirm-import">确认覆盖并保持停止</button></div>`;frameDialog(dialog);document.body.append(dialog);dialog.showModal();
+      const close=()=>{dialog.close();dialog.remove();};dialog.querySelector('#cancel-import').onclick=close;dialog.onclose=()=>dialog.remove();
       dialog.querySelector('#confirm-import').onclick=async event=>{const actionButton=event.currentTarget;actionButton.disabled=true;try{const result=await api('backup/import',{method:'POST',data:{backup,password,mode,confirmed:true}});state.meta={...state.meta,...result};form.reset();close();title();toast('配置已导入，代理保持维护状态');await render();}catch(error){toast(error.message,undefined,'error');actionButton.disabled=false;}};
     }catch(error){toast(error.message||'文件格式不正确');}
   };
