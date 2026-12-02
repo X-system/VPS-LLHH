@@ -1,11 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,readFileSync,writeFileSync,statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openStore} from '../src/store.mjs';
-import {recordDiagnostic,diagnosticEntries} from '../src/diagnostic-log.mjs';
+import {recordDiagnostic,diagnosticEntries,writeSystemDiagnostic,readSystemDiagnostics} from '../src/diagnostic-log.mjs';
 import {createApp} from '../src/server.mjs';
+
+test('后台诊断使用独立文件，权限、字段过滤、保留天数和数量限制正确',()=>{
+  const directory=mkdtempSync(join(tmpdir(),'llhh-system-log-')),path=join(directory,'diagnostic-events.json'),now=1800000000000;
+  try{
+    writeSystemDiagnostic(path,{code:'guard.ready',operation:'sync-panel-guard',password:'never-save-system-password'},{now});
+    assert.equal(readSystemDiagnostics(path)[0].code,'guard.ready');assert.ok(!readFileSync(path,'utf8').includes('never-save'));
+    if(process.platform!=='win32')assert.equal(statSync(path).mode&0o777,0o640);
+    const old=readSystemDiagnostics(path)[0];
+    writeFileSync(path,JSON.stringify([{...old,at:now-3*86400000},...Array.from({length:1100},(_,i)=>({...old,at:now-10000+i}))]));
+    writeSystemDiagnostic(path,{code:'guard.failed'},{now,retentionDays:1});
+    const rows=readSystemDiagnostics(path);assert.equal(rows.length,1000);assert.equal(rows.at(-1).code,'guard.failed');assert.ok(rows.every(row=>row.at>=now-86400000));
+  }finally{rmSync(directory,{recursive:true,force:true});}
+});
 
 test('诊断记录重启后保留，仅保存固定字段并限制总量',async()=>{
   const directory=mkdtempSync(join(tmpdir(),'llhh-diagnostics-'));let store;

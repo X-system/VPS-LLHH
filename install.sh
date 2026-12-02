@@ -182,6 +182,9 @@ install -d -m 755 /usr/local/lib/vps-panel
 install -d -m 700 /etc/llhh-host /etc/vps-panel /etc/vps-panel/certs
 if ! getent group vps-panel >/dev/null; then groupadd --system vps-panel; fi
 if ! id vps-panel >/dev/null 2>&1; then useradd --system --gid vps-panel --home-dir /var/lib/vps-panel --shell /usr/sbin/nologin vps-panel; fi
+# The panel group can traverse to its diagnostic file; configuration files retain their own private modes.
+chgrp vps-panel /etc/vps-panel
+chmod 0710 /etc/vps-panel
 CORE_PROFILES=()
 [[ $INSTALL_ROLE == controller ]] || CORE_PROFILES=(vmess-att vmess-direct hy2-att hy2-direct)
 for profile in "${CORE_PROFILES[@]}"; do
