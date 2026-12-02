@@ -1,3 +1,4 @@
+import{welcomeActivation}from'./ui-activation.mjs';
 import{esc,icon}from'./ui-kit.mjs';
 import{pairingControls}from'./ui-pairing.mjs';
 const labels={account:'设置账户',name:'服务器名称',protocols:'选择协议',certificate:'域名与证书',bark:'手机提醒',pairing:'连接出口',review:'自动配置'};
@@ -5,11 +6,14 @@ export async function renderOnboarding(root,ctx){
  const data=await ctx.api('onboarding');Object.assign(ctx.state.meta,data.meta);
  if(!data.active)return ctx.navigate('overview');
  if(data.step==='welcome'){
-  root.innerHTML='<main class="activation-welcome"><div class="activation-halo" aria-hidden="true"></div><section><div class="activation-hello">你好</div><h1>欢迎使用 LLHH</h1><p>从这里开始，让每一条线路尽在掌握。</p><button type="button" class="activation-start">激活面板 <span aria-hidden="true">→</span></button><small>接下来，创建只属于你的管理账户。</small><p class="activation-error" role="alert" hidden></p></section></main>';
-  root.querySelector('button').onclick=async event=>{const button=event.currentTarget;button.disabled=true;button.setAttribute('aria-busy','true');try{const result=await ctx.api('onboarding',{method:'POST',data:{step:'welcome'}});Object.assign(ctx.state.meta,result.meta);await renderOnboarding(root,ctx);}catch(e){if(e.network)try{await renderOnboarding(root,ctx);return;}catch{}const error=root.querySelector('[role=alert]');error.hidden=false;error.textContent=e.message;button.disabled=false;button.removeAttribute('aria-busy');}};return;
+  welcomeActivation(root,{activate:async()=>{
+   try{const result=await ctx.api('onboarding',{method:'POST',data:{step:'welcome'}});Object.assign(ctx.state.meta,result.meta);}
+   catch(e){if(e.network){const current=await ctx.api('onboarding');if(current.step!=='welcome'){Object.assign(ctx.state.meta,current.meta);return;}}throw e;}
+  },advance:()=>renderOnboarding(root,ctx)});return;
  }
  const visibleSteps=data.steps.filter(id=>id!=='welcome'),index=visibleSteps.indexOf(data.step),draft=data.draft;
  root.innerHTML=`<div class="onboarding-page"><aside class="onboarding-sidebar"><div class="onboarding-brand">${icon('network')} 服务器管理</div><strong>${data.role==='controller'?'总控端':data.role==='exit'?'出口端':'中转端'}首次设置</strong><p>每次只做一步，程序负责配置和检查。</p><ol>${visibleSteps.map((id,i)=>`<li class="${i===index?'current':i<index?'done':''}"><span>${i<index?'✓':i+1}</span>${labels[id]}</li>`).join('')}</ol><small>进度自动保存，可以稍后回来继续。</small></aside><main class="onboarding-main"><div class="onboarding-step">第 ${index+1} 步，共 ${visibleSteps.length} 步</div><h1>${labels[data.step]}</h1><div data-onboarding-body></div><p class="form-error" role="alert" hidden></p></main></div>`;
+ const steps=root.querySelector('.onboarding-sidebar ol'),currentStep=steps.querySelector('.current');if(matchMedia('(max-width:820px)').matches&&currentStep){const item=currentStep.getBoundingClientRect(),list=steps.getBoundingClientRect();steps.scrollLeft+=item.left-list.left-steps.clientWidth/2+item.width/2;}
  const body=root.querySelector('[data-onboarding-body]'),error=root.querySelector('[role=alert]'),next='<button class="primary" type="submit">保存并继续</button>';
  const fields={
   account:`<p>${data.accountConfigured?'可以修改管理账户；密码留空则保留原密码。':'创建你的管理账户。用户名和密码由你设置。'}</p><form><label class="field">用户名<input name="username" autocomplete="username" required maxlength="48" value="${esc(data.username||'')}" placeholder="例如：我的管理员"></label><label class="field">密码<input name="password" type="password" autocomplete="new-password" ${data.accountConfigured?'':'required'} placeholder="${data.accountConfigured?'留空保留原密码':'请输入密码'}"></label><label class="field">再输入一次密码<input name="repeat" type="password" autocomplete="new-password" ${data.accountConfigured?'':'required'}></label>${next}</form>`,

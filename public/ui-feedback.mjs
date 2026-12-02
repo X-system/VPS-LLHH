@@ -35,6 +35,7 @@ export function installFeedback(ctx){
    if(control)lastControl=control;
    let result;try{result=original.call(this,event);}catch(error){actionFeedback(control,error.message||'操作未完成，请重试',{kind:'error'});return;}
    if(!result||typeof result.then!=='function')return result;
+   if(control?.matches('.nav [data-page]'))return result;
    if(control){pending.add(control);control.dataset.busy='';control.setAttribute('aria-busy','true');}
    return Promise.resolve(result).catch(error=>actionFeedback(control,error.message||'操作未完成，请重试',{kind:'error'})).finally(()=>{if(control){pending.delete(control);delete control.dataset.busy;control.removeAttribute('aria-busy');}});
   };handler[wrapped]=true;node[key]=handler;
