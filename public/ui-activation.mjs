@@ -18,7 +18,7 @@ export function handwriting() {
 }
 
 export function welcomeActivation(root, {activate, advance}) {
-  root.innerHTML = `<main class="activation-welcome"><div class="activation-halo" aria-hidden="true"></div><div class="activation-ripple" aria-hidden="true"></div><section><div class="activation-hello">${handwriting()}</div><div class="activation-copy"><span class="activation-eyebrow">LLHH · 从此连接</span><h1>欢迎使用 LLHH</h1><p>从这里开始，让每一条线路尽在掌握。</p></div><button type="button" class="activation-start"><span>立即激活</span></button><small>接下来，创建只属于你的管理账户。</small><p class="activation-error" role="alert" hidden></p><span class="activation-live" role="status" aria-live="polite"></span></section></main>`;
+  root.innerHTML = `<main class="activation-welcome"><div class="activation-halo" aria-hidden="true"></div><div class="activation-ripple" aria-hidden="true"></div><section><div class="activation-hello">${handwriting()}</div><div class="activation-copy"><span class="activation-eyebrow">LLHH · 从此连接</span><h1>欢迎使用 LLHH</h1><p>从这里开始，让每一条线路尽在掌握。</p></div><button type="button" class="activation-start"><span>立即激活</span></button><p class="activation-error" role="alert" hidden></p><span class="activation-live" role="status" aria-live="polite"></span></section></main>`;
   const welcome = root.querySelector('.activation-welcome'), button = root.querySelector('.activation-start'), error = root.querySelector('[role=alert]'), live = root.querySelector('[role=status]');
   let confirmed = false;
   button.onclick = async () => {

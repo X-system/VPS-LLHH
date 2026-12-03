@@ -23,7 +23,7 @@ export function installDiagnosticsCard(card, ctx) {
 }
 
 export async function mountDiagnostics(holder, ctx) {
-  holder.innerHTML = '<div class="actions"><button type="button" data-diagnostic-refresh>刷新记录</button><button type="button" data-diagnostic-export>导出脱敏诊断</button><select data-diagnostic-filter aria-label="日志类别"><option value="">全部类别</option><option value="request">服务端请求</option><option value="browser">浏览器上报</option><option value="system">后台服务</option></select></div><p class="muted">记录异常、慢请求和后台同步结果，显示最近200条。请求与浏览器记录最多保留5000条，后台记录最多1000条，按面板日志保留天数筛选。</p><p class="muted">请求未到达服务器时，服务端无法记录。浏览器会在连接恢复后补报本标签页的加载失败。</p><p data-diagnostic-state role="status"></p><div data-diagnostic-records></div><details><summary>管理操作记录</summary><div data-diagnostic-audit></div></details>';
+  holder.innerHTML = '<div class="actions"><button type="button" data-diagnostic-refresh>刷新记录</button><button type="button" data-diagnostic-export>导出脱敏诊断</button><select data-diagnostic-filter aria-label="日志类别"><option value="">全部类别</option><option value="request">服务端请求</option><option value="browser">浏览器上报</option><option value="system">后台服务</option></select></div><p data-diagnostic-state role="status"></p><div data-diagnostic-records></div><details><summary>管理操作记录</summary><div data-diagnostic-audit></div></details>';
   let entries = [], busy = false;
   const note = holder.querySelector('[data-diagnostic-state]');
   function draw() {

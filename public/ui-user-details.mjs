@@ -28,14 +28,14 @@ export async function openUserDetails(user,ctx,options={}){
    </span></label>`).join('');
  dialog.innerHTML=`<div class="dialog-heading"><h2>${current?'编辑用户':options.firstUser?'创建第一个用户':'添加用户'}</h2>
   ${options.firstUser?'':'<button type="button" class="icon-button" data-close aria-label="关闭用户详情">×</button>'}</div>
-  ${options.firstUser?'<p>创建用户后即可复制订阅链接。</p>':''}${stats}
+  ${options.firstUser?'':''}${stats}
   <form>
    <div class="editor-identity">
     <label class="field">用户名称<input name="name" required maxlength="48" value="${esc(current?.name||'')}" placeholder="请输入用户名称"></label>
     <label class="check-row"><input type="checkbox" name="enabled" ${current?.enabled!==false?'checked':''}>启用用户</label>
    </div>
    <div class="user-detail-fields">
-    <label class="field">流量上限（GB）<input name="quota" type="number" min="0" step="any" value="${current?.quota==null?'':current.quota/1073741824}" placeholder="留空则不限额"><small>上传与下载合计，0 表示无可用流量</small></label>
+    <label class="field">流量上限（GB）<input name="quota" type="number" min="0" step="any" value="${current?.quota==null?'':current.quota/1073741824}" placeholder="留空则不限额"></label>
     <label class="field">到期时间<input name="expires" type="datetime-local" value="${clock(current?.expires)}"><small>按本地时间，留空则长期有效</small></label>
    </div>
    <fieldset class="user-line-picker"><legend>可用线路</legend><div class="editor-lines">${lines}</div></fieldset>
