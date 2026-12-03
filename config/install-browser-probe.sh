@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+export NEEDRESTART_MODE=l
 trap 'echo "IPIP可选检测组件安装或更新失败；面板与宝塔检测可继续使用，共享依赖保留。" >&2' ERR
 # Optional node-side component. Enable its socket only after successful installation.
 [[ ${EUID} == 0 ]] || { echo '请以root运行独立浏览器检测安装器。'; exit 1; }
