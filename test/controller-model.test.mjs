@@ -23,3 +23,9 @@ test('服务器及组内线路顺序应用到授权订阅，拒绝过期排序�
  const{model:m}=await fixture(t);add(m,'node-a');add(m,'node-b');const u=m.saveUser({name:'排序用户',grants:[{nodeId:'node-a',stream:'hy2.direct'},{nodeId:'node-a',stream:'vmess.att'},{nodeId:'node-b',stream:'hy2.direct'}]}),revision=m.command('node-a').revision;
  m.saveOrder({order:['node-b','node-a']});m.saveOrder({nodeId:'node-a',order:['vmess.att','hy2.direct']});assert.deepEqual(m.nodes().map(n=>n.id),['node-b','node-a']);assert.deepEqual(m.nodes()[1].lines.map(l=>l.id),['vmess.att','hy2.direct']);assert.equal(m.command('node-a').revision,revision);const links=Buffer.from(m.resolveSubscription(m.subscription(u.id).token).body,'base64').toString().split('\n');assert.ok(links[0].startsWith('hysteria2:'));assert.ok(links[1].startsWith('vmess:'));assert.ok(links[2].startsWith('hysteria2:'));assert.throws(()=>m.saveOrder({order:['node-a']}),/列表已变化/);assert.deepEqual(m.nodes().map(n=>n.id),['node-b','node-a']);
 });
+
+test('一次保存服务器与组内线路顺序，任一列表过期整批不写入',async t=>{
+ const{model:m,store}=await fixture(t);add(m);add(m,'node-b');
+ assert.throws(()=>m.saveOrder({order:['node-b','node-a'],lineOrders:{'node-a':['vmess.att','hy2.direct'],'node-b':['hy2.direct']}}),/列表已变化/);assert.equal(store.get('cc-node-order'),undefined);assert.equal(store.get('cc-line-order'),undefined);
+ m.saveOrder({order:['node-b','node-a'],lineOrders:{'node-a':['vmess.att','hy2.direct'],'node-b':['hy2.direct','vmess.att']}});assert.deepEqual(m.nodes().map(n=>n.id),['node-b','node-a']);assert.deepEqual(m.nodes()[1].lines.map(l=>l.id),['vmess.att','hy2.direct']);
+});

@@ -1,26 +1,24 @@
 import{esc,icon}from'./ui-kit.mjs';
+import{installPointerSorting}from'./ui-order.mjs';
 export function peerOrderControls(peers,ctx){
  const selected=ctx.state.selectedPeers||=new Set(),keys=peers.map(p=>p.publicKey);for(const key of selected)if(!keys.includes(key))selected.delete(key);
- const up=keys.some((key,i)=>i>0&&selected.has(key)&&!selected.has(keys[i-1])),down=keys.some((key,i)=>i<keys.length-1&&selected.has(key)&&!selected.has(keys[i+1])),busy=ctx.state.peerOrderBusy;
- return`<div class="peer-order-toolbar"><span>拖动左侧手柄，或勾选后调整顺序</span><div class="actions"><button type="button" data-peer-move="up" ${busy||!up?'disabled':''}>${icon('up')} 上移</button><button type="button" data-peer-move="down" ${busy||!down?'disabled':''}>${icon('down')} 下移</button><span class="peer-order-note ${ctx.state.peerOrderError?'error':''}" role="status">${esc(busy?'正在保存顺序…':ctx.state.peerOrderNote||'')}</span></div></div>`;
+ return`<div class="peer-order-toolbar"><span>中转机显示顺序</span><div class="actions"><button type="button" data-peer-sort="start">排序</button><button type="button" data-peer-move="up" hidden>${icon('up')} 上移</button><button type="button" data-peer-move="down" hidden>${icon('down')} 下移</button><button type="button" data-peer-sort="save" hidden>保存</button><button type="button" data-peer-sort="cancel" hidden>取消</button><span class="peer-order-note" role="status">${esc(ctx.state.peerOrderNote||'')}</span></div></div>`;
 }
 export function movedPeers(keys,selected,direction){const result=[...keys];if(direction==='up'){for(let i=1;i<result.length;i++)if(selected.has(result[i])&&!selected.has(result[i-1]))[result[i-1],result[i]]=[result[i],result[i-1]];}else{for(let i=result.length-2;i>=0;i--)if(selected.has(result[i])&&!selected.has(result[i+1]))[result[i],result[i+1]]=[result[i+1],result[i]];}return result;}
 export function installPeerOrdering(page,view,ctx,{load,draw}){
- const peers=()=>view.kind==='overview'?view.model.usage.peers:view.kind==='traffic'?view.model.peers.peers:view.model.peers||[];
- const clear=()=>page.querySelectorAll('.peer-dragging,.peer-drop-before,.peer-drop-after').forEach(row=>row.classList.remove('peer-dragging','peer-drop-before','peer-drop-after'));
- const save=async order=>{
-  if(view.peerSaving)return;const current=peers().map(p=>p.publicKey);if(JSON.stringify(order)===JSON.stringify(current))return;
-  view.busy=true;view.peerSaving=true;ctx.state.peerOrderBusy=true;ctx.state.peerOrderError=false;draw(page,view,ctx);let acknowledged=false;
-  try{await ctx.api('peers/order',{method:'PUT',data:{order}});acknowledged=true;view.model=await load(view,ctx);ctx.state.peerOrderNote='顺序已保存';}
-  catch(error){
-   if(acknowledged){ctx.state.peerOrderNote='顺序已保存，数据稍后刷新';}
-   else{try{view.model=await load(view,ctx);const confirmed=JSON.stringify(peers().map(p=>p.publicKey))===JSON.stringify(order);ctx.state.peerOrderNote=confirmed?'顺序已保存':'排序未保存：'+error.message;ctx.state.peerOrderError=!confirmed;}catch{ctx.state.peerOrderNote='暂未确认保存结果，请稍后更新数据';ctx.state.peerOrderError=true;}}
-  }finally{view.peerSaving=false;view.busy=false;ctx.state.peerOrderBusy=false;if(page.isConnected)draw(page,view,ctx);}
+ const peers=()=>view.kind==='overview'?view.model.usage.peers:view.kind==='traffic'?view.model.peers.peers:view.model.peers||[],rows=()=>[...page.querySelectorAll('[data-peer-row]')],keys=()=>rows().map(r=>r.dataset.peerRow);let original=[];
+ const note=(text,error=false)=>{const el=page.querySelector('.peer-order-note');if(el){el.textContent=text;el.classList.toggle('error',error);}};
+ const reorder=order=>{for(const id of order){const row=rows().find(r=>r.dataset.peerRow===id);if(row)row.parentElement.append(row);}};
+ function controls(){const selected=ctx.state.selectedPeers||new Set(),list=keys();for(const button of page.querySelectorAll('[data-peer-sort],[data-peer-move]')){button.hidden=button.dataset.peerSort==='start'?!!view.peerEditing:!view.peerEditing;button.disabled=!!view.peerSaving;}for(const box of page.querySelectorAll('[data-peer-select],[data-peer-select-all]'))box.disabled=!view.peerEditing||view.peerSaving;for(const h of page.querySelectorAll('[data-peer-drag]')){h.hidden=!view.peerEditing;h.draggable=false;}const up=page.querySelector('[data-peer-move="up"]'),down=page.querySelector('[data-peer-move="down"]');if(up)up.disabled=!!view.peerSaving||!list.some((key,i)=>i>0&&selected.has(key)&&!selected.has(list[i-1]));if(down)down.disabled=!!view.peerSaving||!list.some((key,i)=>i<list.length-1&&selected.has(key)&&!selected.has(list[i+1]));const boxes=[...page.querySelectorAll('[data-peer-select]')];for(const box of boxes)box.checked=selected.has(box.dataset.peerSelect);const all=page.querySelector('[data-peer-select-all]');if(all){all.checked=boxes.length>0&&boxes.every(b=>b.checked);all.indeterminate=boxes.some(b=>b.checked)&&!all.checked;}page.dataset.sorting=String(!!view.peerEditing);}
+ view.updatePeerSelection=controls;
+ view.movePeers=direction=>{if(!view.peerEditing||view.peerSaving)return;reorder(movedPeers(keys(),ctx.state.selectedPeers||new Set(),direction));controls();note('预览顺序，保存后生效');};
+ view.peerSort=async action=>{
+  if(view.peerSaving)return;if(action==='start'){original=keys();view.peerEditing=true;view.busy=true;controls();note('拖动中转机，或勾选后上移／下移；完成后保存');return;}
+  if(action==='cancel'){reorder(original);view.peerEditing=false;view.busy=false;controls();note('');return;}
+  if(action!=='save'||!view.peerEditing)return;const order=keys();view.peerSaving=true;controls();note('正在保存顺序…');let acknowledged=false,loaded=false;
+  try{await ctx.api('peers/order',{method:'PUT',data:{order}});acknowledged=true;view.model=await load(view,ctx);loaded=true;}
+  catch(error){if(!acknowledged){try{const latest=await load(view,ctx),list=view.kind==='overview'?latest.usage.peers:view.kind==='traffic'?latest.peers.peers:latest.peers||[];if(JSON.stringify(list.map(p=>p.publicKey))===JSON.stringify(order)){acknowledged=true;view.model=latest;loaded=true;}}catch{}}if(!acknowledged)note('未保存：'+error.message+'，可重试或取消',true);}
+  finally{view.peerSaving=false;if(acknowledged){view.peerEditing=false;view.busy=false;ctx.state.peerOrderNote='顺序已保存';if(page.isConnected&&loaded)draw(page,view,ctx);note(loaded?'顺序已保存':'顺序已保存，数据稍后刷新');}controls();}
  };
-
- view.movePeers=direction=>save(movedPeers(peers().map(p=>p.publicKey),ctx.state.selectedPeers||new Set(),direction));
- page.ondragstart=event=>{const handle=event.target.closest('[data-peer-drag]');if(!handle||view.peerSaving)return;view.peerDrag=handle.dataset.peerDrag;view.busy=true;event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',view.peerDrag);handle.closest('tr').classList.add('peer-dragging');};
- page.ondragover=event=>{const row=event.target.closest('[data-peer-row]');if(!row||!view.peerDrag||row.dataset.peerRow===view.peerDrag)return;event.preventDefault();clear();const rect=row.getBoundingClientRect(),before=event.clientY<rect.y+rect.height/2;row.classList.add(before?'peer-drop-before':'peer-drop-after');view.peerDrop={key:row.dataset.peerRow,before};};
- page.ondrop=event=>{if(!view.peerDrag||!view.peerDrop)return;event.preventDefault();const list=peers().map(p=>p.publicKey).filter(k=>k!==view.peerDrag),index=list.indexOf(view.peerDrop.key);if(index<0)return;list.splice(index+(view.peerDrop.before?0:1),0,view.peerDrag);clear();save(list);view.peerDrag=null;view.peerDrop=null;};
- page.ondragend=()=>{clear();view.peerDrag=null;view.peerDrop=null;if(!view.peerSaving)view.busy=false;};
+ installPointerSorting(page,{rowSelector:'[data-peer-row]',active:()=>!!view.peerEditing,busy:()=>!!view.peerSaving,onEnd:()=>{controls();note('预览顺序，保存后生效');}});controls();
 }
