@@ -1,6 +1,10 @@
+import{pathToFileURL}from'node:url';
+import{execFile}from'node:child_process';
+import{promisify}from'node:util';
 import * as filesystem from 'node:fs/promises';
 import {stopUninstallUnits} from './uninstall-support.mjs';
 export const browserProbeArtifacts = Object.freeze({base:'/usr/local/lib/llhh-browser-probe',units:['llhh-browser-probe.socket','llhh-browser-probe.service'],runtime:['/run/llhh-browser-probe','/run/llhh-browser-probe-work'],user:'vps-panel-probe'});
+// Migration cleanup only. No browser installation, startup, probing or package removal.
 // Fixed node-owned namespace, independent of controller installation and apt packages.
 export async function removeBrowserProbe({run,fs=filesystem,component='node'}={}) {
  if(component!=='node')return {removed:false};
@@ -21,4 +25,11 @@ export async function removeBrowserProbe({run,fs=filesystem,component='node'}={}
  try{const group=(await run('/usr/bin/getent',['group',user])).stdout.trim().split(':');if(Number(group[2])!==owned.gid||group[3])throw Error('检测账户组身份发生变化，拒绝删除');await run('/usr/sbin/groupdel',[user]);}catch(e){if(![2,6].includes(e.code))throw e;}
  await fs.rm(base,{recursive:true,force:true});
  return {removed:true};
+}
+
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ if(process.platform!=='linux'||process.getuid()!==0)throw Error('旧检测组件清理只能由Linux root执行');
+ const execute=promisify(execFile);
+ try{await removeBrowserProbe({run:(binary,args)=>execute(binary,args,{timeout:30000}),component:'node'});}
+ catch{console.error('旧检测组件清理未完成，未删除未知文件或共享依赖。');process.exitCode=1;}
 }

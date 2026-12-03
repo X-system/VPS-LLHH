@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openStore} from '../src/store.mjs';
 import {createPortMonitor} from '../src/port-monitor.mjs';
-import {createProbeRegistry, createPingPe, classifyTcpResults, parsePingPePage} from '../src/external-probes.mjs';
+import {createProbeRegistry, classifyTcpResults} from '../src/external-probes.mjs';
 import {portMonitorRows} from '../src/port-monitor-view.mjs';
 
 async function fixture(t) {
@@ -55,42 +55,6 @@ test('复测中恢复静默解除，网站失败打断连续计数；修改端�
   afterProbe = () => {};await monitor.tick();assert.equal(f.store.get('port-monitor')['vmess.direct'].port, 23456);
   f.info.profiles['vmess.direct'].active = false;f.advance(3600000);await monitor.tick();assert.equal(f.store.get('port-monitor')['vmess.direct'].state, 'stopped');
 });
-
-test('ping.pe适配器按真实页面任务凭据发起独立任务，合并结果，尊重限流，不执行网站脚本', async () => {
-  const nodes = [['CN_1', 'China, Beijing', 'A'], ['CN_2', 'China, Shanghai', 'B'], ['CN_3', 'China, Guangzhou', 'A'], ['US_1', 'USA', 'C'], ['DE_1', 'Germany', 'D'], ['JP_1', 'Japan', 'E']];
-  const html = 'var taskStartQuery = "11.0.0.2:22"; var taskStartToken = "fixture-token";' + nodes.map(([id, location, provider]) => `<tr data-pinger-id="${id}" data-location="${location}" data-provider="${provider}">`).join('');
-  assert.equal(parsePingPePage(html, '11.0.0.2:22').nodes.size, 6);assert.throws(() => parsePingPePage(html, '11.0.0.3:22'));
-  let now = 1800000000000, rateLimit = false, calls = [];
-  const provider = createPingPe({clock: () => now, delay: async ms => {now += ms;}, fetchImpl: async (url, options) => {
-    calls.push(url);assert.ok(url.startsWith('https://tcp.ping.pe/'));assert.equal(options.redirect, 'manual');
-    if (rateLimit) return new Response('', {status: 429, headers: {'retry-after': '7200'}});
-    if (url.includes('startTask')) {assert.equal(options.headers.Origin,'https://tcp.ping.pe');assert.equal(options.headers['X-Requested-With'],'XMLHttpRequest');assert.equal(new URLSearchParams(options.body).get('query'), '11.0.0.2:22');return Response.json({ok: true, data: {stream_id: 'test-job', interval_s: 2}});}
-    if (url.includes('getPingResults')) return Response.json({state: {outstandingNodeCount: 0}, data: nodes.map(([node_id]) => ({node_id, timestamp_ms: now, result: node_id.startsWith('CN') ? 1 : 0}))});
-    return new Response(html);
-  }});
-  assert.equal((await provider.probe({address: '11.0.0.2', port: 22})).state, 'suspect');assert.ok(calls.at(-1).includes('stopTask'));
-  rateLimit = true;const limited=await provider.probe({address: '11.0.0.2', port: 22});assert.equal(limited.state,'unavailable');assert.match(limited.reason,/限流/);const count = calls.length;
-  assert.equal((await provider.probe({address: '11.0.0.2', port: 22})).state, 'unavailable');assert.equal(calls.length, count);
-});
-
-
-test('ping.pe人工验证、拒绝请求和缺测均明确不可用，不伪报TCP正常',async()=>{
- for(const [response,reason]of [[()=>new Response('<h1>captcha verify you are human</h1>'),/人工验证/],[()=>new Response('',{status:403}),/拒绝自动请求/],[()=>new Response('<html>new page</html>'),/页面格式/]]){
-  const p=createPingPe({fetchImpl:async()=>response()});const result=await p.probe({address:'11.0.0.2',port:22});assert.equal(result.state,'unavailable');assert.match(result.reason,reason);
- }
-});
-
-test('ping.pe兼容网站数字字符串剩余节点数，完整任务缺少大陆节点仍不报正常',async()=>{
- const nodes=[['CN_1','Beijing','A'],['CN_2','Shanghai','B'],['CN_3','Guangzhou','A'],['US_1','USA','C'],['DE_1','Germany','D'],['JP_1','Japan','E']];
- const html='var taskStartQuery = "11.0.0.2:22"; var taskStartToken = "fixture-token";'+nodes.map(([id,location,provider])=>`<tr data-pinger-id="${id}" data-location="${location}" data-provider="${provider}">`).join('');
- let missing=false;const provider=createPingPe({delay:async()=>{},fetchImpl:async url=>{
-  if(url.includes('startTask'))return Response.json({ok:true,data:{stream_id:'own-fixture',interval_s:2}});
-  if(url.includes('getPingResults'))return Response.json({state:{outstandingNodeCount:'0'},data:nodes.filter(([id])=>!missing||id!=='CN_3').map(([node_id])=>({node_id,timestamp_ms:Date.now(),result:0}))});
-  return new Response(html);
- }});
- assert.equal((await provider.probe({address:'11.0.0.2',port:22})).state,'normal');missing=true;const result=await provider.probe({address:'11.0.0.2',port:22});assert.equal(result.state,'unavailable');assert.match(result.reason,/不完整/);
-});
-
 
 test('外部检测失败原因仅保存白名单并显示，任意响应和敏感内容不进入监控',async t=>{
  const f=await fixture(t);let reason='检测网站要求人工验证，未取得检测结果';

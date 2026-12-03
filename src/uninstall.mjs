@@ -1,5 +1,5 @@
 import{componentValue,layout,hostTcpUnit}from'./component.mjs';
-import{removeBrowserProbe}from'./browser-probe-lifecycle.mjs';
+import{removeBrowserProbe}from'./retired-probe-cleanup.mjs';
 import{tripFuse}from'./safety-fuses.mjs';
 import{verifyUninstallRoots,optionalUninstallJson,stopUninstallUnits,deleteUninstallAccounts}from'./uninstall-support.mjs';
 import{readFile,writeFile,rm,unlink}from'node:fs/promises';

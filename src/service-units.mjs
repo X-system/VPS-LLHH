@@ -1,9 +1,25 @@
-import{componentValue,hostTcpUnit}from'./component.mjs';
+import{componentValue,hostTcpUnit,component}from'./component.mjs';
 import{streams}from'./access.mjs';
 
 const base=componentValue('/usr/local/lib/vps-panel'),node=base+'/runtime/bin/node',app=base+'/app';
 export function serviceUnits(){
  const units={};
+ // Fresh unit generation also migrates the first upgrade driven by an old updater.
+ const retired=component==='node'?' vps-panel-retired-probe-cleanup.service':'';
+ if(retired)units['vps-panel-retired-probe-cleanup.service']=`[Unit]
+Description=Remove retired LLHH browser probe artifacts
+[Service]
+Type=oneshot
+User=root
+ExecStart=${node} ${app}/src/retired-probe-cleanup.mjs
+RemainAfterExit=yes
+TimeoutStartSec=120
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+UMask=0077
+`;
+
  units[componentValue('vps-panel-agent.service')]=componentValue(`[Unit]
 Description=VPS Panel Local System Agent
 After=network.target
@@ -30,8 +46,8 @@ WantedBy=multi-user.target
 `);
  units[componentValue('vps-panel-web.service')]=componentValue(`[Unit]
 Description=VPS Panel Chinese Web Management
-After=network.target vps-panel-agent.service
-Wants=vps-panel-agent.service
+After=network.target vps-panel-agent.service${retired}
+Wants=vps-panel-agent.service${retired}
 StartLimitIntervalSec=120
 StartLimitBurst=5
 [Service]

@@ -1,9 +1,8 @@
 import {createBaota,createBaotaTcp} from './baota-probes.mjs';
-import {createProbeRegistry, createPingPe, safeProbeReason} from './external-probes.mjs';
+import {createProbeRegistry, safeProbeReason} from './external-probes.mjs';
 import {observeIncident} from './incidents.mjs';
 import {subscriptionSettings} from './line-catalog.mjs';
 import {publicProbeIPv4} from './node-health.mjs';
-import {createIpipProvider} from './ipip-provider.mjs';
 
 const HOUR = 3600000, RETRY = 300000;
 export function portProbeTargets(store, info) {
@@ -20,7 +19,7 @@ export function portProbeTargets(store, info) {
   return result;
 }
 const identity = t => [t.address, t.port, t.protocol, ...(t.protocol === 'udp' ? [t.domain || ''] : [])].join(':');
-export function createPortMonitor({store, request, registry = createProbeRegistry([createPingPe(),createBaotaTcp(),createIpipProvider(), createBaota()]), enabled = true, intervalMs = 60000}) {
+export function createPortMonitor({store, request, registry = createProbeRegistry([createBaotaTcp(), createBaota()]), enabled = true, intervalMs = 60000}) {
   let busy, closed = false;const abort = new AbortController();
   async function targets() { return portProbeTargets(store, await request('probe-status', {}, {timeout: 8000})); }
   async function run() {
@@ -41,6 +40,7 @@ export function createPortMonitor({store, request, registry = createProbeRegistr
         states[target.id] = {...target, target: key, state: 'stopped', nextAt: now + HOUR};store.set('port-monitor', states);continue;
       }
       if (previous && ['stopped','unsupported'].includes(previous.state)) previous = null;
+      if (previous && ['ping.pe','boce.ipip.net'].includes(previous.provider)) previous = {...previous,nextAt:0,rounds:0};
       if (previous && now < previous.nextAt) continue;
       if (!registry.capabilities().some(p => p.protocols.includes(target.protocol))) {
         states[target.id] = {...target, target: key, state: 'unsupported', at: now, nextAt: now + HOUR};store.set('port-monitor', states);continue;
