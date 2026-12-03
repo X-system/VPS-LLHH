@@ -52,7 +52,9 @@ export async function saveRelay(store,data,request){
 export async function serviceAction(store,input,request){
  if(!input||!['start','stop','restart','stop-all','emergency-stop','release-emergency','policy','network-up','network-down'].includes(input.action))throw new HttpError(400,'服务操作不正确');
  const{action}=input;
+ if(['stop-all','emergency-stop','network-down'].includes(action))store.set('service-action-generation',(store.get('service-action-generation')||0)+1);
  if(['start','stop','restart'].includes(action)&&!streams.includes(input.stream))throw new HttpError(400,'线路标识错误');
+ if(action==='stop')store.set('line-stop-generation',{...(store.get('line-stop-generation')||{}),[input.stream]:((store.get('line-stop-generation')||{})[input.stream]||0)+1});
  if(['start','restart'].includes(action)){
   if(store.get('runtime')?.emergencyStop)throw new HttpError(409,'请先解除急停');
   if(!readSecret(store,'relay-config'))throw new HttpError(409,'请先配置代理线路');

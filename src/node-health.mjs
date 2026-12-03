@@ -3,6 +3,7 @@ import{subscriptionSettings}from'./line-catalog.mjs';
 import{observeIncident}from'./incidents.mjs';
 import net from'node:net';
 import{performance}from'node:perf_hooks';
+import{controllerConnectionFresh}from'./controller-mode.mjs';
 const fresh=(record,now,ttl=25000)=>!!record&&Number.isFinite(record.at)&&record.at<=now&&now-record.at<=ttl;
 export function publicProbeIPv4(address){if(net.isIP(address)!==4)return false;const[a,b]=address.split('.').map(Number);return a!==0&&a!==10&&a!==127&&a<224&&!(a===100&&b>=64&&b<=127)&&!(a===169&&b===254)&&!(a===172&&b>=16&&b<=31)&&!(a===192&&[0,168].includes(b))&&!(a===198&&[18,19].includes(b));}
 export function tcpConnect(address,port,{timeoutMs=2500,signal}={}){return new Promise(resolve=>{const started=performance.now();let done=false;const socket=net.createConnection({host:address,port});const finish=ok=>{if(done)return;done=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);socket.destroy();resolve({ok,ms:ok?Math.round((performance.now()-started)*10)/10:null});};const abort=()=>finish(false),timer=setTimeout(abort,timeoutMs);socket.once('connect',()=>finish(true));socket.once('error',()=>finish(false));if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});});}
@@ -44,7 +45,8 @@ export function nodeHealth(store,{managed=true}={}){
 
  if(fresh(host,now))for(const[key,name,threshold]of[['cpuPercent','CPU 使用',95],['memoryPercent','内存使用',92],['diskPercent','磁盘使用',90]])if(Number.isFinite(host[key]))add('resource-'+key,name,host[key]>=threshold?'yellow':'green',host[key].toFixed(1)+'%',`达到${threshold}%时提醒关注；瞬间占用不等于服务已经停止。`);
  rows.push(...portMonitorRows(store));
- add('controller','总控通信','grey','未接入','当前由本机独立管理，总控功能暂未开放，此项不计为故障。',{affects:false});
+ const binding=store.get('controller-binding'),confirmed=binding?.confirmed===true,connected=controllerConnectionFresh(store),syncing=confirmed&&binding.receivedRevision!==binding.appliedRevision;
+ add('controller','总控通信',!confirmed?'grey':!connected?'yellow':syncing?'yellow':'green',!binding?'未接入':!confirmed?'等待确认':!connected?'通信中断':syncing?'正在同步':'正常',!binding?'当前由本机独立管理。':!confirmed?'接入请求尚待确认。':!connected?'暂未收到近期总控通信；已下发的线路授权继续生效。':syncing?'已连接总控，正在应用最新配置。':'与总控通信正常，配置已同步。',{affects:confirmed});
  let stoppedReason='全部业务线路当前已关闭，请结合日志确认停止原因。';
  const lastStop=store.db.prepare("SELECT event,detail FROM audit WHERE event IN ('执行服务操作','保护规则无法恢复，已停止全部线路','额度线路统计失效，已停止受影响线路','保存WG配对并保持停止','保存代理线路并保持停止') ORDER BY id DESC LIMIT 1").get();
  let lastAction;try{lastAction=JSON.parse(lastStop?.detail||'{}').action;}catch{}

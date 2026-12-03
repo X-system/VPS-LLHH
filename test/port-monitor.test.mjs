@@ -63,3 +63,9 @@ test('外部检测失败原因仅保存白名单并显示，任意响应和敏�
  await monitor.tick();assert.equal(f.store.get('port-monitor')['vmess.direct'].reason,reason);assert.match(portMonitorRows(f.store).find(r=>r.id==='port-vmess.direct').detail,/原因：检测网站要求人工验证/);assert.deepEqual(f.events(),[]);
  reason='secret-token-from-remote-response';f.advance(3600000);await monitor.tick();assert.equal(f.store.get('port-monitor')['vmess.direct'].reason,null);assert.ok(!portMonitorRows(f.store).find(r=>r.id==='port-vmess.direct').detail.includes('secret-token'));assert.deepEqual(f.events(),[]);
 });
+test('检测服务短暂失败五分钟后重试，不缓存一小时；成功后恢复每小时检查',async t=>{
+ const f=await fixture(t);let calls=0;const registry=createProbeRegistry([{id:'baota-tcp',protocols:['tcp'],probe:async()=>++calls===1?{state:'unavailable'}:{state:'normal'}}]);
+ const monitor=createPortMonitor({store:f.store,request:async()=>f.info,registry,intervalMs:1e9});t.after(()=>monitor.close());await monitor.tick();assert.equal(calls,1);
+ f.advance(299999);await monitor.tick();assert.equal(calls,1);f.advance(1);await monitor.tick();assert.equal(calls,2);assert.equal(f.store.get('port-monitor')['vmess.direct'].state,'normal');assert.deepEqual(f.events(),[]);
+ f.advance(300000);await monitor.tick();assert.equal(calls,2);
+});

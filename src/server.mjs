@@ -53,6 +53,7 @@ import{createOnboarding,resumeSetup}from'./onboarding.mjs';
 import{createPairing}from'./pairing.mjs';
 import{pairingPath}from'./pairing-transport.mjs';
 import{connectionStates}from'./line-state.mjs';
+import{createLineActionQueue}from'./line-action-queue.mjs';
 import{notificationSettingsView,saveNotificationProfile,setNotificationEnabled,notificationTestMessage}from'./alert-settings.mjs';
 
 const controllerAssets=new Set(['controller.js','controller.css','backup-ui.js','maintenance-ui.js','access-ui.js','alerts-ui.js','updates-ui.js']);
@@ -99,6 +100,7 @@ export async function createApp(options = {}) {
   let pendingLogins = 0;
   const tls = options.tls;
   const systemRequest=options.systemRequest;
+  const lineActions=createLineActionQueue({store,request:systemRequest,onComplete:()=>{void health.sample(true);void portMonitor.tick();}});
   const controller=options.controller?createControllerService({store,origin:options.origin,tls,transport:options.controllerTransport,allowLocal:!!options.allowLocalController}):null;
   const controllerNode=controller?null:createControllerNode({stop:systemRequest?()=>serviceAction(store,{action:'stop-all'},systemRequest):undefined,store,origin:options.origin,tls,endpoint:()=>pairingChannel.endpoint(),transport:options.controllerTransport,allowLocal:!!options.allowLocalController});
   const portChanges=createPortChanges({store,request:systemRequest,controllerNode,nodeTransport:options.controllerTransport,attTransport:options.pairingTransport,allowLocal:!!options.allowLocalController||!!options.allowLocalPairing});
@@ -266,6 +268,7 @@ export async function createApp(options = {}) {
       const session = store.session(cookie);
       if (!session) throw new HttpError(401,'请先登录');
       if (!['GET','HEAD'].includes(req.method) && req.headers['x-csrf-token'] !== session.csrf) throw new HttpError(403,'操作验证失败，请刷新后重试');
+      if(!['GET','HEAD'].includes(req.method)&&['api/network','api/relay','api/role','api/service-setup','api/services/port','api/backup/import','api/backup/rollback'].includes(suffix)&&lineActions.snapshot().some(job=>['queued','running'].includes(job.state)))throw new HttpError(409,'线路操作正在排队，请完成后再修改线路配置');
       if (req.method === 'GET' && suffix === 'api/session') return json(res,200,{ csrf:session.csrf,...metadata(),username:store.db.prepare('SELECT username FROM admin WHERE id=1').get().username });
       if(controller){
         const shared=new Set(['api/diagnostic-log','api/diagnostics','api/audit','api/att-communication','api/health','api/onboarding','api/logout','api/entrance/rotate','api/settings','api/appearance','api/account','api/bark','api/bark/test','api/notification-settings','api/notification-settings/test','api/notification-settings/preview','api/notification-control','api/notification-test','api/alerts','api/tcp-acceleration','api/controller-system/logs','api/certificate','api/panel-network','api/updates','api/updates/logs']);
@@ -484,10 +487,10 @@ export async function createApp(options = {}) {
       if(['api/network','api/relay','api/services','api/system/inspect'].includes(suffix)){
         if(!systemRequest)throw new HttpError(501,'此实例未连接Linux系统管理器');
         if(req.method==='GET'&&suffix==='api/system/inspect')return json(res,200,await systemRequest('inspect'));
-        if(req.method==='GET'&&suffix==='api/services'){const status=await systemRequest('status');return json(res,200,{...status,connections:connectionStates(store,status),runtime:store.get('runtime'),autoStart:store.get('settings').autoStart,autoRepair:store.get('settings').autoRepair});}
+        if(req.method==='GET'&&suffix==='api/services'){const status=await systemRequest('status');return json(res,200,{...status,actionQueue:lineActions.snapshot(),connections:connectionStates(store,status),runtime:store.get('runtime'),autoStart:store.get('settings').autoStart,autoRepair:store.get('settings').autoRepair});}
         if(req.method==='PUT'&&suffix==='api/network'){const result=await saveNetwork(store,await body(req),systemRequest);health.sample(true);return json(res,200,result);}
         if(req.method==='PUT'&&suffix==='api/relay'){if(portChanges.view()&&!['complete','failed'].includes(portChanges.view().state))throw new HttpError(409,'端口同步尚未完成');const result=await saveRelay(store,await body(req),systemRequest);health.sample(true);return json(res,200,result);}
-        if(req.method==='POST'&&suffix==='api/services'){const input=await body(req);if(Object.hasOwn(input,'expectedAutomationToken'))throw new HttpError(400,'此字段仅供本机自动配置使用');const result=await serviceAction(store,input,systemRequest);health.sample(true);return json(res,200,result);}
+        if(req.method==='POST'&&suffix==='api/services'){const input=await body(req);if(Object.hasOwn(input,'expectedAutomationToken'))throw new HttpError(400,'此字段仅供本机自动配置使用');if(input.queue===true)return json(res,202,{job:lineActions.enqueue(input),actionQueue:lineActions.snapshot()});const result=await serviceAction(store,input,systemRequest);health.sample(true);return json(res,200,result);}
       }
       if(req.method==='GET'&&suffix==='api/diagnostic-log')return json(res,200,{entries:diagnosticEntries(store)});
       if (req.method === 'GET' && suffix === 'api/audit') return json(res,200,{ entries:store.db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 100').all().map(row=>({...row,detail:JSON.parse(row.detail)})) });
@@ -577,7 +580,7 @@ export async function createApp(options = {}) {
   const controllerHost=controller?createControllerHost({store,request:systemRequest,enabled:options.production===true&&process.platform==='linux'&&!!systemRequest}):null;void controllerHost?.tick();
   const controllerTick=()=>{if(!controller)return;try{void controller.repair().catch(()=>{});}catch{store.set('worker-health',{at:store.clock(),ok:false});}};const controllerTimer=controller?setInterval(controllerTick,5000):null;controllerTimer?.unref();controllerTick();
   timer.unref();const portMonitor=createPortMonitor({store,request:systemRequest,enabled:options.portMonitorEnabled??(options.production===true&&!!systemRequest),...options.portMonitorOptions});void portChanges.tick().catch(()=>{});const history=createHistorySampler(store);const health=createNodeHealth({store,request:systemRequest,enabled:options.healthEnabled??(options.production===true&&!!systemRequest),...options.healthOptions});
-  return { server,store,maintenance,history,health,onboarding,pairing,communication,controller,controllerNode, async close() { clearInterval(timer);if(controllerTimer)clearInterval(controllerTimer);history.close();await controllerHost?.close();await health.close();await portMonitor.close();await portChanges.close(); await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve())); await pairingChannel.wait();await communication.close();while(dispatching)await new Promise(resolve=>setTimeout(resolve,20));await onboarding.wait();await controller?.wait();store.close(); } };
+  return { server,store,maintenance,history,health,onboarding,pairing,communication,controller,controllerNode, async close() { await lineActions.close();clearInterval(timer);if(controllerTimer)clearInterval(controllerTimer);history.close();await controllerHost?.close();await health.close();await portMonitor.close();await portChanges.close(); await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve())); await pairingChannel.wait();await communication.close();while(dispatching)await new Promise(resolve=>setTimeout(resolve,20));await onboarding.wait();await controller?.wait();store.close(); } };
 }
 
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {

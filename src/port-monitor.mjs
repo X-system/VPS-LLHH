@@ -41,6 +41,7 @@ export function createPortMonitor({store, request, registry = createProbeRegistr
       }
       if (previous && ['stopped','unsupported'].includes(previous.state)) previous = null;
       if (previous && ['ping.pe','boce.ipip.net'].includes(previous.provider)) previous = {...previous,nextAt:0,rounds:0};
+      if (previous?.lastResult==='unavailable') previous={...previous,nextAt:Math.min(previous.nextAt,previous.at+RETRY)};
       if (previous && now < previous.nextAt) continue;
       if (!registry.capabilities().some(p => p.protocols.includes(target.protocol))) {
         states[target.id] = {...target, target: key, state: 'unsupported', at: now, nextAt: now + HOUR};store.set('port-monitor', states);continue;
@@ -54,7 +55,7 @@ export function createPortMonitor({store, request, registry = createProbeRegistr
       const rounds = result.state === 'suspect' ? (previous?.rounds || 0) + 1 : 0;
       const alerted = result.state === 'suspect' && rounds >= 3 || previous?.state === 'blocked' && result.state !== 'normal';
       const state = result.state === 'normal' ? 'normal' : alerted ? 'blocked' : result.state === 'suspect' ? 'checking' : 'unavailable';
-      const record = {...latest, target: key, state, rounds, at: store.clock(), provider: result.provider || null, evidence: result.evidence || null, certificateWarnings: result.certificateWarnings || 0, nextAt: store.clock() + (rounds > 0 && rounds < 3 ? RETRY : HOUR), lastResult: result.state, reason: safeProbeReason(result.reason)};
+      const record = {...latest, target: key, state, rounds, at: store.clock(), provider: result.provider || null, evidence: result.evidence || null, certificateWarnings: result.certificateWarnings || 0, nextAt: store.clock() + (result.state==='unavailable'||rounds > 0 && rounds < 3 ? RETRY : HOUR), lastResult: result.state, reason: safeProbeReason(result.reason)};
       record.checks=result.checks||[];states[target.id] = record;store.set('port-monitor', states);
       if (state === 'blocked' && result.state === 'suspect') observeIncident(store, 'port:' + target.id, {failed: true, type: 'port.blocked', line: latest.name, port: latest.port, body: latest.name + '，端口号' + latest.port + '，连续三轮检测海外可达、大陆节点均不可达，疑似被阻断，请立即查看。'});
       else if (state === 'normal') observeIncident(store, 'port:' + target.id, {failed: false, line: latest.name, port: latest.port, recoveryBody: latest.name + '，端口号' + latest.port + '，大陆节点已恢复可达，本次端口阻断警报已解除。'});
