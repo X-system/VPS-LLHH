@@ -68,7 +68,7 @@ export function createPortChanges({store, request, controllerNode, nodeTransport
     const config = readSecret(store, 'relay-config'), [protocol, exit] = input.stream.split('.');
     if (!config) throw new HttpError(409, '线路尚未配置');
     const b = store.get('controller-binding'), network = readSecret(store, 'network-config');
-    if (b && (!b.confirmed || b.detaching)) throw new HttpError(409, '请先完成总控接入');
+    if (b && (!b.confirmed || b.detaching)) throw new HttpError(409, '请先完成或取消待确认总控接入，再修改端口');
     const peers = [];
     if (b) peers.push({kind: 'controller', target: JSON.parse(store.unseal(b.reportTarget))});
     if (exit === 'att') {

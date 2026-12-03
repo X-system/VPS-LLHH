@@ -15,12 +15,14 @@ export async function pairingControls(container,ctx,options={}){
  node.innerHTML=exit?`<h3>连接中转端</h3><p>在中转端复制“ATT连接密钥”，粘贴到这里，然后回到中转端确认绑定。</p><label class="field">ATT连接密钥<textarea name="attKey" rows="3" placeholder="ATT1.…"></textarea></label><div class="actions"><button type="button" class="primary" data-connect>发送绑定请求</button><button type="button" data-cancel>取消请求</button></div>`:`<h3>连接ATT出口</h3><p>先在出口服务器安装本面板并选择“出口端”。将下面生成的密钥粘贴到出口面板，再回到这里确认绑定。</p><button type="button" class="primary" data-invite>生成ATT连接密钥</button><div data-invitation hidden><textarea readonly rows="3" aria-label="ATT连接密钥"></textarea><p>15分钟内有效，单次绑定使用。复制后粘贴到出口端。</p><button type="button" data-copy-key>复制密钥</button></div>`;
  node.insertAdjacentHTML('beforeend','<div class="pairing-status" role="status">正在检查配对状态…</div><div data-pairing-members></div><p class="form-error" role="alert" hidden></p>');
  const error=(message,owner)=>{if(owner){actionFeedback(owner,message,{kind:'error'});return;}const target=node.querySelector('[role=alert]');target.hidden=false;target.textContent=message;};
- let membershipSignature='',completed=false,pairingPending=false;
+ let membershipSignature='',completed=false,pairingPending=false,observed=false;
  const show=data=>{
   pairingPending=['waiting','configuring','applied'].includes(data.outgoing?.state)||['pending','approved'].includes(data.pending?.state);
   const status=node.querySelector('[role=status]');if(data.error)error(data.error);else node.querySelector('[role=alert]').hidden=true;status.textContent=data.error?data.error:data.pending?.state==='pending'?'已收到 '+data.pending.name+' 的绑定请求，请确认弹窗。':data.pending?.state==='approved'?'已批准接入ATT服务器，正在进行通信配置…':data.outgoing?.state==='waiting'?'绑定请求已发送，请在中转端确认。':['configuring','applied'].includes(data.outgoing?.state)?'中转服务器已批准接入，正在进行通信配置…':data.binding?'已配置完成：'+data.binding.name:(exit?'尚未连接中转端，可稍后再配对。':'尚未连接出口，可稍后再配对。');
   const summary=node.closest('[data-setting]')?.querySelector('.service-setting-summary-note');if(summary)summary.textContent=data.binding?'已配对：'+data.binding.name:'尚未配对，可按需连接';
-  if(!completed&&!data.error&&(data.pending?.state==='bound'||data.outgoing?.state==='bound')){completed=true;status.textContent='已配置完成';if(options.onBound)setTimeout(()=>{if(node.isConnected)options.onBound().catch(e=>error(e.message));},650);}
+  const bound=data.pending?.state==='bound'||data.outgoing?.state==='bound';
+  if(!completed&&!data.error&&bound){completed=true;status.textContent='已配置完成';if(observed&&options.onBound)setTimeout(()=>{if(node.isConnected)options.onBound().catch(e=>error(e.message));},650);}
+  observed=true;
   const signature=JSON.stringify([data.peers,data.binding]);if(signature!==membershipSignature){membershipSignature=signature;const members=node.querySelector('[data-pairing-members]');members.innerHTML=exit?(data.peers||[]).map(peer=>`<div class="pairing-member"><span>${esc(peer.name)}<small>已保存配对</small></span><button type="button" class="danger" data-disconnect="${esc(peer.publicKey)}">解除配对</button></div>`).join(''):data.binding||(data.peers||[]).length?'<p><button type="button" class="danger" data-disconnect="relay">解除当前出口配对</button></p>':'';}
  };
  const execute=async(button,data)=>{

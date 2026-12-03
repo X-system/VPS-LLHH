@@ -6,8 +6,8 @@ import{createSecureContext}from'node:tls';
 // One existing port, with separate HTTP management and HTTPS machine channels.
 // No listener, firewall rule, saved origin or proxy configuration is replaced.
 export function createManagementServer({tls,handler}){
- const contexts=new Map();let fallback=tls?createSecureContext(tls):undefined;
- const plain=http.createServer(handler),secure=https.createServer({...tls,SNICallback:(name,callback)=>callback(null,contexts.get(name.toLowerCase())||fallback)},handler);
+ const contexts=new Map(),primaryContext=tls?createSecureContext(tls):undefined;let fallback=primaryContext;
+ const plain=http.createServer(handler),secure=https.createServer({...tls,SNICallback:(name,callback)=>callback(null,contexts.get(name.toLowerCase())||primaryContext||fallback)},handler);
  const sockets=new Set();
  const server=net.createServer(socket=>{
   sockets.add(socket);socket.once('close',()=>sockets.delete(socket));socket.on('error',()=>{});

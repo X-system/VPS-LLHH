@@ -1,4 +1,5 @@
 import{diagnosticSchema}from'./diagnostic-log.mjs';
+import{controllerManaged}from'./controller-mode.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
@@ -90,7 +91,7 @@ export async function openStore({ directory, password, clock = Date.now }) {
       const deltaUp = up - (same ? prior.up : 0), deltaDown = down - (same ? prior.down : 0);
       const total=db.prepare('SELECT up,down FROM totals WHERE user_id=?').get(userId)||{up:0,down:0};
       if(![total.up+deltaUp,total.down+deltaDown,total.up+deltaUp+total.down+deltaDown].every(Number.isSafeInteger))throw new Error('累计流量超出可精确计数范围');
-      if(get('controller-binding')){db.prepare('INSERT INTO controller_usage VALUES(?,?,?,?) ON CONFLICT(user_id,stream) DO UPDATE SET up=up+excluded.up,down=down+excluded.down').run(userId,stream,deltaUp,deltaDown);db.prepare('INSERT INTO controller_usage_days VALUES(?,?,?,?,?) ON CONFLICT(user_id,stream,day) DO UPDATE SET up=up+excluded.up,down=down+excluded.down').run(userId,stream,usageDay(clock()),deltaUp,deltaDown);}
+      if(controllerManaged({get})){db.prepare('INSERT INTO controller_usage VALUES(?,?,?,?) ON CONFLICT(user_id,stream) DO UPDATE SET up=up+excluded.up,down=down+excluded.down').run(userId,stream,deltaUp,deltaDown);db.prepare('INSERT INTO controller_usage_days VALUES(?,?,?,?,?) ON CONFLICT(user_id,stream,day) DO UPDATE SET up=up+excluded.up,down=down+excluded.down').run(userId,stream,usageDay(clock()),deltaUp,deltaDown);}
       addLineUsage({db},{stream,up:deltaUp,down:deltaDown,at:clock()});
       addUserUsage({db},{userId,up:deltaUp,down:deltaDown,at:clock()});
       db.prepare('INSERT INTO traffic VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,stream) DO UPDATE SET epoch=excluded.epoch,up=excluded.up,down=excluded.down,at=excluded.at').run(userId, stream, epoch, up, down, clock());

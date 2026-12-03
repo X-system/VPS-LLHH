@@ -68,6 +68,33 @@ test('ping.pe适配器按真实页面任务凭据发起独立任务，合并结�
     return new Response(html);
   }});
   assert.equal((await provider.probe({address: '11.0.0.2', port: 22})).state, 'suspect');assert.ok(calls.at(-1).includes('stopTask'));
-  rateLimit = true;await assert.rejects(provider.probe({address: '11.0.0.2', port: 22}));const count = calls.length;
+  rateLimit = true;const limited=await provider.probe({address: '11.0.0.2', port: 22});assert.equal(limited.state,'unavailable');assert.match(limited.reason,/限流/);const count = calls.length;
   assert.equal((await provider.probe({address: '11.0.0.2', port: 22})).state, 'unavailable');assert.equal(calls.length, count);
+});
+
+
+test('ping.pe人工验证、拒绝请求和缺测均明确不可用，不伪报TCP正常',async()=>{
+ for(const [response,reason]of [[()=>new Response('<h1>captcha verify you are human</h1>'),/人工验证/],[()=>new Response('',{status:403}),/拒绝自动请求/],[()=>new Response('<html>new page</html>'),/页面格式/]]){
+  const p=createPingPe({fetchImpl:async()=>response()});const result=await p.probe({address:'11.0.0.2',port:22});assert.equal(result.state,'unavailable');assert.match(result.reason,reason);
+ }
+});
+
+test('ping.pe兼容网站数字字符串剩余节点数，完整任务缺少大陆节点仍不报正常',async()=>{
+ const nodes=[['CN_1','Beijing','A'],['CN_2','Shanghai','B'],['CN_3','Guangzhou','A'],['US_1','USA','C'],['DE_1','Germany','D'],['JP_1','Japan','E']];
+ const html='var taskStartQuery = "11.0.0.2:22"; var taskStartToken = "fixture-token";'+nodes.map(([id,location,provider])=>`<tr data-pinger-id="${id}" data-location="${location}" data-provider="${provider}">`).join('');
+ let missing=false;const provider=createPingPe({delay:async()=>{},fetchImpl:async url=>{
+  if(url.includes('startTask'))return Response.json({ok:true,data:{stream_id:'own-fixture',interval_s:2}});
+  if(url.includes('getPingResults'))return Response.json({state:{outstandingNodeCount:'0'},data:nodes.filter(([id])=>!missing||id!=='CN_3').map(([node_id])=>({node_id,timestamp_ms:Date.now(),result:0}))});
+  return new Response(html);
+ }});
+ assert.equal((await provider.probe({address:'11.0.0.2',port:22})).state,'normal');missing=true;const result=await provider.probe({address:'11.0.0.2',port:22});assert.equal(result.state,'unavailable');assert.match(result.reason,/不完整/);
+});
+
+
+test('外部检测失败原因仅保存白名单并显示，任意响应和敏感内容不进入监控',async t=>{
+ const f=await fixture(t);let reason='检测网站要求人工验证，未取得检测结果';
+ const registry=createProbeRegistry([{id:'fixture',protocols:['tcp'],probe:async()=>({state:'unavailable',reason})}]);
+ const monitor=createPortMonitor({store:f.store,request:async()=>f.info,registry,intervalMs:1e9});t.after(()=>monitor.close());
+ await monitor.tick();assert.equal(f.store.get('port-monitor')['vmess.direct'].reason,reason);assert.match(portMonitorRows(f.store).find(r=>r.id==='port-vmess.direct').detail,/原因：检测网站要求人工验证/);assert.deepEqual(f.events(),[]);
+ reason='secret-token-from-remote-response';f.advance(3600000);await monitor.tick();assert.equal(f.store.get('port-monitor')['vmess.direct'].reason,null);assert.ok(!portMonitorRows(f.store).find(r=>r.id==='port-vmess.direct').detail.includes('secret-token'));assert.deepEqual(f.events(),[]);
 });

@@ -3,7 +3,7 @@ import{storedUsers,restoreLineRows,ledgerSnapshot,restoreLedger}from'./user-stor
 
 const keys=['relay-config','relay-pending','network-config','auth-services','subscription-settings','att-binding'];
 export async function switchRole(store,input,request){
- if(store.get('controller-binding'))throw new HttpError(409,'请先解除总控管理，再切换服务器角色');
+ if(store.get('controller-binding'))throw new HttpError(409,store.get('controller-binding').confirmed?'请先解除总控管理，再切换服务器角色':'请先完成或取消待确认总控接入，再切换服务器角色');
  if(!input||!['relay','exit'].includes(input.role)||input.confirmed!==true)throw new HttpError(409,'请先确认角色切换会停止当前服务');
  const current=store.get('settings');if(current.role===input.role)return{role:current.role,changed:false};
  store.set('runtime',{...store.get('runtime'),maintenance:true,emergencyStop:true});

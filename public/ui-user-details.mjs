@@ -18,7 +18,7 @@ export async function openUserDetails(user,ctx,options={}){
     ['今日流量',loaded.usage.today.up+loaded.usage.today.down],
     ['本月流量',loaded.usage.month.up+loaded.usage.month.down]
    ].map(([label,value])=>`<div><small>${label}</small><strong>${bytes(value)}</strong></div>`).join('')}</div>
-   <p class="user-detail-presence">${esc(lastOnline(current).label)} · ↑ ${rate(current.speedUp)} ↓ ${rate(current.speedDown)}</p>
+   <p class="user-detail-presence">${esc(lastOnline(current).label)} · ↑ ${rate(current.speedUp??0)} ↓ ${rate(current.speedDown??0)}</p>
   </section>`:'';
  const lines=loaded.lines.map(line=>`<label class="user-line-choice">
    <input type="checkbox" name="line" value="${esc(line.id)}" ${selected.has(line.id)?'checked':''}>

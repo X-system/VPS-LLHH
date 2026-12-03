@@ -3,7 +3,7 @@ import assert from'node:assert/strict';
 import{mkdtemp,mkdir,writeFile,readFile,rm,access}from'node:fs/promises';
 import{tmpdir}from'node:os';
 import{join}from'node:path';
-import{executeRebind}from'../src/rebind-panel.mjs';
+import{executeRebind,rebindFailureSummary,restartManagement,managementRestartTimeoutMs}from'../src/rebind-panel.mjs';
 import{createPanelNetwork}from'../src/panel-network.mjs';
 import net from'node:net';
 
@@ -105,4 +105,35 @@ test('关闭IP仅保留域名，跨实例持久化；失败回退恢复IP开关�
  await panel.configure({port:18443,ipAccess:false});let current=await createPanelNetwork(options).status();assert.equal(current.ipAccess,false);assert.deepEqual(current.allowedOrigins,['https://panel.example.test:18443']);assert.equal(current.useDomainCertificate,true);
  let checks=0;await executeRebind({root:f.root,firewall:f.firewall,restart:async()=>{},syncGuard:async()=>{},health:async()=>{if(++checks===1)throw Error('unhealthy');}});assert.equal((await panel.status()).ipAccess,true);
  await panel.configure({port:18443,ipAccess:false});await f.options.release();await panel.configure({port:18443,ipAccess:true});current=await panel.status();assert.equal(current.ipAccess,true);assert.equal(current.useDomainCertificate,true);assert.deepEqual(current.allowedOrigins,['https://panel.example.test:18443','https://192.0.2.1:18443']);
+});
+
+
+for(const failed of ['restart','guard','health'])test('管理连接安全记录失败阶段 '+failed+'，回退成功不覆盖主失败',async t=>{
+ const f=await fixture(t);await createPanelNetwork({...f.options,schedule:async()=>{}}).configure({port:18445,useDomainCertificate:false});
+ let thrown=false;const operation=stage=>async()=>{if(stage===failed&&!thrown){thrown=true;const e=new Error('secret-password https://private.example/secret-entrance/');e.code='EACCES';throw e;}};
+ assert.deepEqual(await executeRebind({root:f.root,firewall:f.firewall,restart:operation('restart'),syncGuard:operation('guard'),health:operation('health')}),{ok:false,rolledBack:true});
+ const text=await readFile(join(f.root,'panel-rebind-state.json'),'utf8'),state=JSON.parse(text);assert.equal(state.failureStage,failed);assert.equal(state.errorCode,'EACCES');assert.equal(state.rolledBack,true);assert.equal(state.rollbackFailureStage,undefined);
+ assert.ok(!/secret|private\.example|https:/.test(text));const summary=rebindFailureSummary(state);assert.ok(summary.includes(failed));assert.match(summary,/EACCES/);assert.ok(!/secret|private\.example|https:/.test(summary));
+});
+
+test('回退失败另存阶段且任意错误码、异常正文及成功目标均不泄露',async t=>{
+ const f=await fixture(t);await createPanelNetwork({...f.options,schedule:async()=>{}}).configure({port:18445,useDomainCertificate:false});
+ const secret=Object.assign(new Error('secret-password https://private.example/secret-entrance/'),{code:'SECRET_TOKEN'});
+ await assert.rejects(executeRebind({root:f.root,firewall:f.firewall,restart:async()=>{throw secret;},syncGuard:async()=>{},health:async()=>{}}),/SSH/);
+ const text=await readFile(join(f.root,'panel-rebind-state.json'),'utf8'),state=JSON.parse(text);assert.equal(state.failureStage,'restart');assert.equal(state.errorCode,'FAILED');assert.equal(state.rollbackFailureStage,'rollback-restart');assert.equal(state.rollbackErrorCode,'FAILED');assert.equal(state.needsRecovery,true);assert.ok(!/SECRET|secret|private\.example/.test(text));
+ assert.ok(!/SECRET|secret|private\.example/.test(rebindFailureSummary({...state,failureStage:'secret-stage',errorCode:'SECRET_TOKEN'})));
+ await createPanelNetwork({...f.options,schedule:async()=>{}}).configure({port:18445,useDomainCertificate:false});await executeRebind({root:f.root,firewall:f.firewall,restart:async()=>{},syncGuard:async()=>{},health:async()=>{}});
+ const success=await readFile(join(f.root,'panel-rebind-state.json'),'utf8');assert.ok(!success.includes('origin'));assert.ok(!success.includes('https:'));
+});
+
+
+test('管理重启等待预算覆盖systemd停止90秒、启动90秒及余量，不提前终止正常重启',async()=>{
+ const calls=[];await restartManagement(async(file,args,options)=>calls.push({file,args,options}));
+ assert.deepEqual(calls.map(c=>c.args[0]),['reset-failed','restart']);assert.ok(calls.every(c=>c.file==='/usr/bin/systemctl'));
+ assert.equal(calls[1].options.timeout,managementRestartTimeoutMs);assert.ok(calls[1].options.timeout>=90000+90000+20000);assert.equal(calls[0].options.timeout,15000);
+});
+for(const error of [Object.assign(new Error('private-command SECRET'),{killed:true,signal:'SIGTERM'}),Object.assign(new Error('private-command SECRET'),{code:'ETIMEDOUT'})])test('管理重启等待超时记录TIMEOUT而不写原始命令 '+(error.code||error.signal),async t=>{
+ const f=await fixture(t);await createPanelNetwork({...f.options,schedule:async()=>{}}).configure({port:18445,useDomainCertificate:false});let first=true;
+ await executeRebind({root:f.root,firewall:f.firewall,restart:async()=>{if(first){first=false;throw error;}},syncGuard:async()=>{},health:async()=>{}});
+ const text=await readFile(join(f.root,'panel-rebind-state.json'),'utf8'),state=JSON.parse(text);assert.equal(state.failureStage,'restart');assert.equal(state.errorCode,'TIMEOUT');assert.equal(state.rolledBack,true);assert.match(rebindFailureSummary(state),/TIMEOUT/);assert.ok(!/SECRET|private-command/.test(text));
 });

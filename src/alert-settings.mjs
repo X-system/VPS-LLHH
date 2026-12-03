@@ -1,5 +1,6 @@
 import{notificationHeading,notificationData,notificationStatus}from'./notification-policy.mjs';
 import{eventTypes}from'./bark.mjs';
+import{controllerManaged}from'./controller-mode.mjs';
 import{validateAlertRules,defaultRules}from'./metrics.mjs';
 import{HttpError}from'./validation.mjs';
 export const templateVariables=['server','event','detail','line','status','threshold','minutes','current','user','port'];
@@ -17,7 +18,7 @@ export function notificationSettingsView(store){
  const state=profiles.enabled===false?'off':!bark?'unconfigured':!profiles[profiles.active].events.length?'disabled':!worker?'waiting':worker.ok&&Number.isFinite(worker.at)&&worker.at<=now&&now-worker.at<=25000&&(!host||host.ok&&Number.isFinite(host.at)&&host.at<=now&&now-host.at<=25000)?'running':'unavailable';
  const controller=store.get('settings').role==='controller';
  const controllerEvents=new Set(['port.blocked','service.failed','service.recovered','entrance.rotated','panel.changed','login.failures','user.quota','certificate.failed','maintenance.failed','update.status','monitor.recovered','monitor.unresolved','monitor.closed','bark.test']);
- const availableEvents=Object.fromEntries(Object.entries(eventTypes).filter(([type])=>controller?controllerEvents.has(type)||type.startsWith('host.'):(store.get('settings').role==='exit'||store.get('controller-binding'))?!type.startsWith('user.'):!type.startsWith('upstream.')));
+ const availableEvents=Object.fromEntries(Object.entries(eventTypes).filter(([type])=>controller?controllerEvents.has(type)||type.startsWith('host.'):(store.get('settings').role==='exit'||controllerManaged(store))?!type.startsWith('user.'):!type.startsWith('upstream.')));
  return{initializationUntil:store.get('notification-ready-at')||0,...profiles,enabled:profiles.enabled!==false,availableEvents,variables:templateVariables,monitoring:{state,configured:!!encoded||!!store.get('notification-profiles'),label:({off:'报警已关闭',unconfigured:'待配置Bark',disabled:'未选择报警事件',waiting:'等待监控数据',running:'监控中',unavailable:'监控异常'})[state]}};
 }
 function validateTemplate(item){

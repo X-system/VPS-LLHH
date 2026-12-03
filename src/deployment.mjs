@@ -42,7 +42,10 @@ export async function saveRelay(store,data,request){
  const config=validateRelay({...data,physicalInterface:network?.physicalInterface||info.physicalInterface,wireguardInterface:network?.wireguardInterface||'vps-wg',endpointIPv4:peer?.endpointIPv4,endpointPort:peer?.endpointPort,endpointPublicKey:peer?.publicKey,uids:info.uids,controlUid:info.controlUid,stats,authServices});
  if(Object.values(config.ports).some(group=>Object.values(group).some(value=>[network?.listenPort,info.panelPort||18443].includes(value))))throw new HttpError(400,'协议入口不能占用管理或WG端口');
  store.set('runtime',{...store.get('runtime'),maintenance:true});
- await request('configure-relay',{config,users:accessUsers(store)});
+ // Controller revocations keep ledger rows with no grants. They are not proxy
+ // clients; keep them in accessUsers for revocation/accounting, out of generation.
+ const users=accessUsers(store).filter(user=>streams.some(stream=>allowsLine(user,stream)));
+ await request('configure-relay',{config,users});
  store.transaction(()=>{store.set('relay-config',store.seal(JSON.stringify(config)));store.set('relay-pending',null);store.set('auth-services',store.seal(JSON.stringify(authServices.secrets)));store.set('access-applied',{});store.audit('保存代理线路并保持停止');});
  return relayView(store);
 }

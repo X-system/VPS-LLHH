@@ -1,6 +1,6 @@
 import{createControllerBackup}from'./backup.mjs';
 import{observeIncident}from'../../../src/incidents.mjs';
-import {token} from '../../../src/security.mjs';
+import {token,digest} from '../../../src/security.mjs';
 import {HttpError,text} from '../../../src/validation.mjs';
 import {createControllerModel,checkedSnapshot} from './model.mjs';
 import {decodeControllerInvite,controllerRequest,controllerReportPath,tlsFingerprint} from './transport.mjs';
@@ -9,15 +9,19 @@ export function createControllerService({store,origin,tls,transport=controllerRe
  const model=createControllerModel(store),backup=createControllerBackup(store);let connecting=false,repairing=null,releaseCursor=0,confirmCursor=0;
  async function connect(input){
   if(connecting)throw new HttpError(409,'正在接入服务器，请等待检查结果');
-  if(!origin?.startsWith('https://')||!tls?.cert)throw new HttpError(409,'接入服务器需要先启用HTTPS管理地址');
+  if(!origin?.startsWith('https://')||!tls?.cert)throw new HttpError(409,'总控面板当前仍使用HTTP，请先在总控的“面板设置 → 访问地址”启用HTTPS，再接入服务器；仅中转端启用HTTPS还不够');
   const invite=decodeControllerInvite(input.invite);connecting=true;
   try{
    const inspect=await transport(invite,{action:'inspect'},{allowLocal});inspect.snapshot=checkedSnapshot(inspect.snapshot);
-   const replacement=model.enrollmentPlan(inspect.snapshot,input.replaceNodeId);
    const key='cc-pending-'+inspect.snapshot?.nodeId;let pending=store.get(key);
    if(!pending){pending={reportToken:token()};store.set(key,store.seal(JSON.stringify(pending)));}else pending=JSON.parse(store.unseal(pending));
+   const finish=async node=>{try{await transport(model.nodeTarget(node.id),{action:'confirm',controllerId:store.get('identity')},{allowLocal});store.set(key,null);return{node};}catch{return{node,confirmationPending:true,message:'接入确认尚未完成，原独立用户保持不变；请重试确认，或在中转面板取消待确认接入。'};}};
+   if(pending.registered&&pending.inviteDigest===digest(input.invite)){const node=model.nodes().find(n=>n.id===inspect.snapshot.nodeId);if(node)return await finish(node);}
+   let replaceNodeId=input.replaceNodeId;
+   if(pending.registered&&!replaceNodeId&&model.nodes().some(n=>n.id===inspect.snapshot.nodeId&&n.lastContact===null)){store.set('cc-awaiting-enrollment',{...store.get('cc-awaiting-enrollment'),[inspect.snapshot.nodeId]:true});replaceNodeId=inspect.snapshot.nodeId;}
+   const replacement=model.enrollmentPlan(inspect.snapshot,replaceNodeId);
    const bound=await transport(invite,{action:'bind',controllerId:store.get('identity'),reportTarget:{url:new URL(controllerReportPath,origin).href,fingerprint:tlsFingerprint(tls.cert),token:pending.reportToken}},{allowLocal});
-   const node=model.addNode({snapshot:bound.snapshot,target:bound.target,reportToken:pending.reportToken,replaceNodeId:replacement});store.set(key,null);const releases=store.get('cc-releases')||{};delete releases[node.id];store.set('cc-releases',releases);try{await transport(bound.target,{action:'confirm',controllerId:store.get('identity')},{allowLocal});}catch{}return{node};
+   const node=model.addNode({snapshot:bound.snapshot,target:bound.target,reportToken:pending.reportToken,replaceNodeId:replacement});store.set(key,store.seal(JSON.stringify({...pending,registered:true,inviteDigest:digest(input.invite)})));const releases=store.get('cc-releases')||{};delete releases[node.id];store.set('cc-releases',releases);return await finish(node);
   }finally{connecting=false;}
  }
  async function api(path,method,input,requestOrigin){
@@ -42,6 +46,6 @@ export function createControllerService({store,origin,tls,transport=controllerRe
   throw new HttpError(404,'该总控功能不存在');
  }
  function monitor(){for(const node of model.nodes())observeIncident(store,'controller-node:'+node.id,{failed:node.lastContact!==null&&!node.online,type:'service.failed',line:node.name,body:`服务器“${node.name}”与总控通信中断，请检查服务器网络和后台服务。`,recoveryBody:`服务器“${node.name}”已恢复与总控通信。`});for(const user of model.users()){const used=user.usage.month.up+user.usage.month.down;observeIncident(store,'controller-quota:'+user.id,{failed:user.enabled&&user.quota!==null&&user.quota>0&&used>=user.quota*.9,type:'user.quota',line:`用户“${user.name}”的流量额度`,user:user.name,body:`用户“${user.name}”本月已使用${Math.floor(user.quota?used/user.quota*100:0)}%的流量额度。`,recoveryBody:`用户“${user.name}”的流量额度提醒已解除。`});}store.set('worker-health',{at:store.clock(),ok:true});}
- function repair(){monitor();if(repairing)return repairing;repairing=(async()=>{const releases=Object.entries(store.get('cc-releases')||{}),offset=releases.length?releaseCursor%releases.length:0;releaseCursor+=3;for(const [id,encoded] of releases.slice(offset).concat(releases.slice(0,offset)).slice(0,3)){try{await transport(JSON.parse(store.unseal(encoded)),{action:'release',controllerId:store.get('identity'),confirmed:true},{allowLocal});const pending=store.get('cc-releases')||{};if(pending[id]===encoded)delete pending[id];store.set('cc-releases',pending);}catch{}}const waiting=model.nodes().filter(n=>n.lastContact===null&&!n.awaitingEnrollment),start=waiting.length?confirmCursor%waiting.length:0;confirmCursor+=3;for(const node of waiting.slice(start).concat(waiting.slice(0,start)).slice(0,3)){try{await transport(model.nodeTarget(node.id),{action:'confirm',controllerId:store.get('identity')},{allowLocal});}catch{}}})().finally(()=>{repairing=null;});return repairing;}
+ function repair(){monitor();if(repairing)return repairing;repairing=(async()=>{const releases=Object.entries(store.get('cc-releases')||{}),offset=releases.length?releaseCursor%releases.length:0;releaseCursor+=3;for(const [id,encoded] of releases.slice(offset).concat(releases.slice(0,offset)).slice(0,3)){try{await transport(JSON.parse(store.unseal(encoded)),{action:'release',controllerId:store.get('identity'),confirmed:true},{allowLocal});const pending=store.get('cc-releases')||{};if(pending[id]===encoded)delete pending[id];store.set('cc-releases',pending);}catch{}}const waiting=model.nodes().filter(n=>n.lastContact===null&&!n.awaitingEnrollment),start=waiting.length?confirmCursor%waiting.length:0;confirmCursor+=3;for(const node of waiting.slice(start).concat(waiting.slice(0,start)).slice(0,3)){try{await transport(model.nodeTarget(node.id),{action:'confirm',controllerId:store.get('identity')},{allowLocal});store.set('cc-pending-'+node.id,null);}catch{}}})().finally(()=>{repairing=null;});return repairing;}
  return{model,api,repair,wait:()=>repairing||Promise.resolve()};
 }

@@ -30,6 +30,7 @@ test('线路原布局新增端口重置：随机不生效、确认时显示同�
   await page.goto('http://127.0.0.1:' + app.server.address().port + '/' + app.store.get('entrance').value + '/');
   await page.locator('#username').fill('admin');await page.locator('#password').fill('local-ui-only');await page.getByRole('button', {name: '登录', exact: true}).click();
   await page.locator('.sidebar [data-page=services]').click();const row = page.locator('[data-line-id="vmess.direct"]');await row.waitFor();
+  const hy2=page.locator('[data-line-id="hy2.direct"]');await hy2.getByRole('button',{name:'开通Hy2',exact:true}).click();await page.locator('[data-setting="域名与证书"][open]').waitFor();await page.getByText('请先完成有效域名证书配置，再开通Hy2',{exact:true}).waitFor();assert.equal(driver.calls.filter(c=>c.action==='certificate-issue').length,0);assert.deepEqual(JSON.parse(app.store.unseal(app.store.get('relay-config'))).enabledProtocols,['vmess']);
   assert.equal(await page.locator('[data-port-reset]').count(), 4);await row.locator('[data-port-reset]').click();
   await page.locator('dialog [data-port]').filter({hasText: '23456'}).waitFor();assert.equal(actual, 18002);
   await page.getByRole('button', {name: '再次随机', exact: true}).click();await page.locator('dialog [data-port]').filter({hasText: '23457'}).waitFor();assert.equal(actual, 18002);
@@ -40,5 +41,6 @@ test('线路原布局新增端口重置：随机不生效、确认时显示同�
   await page.locator('dialog [data-close]').last().click();await page.setViewportSize({width: 1440, height: 1000});fail = true;
   await row.locator('[data-port-reset]').click();await page.getByRole('button', {name: '确认修改', exact: true}).click();
   await page.locator('dialog [data-status]').filter({hasText: '同步失败，已保留原端口'}).waitFor();assert.equal(actual, 23457);assert.equal(JSON.parse(app.store.unseal(app.store.get('relay-config'))).ports.vmess.direct, 23457);
+  await page.getByRole('button',{name:'再次随机',exact:true}).click();fail=false;await page.getByRole('button',{name:'确认修改',exact:true}).click();await page.locator('dialog [data-status]').filter({hasText:'同步完成'}).waitFor();assert.equal(actual,23459);await page.locator('dialog [data-close]').last().click();await page.reload();await page.locator('.sidebar [data-page=services]').click();await page.locator('[data-line-id="vmess.direct"] small').filter({hasText:'23459'}).waitFor();
   assert.deepEqual(errors, []);
 });

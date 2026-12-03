@@ -100,7 +100,7 @@ export async function createApp(options = {}) {
   const tls = options.tls;
   const systemRequest=options.systemRequest;
   const controller=options.controller?createControllerService({store,origin:options.origin,tls,transport:options.controllerTransport,allowLocal:!!options.allowLocalController}):null;
-  const controllerNode=controller?null:createControllerNode({stop:systemRequest?()=>serviceAction(store,{action:'stop-all'},systemRequest):undefined,store,origin:options.origin,tls,transport:options.controllerTransport,allowLocal:!!options.allowLocalController});
+  const controllerNode=controller?null:createControllerNode({stop:systemRequest?()=>serviceAction(store,{action:'stop-all'},systemRequest):undefined,store,origin:options.origin,tls,endpoint:()=>pairingChannel.endpoint(),transport:options.controllerTransport,allowLocal:!!options.allowLocalController});
   const portChanges=createPortChanges({store,request:systemRequest,controllerNode,nodeTransport:options.controllerTransport,attTransport:options.pairingTransport,allowLocal:!!options.allowLocalController||!!options.allowLocalPairing});
   if(options.onboarding===true&&!store.get('onboarded')&&!store.get('onboarding')){store.set('onboarding',{version:2,step:'account',completed:[],draft:{}});store.set('settings',{...store.get('settings'),uiVersion:2});}
   const onboarding=createOnboarding({store,request:systemRequest,fetchImpl:options.fetchImpl,allowLocalBark:!!options.allowLocalBark,resolve:options.resolveDomain});
@@ -167,12 +167,12 @@ export async function createApp(options = {}) {
       const diagnosticSuffix=pathname.startsWith(prefix)?pathname.slice(prefix.length):null;
       diagnosticResource=assets.has(diagnosticSuffix)?diagnosticSuffix||'index.html':controllerAssets.has(diagnosticSuffix)||['panel.css','appearance.css'].includes(diagnosticSuffix)?diagnosticSuffix:diagnosticSuffix?.startsWith('api/')?'api/'+(['meta','session','bootstrap','onboarding','diagnostics','diagnostic-log','client-diagnostics','services','certificate','panel-network','updates','controller','users','settings','health','logs','bark','network','relay','notification-settings','notification-test'].includes(diagnosticSuffix.split('/')[1])?diagnosticSuffix.split('/')[1]:'other'):null;
       const auxiliaryTls=pairingMux&&req.socket.encrypted&&(!tls||!configuredOrigins.has(req.headers.host));
-      if(pairingMux&&((tls&&!req.socket.encrypted)||auxiliaryTls)&&pathname!==pairingPath&&pathname!==attIdentityPath)return json(res,404,{error:'Not found'});
+      if(pairingMux&&((tls&&!req.socket.encrypted)||auxiliaryTls)&&pathname!==pairingPath&&pathname!==attIdentityPath&&pathname!==controllerPath)return json(res,404,{error:'Not found'});
       if(pathname===controllerPath||pathname===controllerReportPath){
-        if(req.method!=='POST'||options.origin&&!requestOrigin(req)||!pairingLimiter.allow(req.socket.remoteAddress))return json(res,404,{error:'Not found'});
+        if(req.method!=='POST'||!req.socket.encrypted||options.origin&&!requestOrigin(req)&&!(controllerNode&&pathname===controllerPath&&pairingChannel.accepts(req))||!pairingLimiter.allow(req.socket.remoteAddress))return json(res,404,{error:'Not found'});
         const match=/^Bearer ([A-Za-z0-9_-]{32,128})$/.exec(req.headers.authorization||'');if(!match)return json(res,404,{error:'Not found'});
         const input=await body(req,1024*1024);
-        if(controller&&pathname===controllerReportPath){const phase=(await updateView())?.job?.step;if(['installing','checking'].includes(phase))return json(res,503,{error:'总控正在完成升级自检，请保留报告稍后重试'});return json(res,200,input.action==='port-change'?controller.model.portChange(input.nodeId,match[1],input):controller.model.report(input.nodeId,match[1],input));}
+        if(controller&&pathname===controllerReportPath){const phase=(await updateView())?.job?.step;if(['installing','checking'].includes(phase))return json(res,503,{error:'总控正在完成升级自检，请保留报告稍后重试'});return json(res,200,input.action==='enrollment-check'?controller.model.enrollmentReady(input.nodeId,match[1],input.controllerId):input.action==='port-change'?controller.model.portChange(input.nodeId,match[1],input):controller.model.report(input.nodeId,match[1],input));}
         if(controllerNode&&pathname===controllerPath)return json(res,200,await controllerNode.machine(match[1],input));
         return json(res,404,{error:'Not found'});
       }
@@ -275,7 +275,7 @@ export async function createApp(options = {}) {
       if(controller&&suffix==='api/controller-system/logs'&&req.method==='GET'){if(!systemRequest)throw new HttpError(501,'此实例未连接Linux系统管理器');return json(res,200,await systemRequest('logs',{target:'tcp-apply'}));}
       if(controllerNode&&suffix==='api/controller-link'){
         if(req.method==='GET')return json(res,200,controllerNode.view());
-        if(req.method==='POST'){const input=await body(req);if(input.action==='detach'){if(input.confirmed!==true)throw new HttpError(409,'解除总控管理会停止业务线路，请确认');return json(res,200,await controllerNode.detach());}return json(res,200,controllerNode.invite());}
+        if(req.method==='POST'){const input=await body(req);if(input.action==='detach'){if(input.confirmed!==true)throw new HttpError(409,'解除总控管理会停止业务线路，请确认');return json(res,200,await controllerNode.detach());}if(input.action==='cancel-enrollment')return json(res,200,controllerNode.cancelEnrollment());return json(res,200,await controllerNode.invite(input));}
       }
       if(controllerManaged(store)&&/^api\/(users(?:\/|$)|user-setup$|role$|backup\/)/.test(suffix))throw new HttpError(409,'此服务器的用户和订阅由总控管理，请前往总控操作');
       const mandatory=requiredUpdate(await updateView());
