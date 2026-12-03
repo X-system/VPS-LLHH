@@ -1,4 +1,5 @@
 import{componentValue,layout,hostTcpUnit}from'./component.mjs';
+import{removeBrowserProbe}from'./browser-probe-lifecycle.mjs';
 import{tripFuse}from'./safety-fuses.mjs';
 import{verifyUninstallRoots,optionalUninstallJson,stopUninstallUnits,deleteUninstallAccounts}from'./uninstall-support.mjs';
 import{readFile,writeFile,rm,unlink}from'node:fs/promises';
@@ -56,6 +57,7 @@ for(const unit of Object.keys(serviceUnits()).filter(name=>!otherInstalled||name
 await run('/usr/bin/systemctl',['daemon-reload']);
 if(!otherInstalled)await unlink('/usr/local/bin/llhh').catch(error=>{if(error.code!=='ENOENT')throw error;});
 await unlink(componentValue('/usr/local/bin/vps-panel')).catch(error=>{if(error.code!=='ENOENT')throw error;});
+if(layout.component==='node'&&state.role!=='controller')await removeBrowserProbe({run,component:'node'});
 if(mode==='--purge-data'){await removeInstallerArtifacts();await removeProgramResidues();}
 // The running process has already loaded its code. Only fixed, verified roots are removed.
 await rm(componentValue('/usr/local/lib/vps-panel'),{recursive:true,force:true});

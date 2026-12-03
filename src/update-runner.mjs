@@ -149,6 +149,11 @@ try{
   const failed=join(base,'rolled-back-app-'+randomBytes(8).toString('hex'));await rename(join(base,'app'),failed);manualRecovery={app:failed,snapshot:safety};await rename(oldApp,join(base,'app'));await restoreSnapshot();swapped=false;
  }
  if(mode==='--update')await notifyStarted();await startManagement();await setState('checking');await health();const resumed=await restoreIntent();await setState(mode==='--rollback'?'rolled-back':'complete',{maintenance:!resumed,servicesRestored:resumed});
+ if(!isController&&mode==='--update'){
+  console.log('安装或更新可选IPIP大陆交叉检测组件；失败不影响面板和宝塔检测。');
+  try{const optional=await command('/bin/bash',[join(base,'app/config/install-browser-probe.sh')],1260000);if(optional.stdout)process.stdout.write(optional.stdout);}
+  catch{console.log('IPIP可选组件未接通；主面板更新已完成，宝塔检测继续可用。');}
+ }
  if(retained)for(const path of[retained.data,retained.app].filter(Boolean))await rm(path,{recursive:true,force:true}).catch(()=>{});
  console.log('维护完成，已按原先启停设置恢复；手动停止和急停优先。');
 }catch(error){

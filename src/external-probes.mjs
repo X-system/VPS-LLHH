@@ -3,6 +3,7 @@ import {publicProbeIPv4} from './node-health.mjs';
 
 const probeReasons=new Set(['检测网站限流，稍后重试','检测网站拒绝自动请求，需要人工检查','检测服务暂不可用','检测网站要求人工验证，未取得检测结果','检测网站页面格式已变化','检测目标不匹配','检测任务凭据不正确','检测节点不足','检测结果不完整','检测任务未启动','检测响应过大','检测网站重定向不受支持','完整任务缺少足够的大陆地区、运营商或海外可达节点','检测任务超时或已取消，未取得完整结果','检测网站连接或响应失败，未取得完整结果','检测服务未在规定时间内返回完整结果']);
 export function safeProbeReason(reason){return probeReasons.has(reason)?reason:null;}
+for(const reason of ['IPIP浏览器检测组件未就绪','IPIP检测通道忙碌，稍后重试','IPIP检测通道未取得有效结果'])probeReasons.add(reason);
 
 // Adapters return observations, never a verdict about the server itself.
 // UDP adapters must verify an actual protocol response, not merely send a datagram.

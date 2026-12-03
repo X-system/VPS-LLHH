@@ -226,6 +226,13 @@ require('qrcode');require('acme-client');
 JS
 install -d -m 700 -o vps-panel -g vps-panel /var/lib/vps-panel
 if [[ $RESTORE == 1 ]]; then chown -hR vps-panel:vps-panel /var/lib/vps-panel;fi
+# Optional diagnostics must not prevent the management panel from installing.
+if [[ $INSTALL_ROLE != controller ]]; then
+ llhh_step '安装可选IPIP大陆交叉检测组件'
+ if ! /bin/bash /usr/local/lib/vps-panel/app/config/install-browser-probe.sh; then
+  echo 'IPIP可选组件未接通，继续安装面板；宝塔检测仍可使用。' >&2
+ fi
+fi
 install -d -m 755 /usr/local/lib/vps-panel/site
 printf '%s\n' '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>欢迎</title><h1>欢迎访问</h1></html>' >/usr/local/lib/vps-panel/site/index.html
 chmod 644 /usr/local/lib/vps-panel/site/index.html

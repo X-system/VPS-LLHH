@@ -3,6 +3,7 @@ import {createProbeRegistry, createPingPe, safeProbeReason} from './external-pro
 import {observeIncident} from './incidents.mjs';
 import {subscriptionSettings} from './line-catalog.mjs';
 import {publicProbeIPv4} from './node-health.mjs';
+import {createIpipProvider} from './ipip-provider.mjs';
 
 const HOUR = 3600000, RETRY = 300000;
 export function portProbeTargets(store, info) {
@@ -19,7 +20,7 @@ export function portProbeTargets(store, info) {
   return result;
 }
 const identity = t => [t.address, t.port, t.protocol, ...(t.protocol === 'udp' ? [t.domain || ''] : [])].join(':');
-export function createPortMonitor({store, request, registry = createProbeRegistry([createPingPe(),createBaotaTcp(), createBaota()]), enabled = true, intervalMs = 60000}) {
+export function createPortMonitor({store, request, registry = createProbeRegistry([createPingPe(),createBaotaTcp(),createIpipProvider(), createBaota()]), enabled = true, intervalMs = 60000}) {
   let busy, closed = false;const abort = new AbortController();
   async function targets() { return portProbeTargets(store, await request('probe-status', {}, {timeout: 8000})); }
   async function run() {
