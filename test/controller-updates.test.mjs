@@ -6,6 +6,8 @@ import {join} from 'node:path';
 import {createUpdateManager,releaseAsset} from '../src/updates.mjs';
 import {checkComponentManifest,updateComponent} from '../src/update-component.mjs';
 import {createApp} from '../src/server.mjs';
+import https from 'node:https';
+import {certificate} from './tls-fixture.mjs';
 
 test('总控只选择独立总控版本和安装包，不混入更高版本的中转或出口包',async t=>{
  const directory=mkdtempSync(join(tmpdir(),'llhh-controller-updates-'));t.after(()=>rmSync(directory,{recursive:true,force:true}));
@@ -18,8 +20,8 @@ test('总控只选择独立总控版本和安装包，不混入更高版本的�
 
 test('总控升级自检期间节点保留报告重试，自检结束后才确认并恢复权限下发',async t=>{
  const directory=mkdtempSync(join(tmpdir(),'llhh-controller-update-gate-'));let phase='checking';
- const app=await createApp({controller:true,directory,password:'fixture-only',healthEnabled:false,systemRequest:async action=>action==='update-status'?{currentVersion:'0.1.0-test1',job:{step:phase},hasUpdate:false}: {}});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));t.after(async()=>{await app.close();rmSync(directory,{recursive:true,force:true});});
+ const tls=certificate();const app=await createApp({controller:true,directory,password:'fixture-only',tls,healthEnabled:false,systemRequest:async action=>action==='update-status'?{currentVersion:'0.1.0-test1',job:{step:phase},hasUpdate:false}: {}});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));t.after(async()=>{await app.close();rmSync(directory,{recursive:true,force:true});});
  const snapshot={nodeId:'test-relay',serverName:'测试中转',role:'relay',lines:[]},bearer='r'.repeat(43);app.controller.model.addNode({snapshot,target:{url:'https://node.example.com/node-link/controller',fingerprint:'a'.repeat(64),token:'t'.repeat(43)},reportToken:bearer});
- const url='http://127.0.0.1:'+app.server.address().port+'/node-report/controller',input={nodeId:snapshot.nodeId,sequence:1,sampledAt:Date.now(),appliedRevision:0,snapshot,counters:[],presence:[]},send=()=>fetch(url,{method:'POST',headers:{authorization:'Bearer '+bearer,'content-type':'application/json'},body:JSON.stringify(input)});
+ const input={nodeId:snapshot.nodeId,sequence:1,sampledAt:Date.now(),appliedRevision:0,snapshot,counters:[],presence:[]},send=()=>new Promise((resolve,reject)=>{const req=https.request({hostname:'127.0.0.1',port:app.server.address().port,path:'/node-report/controller',method:'POST',ca:tls.cert,agent:false,headers:{authorization:'Bearer '+bearer,'content-type':'application/json'}},res=>{let body='';res.on('data',part=>body+=part);res.on('end',()=>resolve({status:res.statusCode,json:async()=>JSON.parse(body)}));});req.on('error',reject);req.end(JSON.stringify(input));});
  assert.equal((await send()).status,503);assert.equal(app.controller.model.nodes()[0].lastContact,null);phase='complete';await new Promise(r=>setTimeout(r,550));const response=await send();assert.equal(response.status,200);assert.equal((await response.json()).ack,1);assert.ok(app.controller.model.nodes()[0].lastContact);
 });
