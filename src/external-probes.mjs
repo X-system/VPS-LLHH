@@ -12,10 +12,24 @@ export function createProbeRegistry(adapters = []) {
     capabilities: () => [...providers.values()].map(({id, protocols}) => ({id, protocols})),
     async probe(target, options = {}) {
       if (!publicProbeIPv4(target.address) || !Number.isInteger(target.port) || target.port < 1 || target.port > 65535) throw new Error('检测目标不正确');
-      const adapter = [...providers.values()].find(p => p.protocols.includes(target.protocol) && (!p.supports || p.supports(target)));
-      if (!adapter) return {state: 'unsupported', reason: '尚未接入此协议的检测服务'};
-      try { return {...await adapter.probe(target, options), provider: adapter.id}; }
-      catch { return {state: 'unavailable', provider: adapter.id, reason: '检测服务暂不可用'}; }
+      const adapters = [...providers.values()].filter(p => p.protocols.includes(target.protocol) && (!p.supports || p.supports(target)));
+      if (!adapters.length) return {state: 'unsupported', reason: '尚未接入此协议的检测服务'};
+      let result, suspect;
+      const checks = [];
+      for (const adapter of adapters) {
+        if (options.signal?.aborted) return {state:'unavailable', reason:'检测任务超时或已取消，未取得完整结果', checks};
+        try {result = {...await adapter.probe(target, options), provider:adapter.id};}
+        catch {result = {state:'unavailable', provider:adapter.id, reason:'检测服务暂不可用'};}
+        if (!['normal','suspect','unavailable','unsupported'].includes(result.state)) {
+          result = {state:'unavailable', provider:adapter.id, reason:'检测结果不完整'};
+        }
+        checks.push({provider:adapter.id, state:result.state, reason:safeProbeReason(result.reason)});
+        // A verified mainland connection disproves broad blocking in this round.
+        // A site's outage cannot erase valid evidence from another provider.
+        if (result.state === 'normal') return {...result, checks};
+        if (result.state === 'suspect') suspect ||= result;
+      }
+      return {...(suspect || result), checks};
     }
   };
 }
@@ -25,9 +39,10 @@ export function classifyTcpResults(samples) {
   const foreign = samples.filter(s => s.country !== 'CN' && !['HK', 'MO', 'TW'].includes(s.country));
   const regions = new Set(cn.map(s => s.location));
   const networks = new Set(cn.map(s => s.network));
-  if (cn.length < 3 || regions.size < 3 || networks.size < 2 || foreign.filter(s => s.ok).length < 3) return 'unavailable';
+  if (cn.length < 3 || regions.size < 3 || networks.size < 2) return 'unavailable';
   // One reachable mainland node disproves a broad mainland block in this round.
-  return cn.some(s => s.ok) ? 'normal' : 'suspect';
+  if (cn.some(s => s.ok)) return 'normal';
+  return foreign.filter(s => s.ok).length >= 3 ? 'suspect' : 'unavailable';
 }
 
 export function parsePingPePage(html, query) {
@@ -70,7 +85,7 @@ export function createPingPe({fetchImpl = fetch, clock = Date.now, delay = sleep
         backoffUntil = clock() + Math.max(3600000, Number.isFinite(seconds) ? seconds * 1000 : 0);
       }
       if (response.status === 429) throw new Error('检测网站限流，稍后重试');
-      if ([401,403].includes(response.status)) throw new Error('检测网站拒绝自动请求，需要人工检查');
+      if ([401,403].includes(response.status)) {backoffUntil=clock()+3600000;throw new Error('检测网站拒绝自动请求，需要人工检查');}
       if (!response.ok) throw new Error('检测服务暂不可用');
       // Bound decompressed response size as well as transport time.
       const reader = response.body.getReader();let bytes = 0, parts = [];

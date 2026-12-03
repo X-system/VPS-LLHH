@@ -23,6 +23,7 @@ test('TCP必须海外可达且大陆多地区多网络全失败；网站故障�
   samples.push(...['US', 'DE', 'JP'].map(country => ({country, ok: true})));
   assert.equal(classifyTcpResults(samples), 'suspect');assert.equal(classifyTcpResults(samples.slice(0, 3)), 'unavailable');
   samples[0].ok = true;assert.equal(classifyTcpResults(samples), 'normal');
+  assert.equal(classifyTcpResults(samples.slice(0, 3)), 'normal');
   assert.equal((await createProbeRegistry().probe({address: '11.0.0.2', port: 8443, protocol: 'udp'})).state, 'unsupported');
   let called = false;const registry = createProbeRegistry([{id: 'future-udp', protocols: ['udp'], probe: async () => {called = true;return {state: 'normal'};}}]);
   assert.equal((await registry.probe({address: '11.0.0.2', port: 8443, protocol: 'udp'})).state, 'normal');assert.ok(called);
