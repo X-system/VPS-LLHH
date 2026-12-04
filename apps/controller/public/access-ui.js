@@ -1,3 +1,4 @@
+import{setControlBusy}from'./ui-feedback.mjs';
 import{waitAccessChange}from'./ui-access-change.mjs';
 import{communicationCard,mountCommunication}from'./ui-communication.mjs';
 import{esc,badge}from'./ui-kit.mjs';
@@ -12,7 +13,7 @@ export function mountControllerAccess(element,{api,action,dialog,feedback}){
  const access=element.querySelector('[data-access]'),certificate=element.querySelector('[data-certificate]'),button=certificate.querySelector('[type=submit]'),use=certificate.querySelector('[data-use-certificate]'),save=access.querySelector('[type=submit]'),status=certificate.querySelector('[data-certificate-status]');let timer=null,loading=false,ready=false;
  async function nextAddress(result){const url=await waitAccessChange(result),status=element.querySelector('[data-access-status]');status.replaceChildren();const a=document.createElement('a');a.href=url;a.textContent='已完成 · 打开新入口';a.className='button';status.append(a);}
  async function load(){
-  if(loading||!element.isConnected)return;loading=true;
+  if(loading||!element.isConnected)return;loading=true;if(!ready){status.textContent='正在读取访问设置…';setControlBusy(save,true);}
   try{
    const [network,cert]=await Promise.all([api('panel-network'),api('certificate')]);
    if(!ready){access.elements.port.value=network.port;access.elements.ipAccess.checked=network.ipAccess;certificate.elements.domain.value=cert.domain||'';certificate.elements.email.value=cert.email||'';ready=true;}
@@ -22,10 +23,11 @@ export function mountControllerAccess(element,{api,action,dialog,feedback}){
    button.disabled=!!cert.job;save.disabled=!!cert.job;use.disabled=!valid||!!cert.job||network.useDomainCertificate;
    clearTimeout(timer);if(cert.job&&element.open)timer=setTimeout(()=>load(),2000);
   }catch(e){status.textContent=e.message;}
-  finally{loading=false;}
+  finally{loading=false;setControlBusy(save,false);}
  }
  element.addEventListener('toggle',()=>{clearTimeout(timer);if(element.open)void load();});
  certificate.onsubmit=e=>{e.preventDefault();action(button,async()=>{const fields=Object.fromEntries(new FormData(certificate));await api('certificate',{method:'PUT',data:{domain:fields.domain,token:fields.token,email:fields.email,termsAccepted:certificate.elements.terms.checked,staging:false}});certificate.elements.token.value='';await api('certificate',{method:'POST',data:{}});await load();feedback(button,'已开始申请，状态会自动更新');}).finally(()=>{if(timer)button.disabled=true;});};
  access.onsubmit=e=>{e.preventDefault();action(save,async()=>{const result=await api('panel-network',{method:'PUT',data:{port:Number(access.elements.port.value),ipAccess:access.elements.ipAccess.checked}});await nextAddress(result);});};
  use.onclick=()=>action(use,async()=>{const result=await api('panel-network',{method:'PUT',data:{port:Number(access.elements.port.value),ipAccess:access.elements.ipAccess.checked,useDomainCertificate:true}});await nextAddress(result);});
+ if(element.open)void load();
 }
