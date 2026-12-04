@@ -6,6 +6,7 @@ import{join}from'node:path';
 import{X509Certificate,createPrivateKey,randomBytes}from'node:crypto';
 import{atomicWrite}from'./system-driver.mjs';
 import{publicProbeIPv4}from'./node-health.mjs';
+import{hardenHttpServer}from'./management-server.mjs';
 
 export function ipCertificateInfo(cert,key,ip,now=Date.now()){
  const leaf=new X509Certificate(cert),notAfter=Date.parse(leaf.validTo);
@@ -17,7 +18,8 @@ export async function issueIpCertificate({ip,directory=componentValue('/etc/vps-
  await mkdir(directory,{recursive:true,mode:0o700});
  try{const info=ipCertificateInfo(await readFile(join(directory,'fullchain.pem')),await readFile(join(directory,'privkey.pem')),ip,clock());if(info.notAfter-clock()>72*3600000)return info;}catch{}
  const tokens=new Map();
- const server=http.createServer((req,res)=>{const token=req.url?.match(/^\/\.well-known\/acme-challenge\/([A-Za-z0-9_-]{16,256})$/)?.[1],value=token&&tokens.get(token);res.writeHead(req.method==='GET'&&value?200:404,{'Content-Type':'text/plain','Connection':'close','Cache-Control':'no-store'});res.end(req.method==='GET'&&value?value:'Not found');});
+ const serve=(req,res)=>{const token=req.url?.match(/^\/\.well-known\/acme-challenge\/([A-Za-z0-9_-]{16,256})$/)?.[1],value=token&&tokens.get(token);if(req.method!=='GET'||!value||req.headers.expect)return res.destroy();res.writeHead(200,{'Content-Type':'text/plain','Connection':'close','Cache-Control':'no-store'});res.end(value);};
+ const server=hardenHttpServer(http.createServer(serve),serve);
  let listening=false,restoreRetry=()=>{};
  try{
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'0.0.0.0',()=>{listening=true;resolve();});});
