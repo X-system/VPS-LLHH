@@ -11,7 +11,7 @@ import{createControllerService}from'../apps/controller/src/service.mjs';
 import{createControllerNode}from'../apps/controller/src/node.mjs';
 import{controllerPath,controllerReportPath}from'../apps/controller/src/transport.mjs';
 import{controllerManaged}from'./controller-mode.mjs';
-import{createManagementServer}from'./management-server.mjs';
+import{createManagementServer,hardenHttpServer}from'./management-server.mjs';
 import{createPairingChannel}from'./pairing-channel.mjs';
 import{savePeerOrder}from'./peer-order.mjs';
 import{createLoginProtection}from'./login-protection.mjs';
@@ -147,6 +147,13 @@ export async function createApp(options = {}) {
     const cached=store.get('required-update'),minimum=cached?.available?.requiredVersion;if(!parseVersion(minimum)||compareVersions(appVersion,minimum)>=0){if(cached)store.set('required-update',null);return null;}return cached;
   }
   const handler = async (req, res) => {
+    const entrance=store.get('entrance'),prefix=`/${entrance.value}/`,pathname=String(req.url||'').split('?')[0];
+    const panelPath=pathname.startsWith(prefix)&&!/%|\\|\/\//.test(pathname)&&!pathname.split('/').some(part=>part==='.'||part==='..');
+    const subscriptionMatch=/^\/sub\/([A-Za-z0-9_-]{24,128})$/.exec(pathname);
+    const machinePath=pathname===pairingPath&&!controller||pathname===attIdentityPath&&!controller||pathname===controllerPath&&!!controllerNode||pathname===controllerReportPath&&!!controller;
+    if(!panelPath&&!(req.method==='GET'&&subscriptionMatch)&&!machinePath)return res.destroy();
+    if(req.headers.expect){if(!panelPath)return res.destroy();if(req.headers.expect.toLowerCase()==='100-continue')res.writeContinue();else return res.writeHead(417).end();}
+    const machineBody=async limit=>{try{const value=await body(req,limit);if(!value||typeof value!=='object'||Array.isArray(value))throw new HttpError(400,'通信请求格式不正确');return value;}catch(error){error.silent=true;throw error;}};
     const requestId=diagnosticId(),started=Date.now();let diagnosticResource=null,diagnosticFailure=null;
     res.setHeader('X-Request-Id',requestId);
     const logRequest=aborted=>{
@@ -163,26 +170,23 @@ export async function createApp(options = {}) {
     res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     if (tls&&req.socket.encrypted&&!pairingChannel.accepts(req)) res.setHeader('Strict-Transport-Security','max-age=31536000');
     try {
-      const entrance = store.get('entrance');
-      const prefix = `/${entrance.value}/`;
-      const pathname = String(req.url || '').split('?')[0];
       const diagnosticSuffix=pathname.startsWith(prefix)?pathname.slice(prefix.length):null;
       diagnosticResource=assets.has(diagnosticSuffix)?diagnosticSuffix||'index.html':controllerAssets.has(diagnosticSuffix)||['panel.css','appearance.css'].includes(diagnosticSuffix)?diagnosticSuffix:diagnosticSuffix?.startsWith('api/')?'api/'+(['meta','session','bootstrap','onboarding','diagnostics','diagnostic-log','client-diagnostics','services','certificate','panel-network','updates','controller','users','settings','health','logs','bark','network','relay','notification-settings','notification-test'].includes(diagnosticSuffix.split('/')[1])?diagnosticSuffix.split('/')[1]:'other'):null;
       const auxiliaryTls=pairingMux&&req.socket.encrypted&&(!tls||!requestOrigin(req));
-      if(pairingMux&&!requestOrigin(req)&&((tls&&!req.socket.encrypted)||auxiliaryTls)&&pathname!==pairingPath&&pathname!==attIdentityPath&&pathname!==controllerPath)return json(res,404,{error:'Not found'});
+      if(pairingMux&&!requestOrigin(req)&&((tls&&!req.socket.encrypted)||auxiliaryTls)&&pathname!==pairingPath&&pathname!==attIdentityPath&&pathname!==controllerPath)return res.destroy();
       if(pathname===controllerPath||pathname===controllerReportPath){
-        if(req.method!=='POST'||!req.socket.encrypted||options.origin&&!requestOrigin(req)&&!(controllerNode&&pathname===controllerPath&&pairingChannel.accepts(req))||!pairingLimiter.allow(req.socket.remoteAddress))return json(res,404,{error:'Not found'});
-        const match=/^Bearer ([A-Za-z0-9_-]{32,128})$/.exec(req.headers.authorization||'');if(!match)return json(res,404,{error:'Not found'});
-        const input=await body(req,1024*1024);
-        if(controller&&pathname===controllerReportPath){const phase=(await updateView())?.job?.step;if(['installing','checking'].includes(phase))return json(res,503,{error:'总控正在完成升级自检，请保留报告稍后重试'});return json(res,200,input.action==='port-change'?controller.model.portChange(input.nodeId,match[1],input):controller.model.report(input.nodeId,match[1],input));}
+        if(req.method!=='POST'||!req.socket.encrypted||options.origin&&!requestOrigin(req)&&!(controllerNode&&pathname===controllerPath&&pairingChannel.accepts(req))||!pairingLimiter.allow(req.socket.remoteAddress))return res.destroy();
+        const match=/^Bearer ([A-Za-z0-9_-]{32,128})$/.exec(req.headers.authorization||'');if(!match)return res.destroy();
+        const input=await machineBody(1024*1024);
+        if(controller&&pathname===controllerReportPath){controller.model.authorizeReport(input.nodeId,match[1]);const phase=(await updateView())?.job?.step;if(['installing','checking'].includes(phase))return json(res,503,{error:'总控正在完成升级自检，请保留报告稍后重试'});return json(res,200,input.action==='port-change'?controller.model.portChange(input.nodeId,match[1],input):controller.model.report(input.nodeId,match[1],input));}
         if(controllerNode&&pathname===controllerPath)return json(res,200,await controllerNode.machine(match[1],input));
-        return json(res,404,{error:'Not found'});
+        return res.destroy();
       }
-      if(pathname===attIdentityPath){if(req.method!=='POST'||!req.socket.encrypted||!pairingLimiter.allow(req.socket.remoteAddress))return json(res,404,{error:'Not found'});return json(res,200,await communication.receive(await body(req,4096)));}
+      if(pathname===attIdentityPath){if(req.method!=='POST'||!req.socket.encrypted||!pairingLimiter.allow(req.socket.remoteAddress))return res.destroy();return json(res,200,await communication.receive(await machineBody(4096)));}
       if(pathname===pairingPath){
-        if(req.method!=='POST'||options.origin&&!requestOrigin(req)&&!pairingChannel.accepts(req)||!pairingLimiter.allow(req.socket.remoteAddress))return json(res,404,{error:'Not found'});
-        const match=/^Bearer ([A-Za-z0-9_-]{32,128})$/.exec(req.headers.authorization||'');if(!match)return json(res,404,{error:'Not found'});
-        return json(res,200,await pairing.machine(match[1],await body(req,16384),{secure:!!req.socket.encrypted}));
+        if(req.method!=='POST'||options.origin&&!requestOrigin(req)&&!pairingChannel.accepts(req)||!pairingLimiter.allow(req.socket.remoteAddress))return res.destroy();
+        const match=/^Bearer ([A-Za-z0-9_-]{32,128})$/.exec(req.headers.authorization||'');if(!match)return res.destroy();
+        return json(res,200,await pairing.machine(match[1],await machineBody(16384),{secure:!!req.socket.encrypted}));
       }
       const internalUpdateProbe=pathname===prefix+'api/meta'&&['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)&&req.headers['x-panel-update-probe']==='1';
       if(!internalUpdateProbe&&pathname.startsWith(prefix)&&(pathname===prefix||pathname===prefix+'index.html'||pathname===prefix+'maintenance.css'||pathname===prefix+'api/meta'||!['GET','HEAD'].includes(req.method)||updateActive(updateStatusCache?.job))&&!pathname.endsWith('/api/updates')&&!pathname.endsWith('/api/updates/logs')){
@@ -191,15 +195,14 @@ export async function createApp(options = {}) {
           return json(res,503,{updating:true,error:'升级中，请等待'});
         }
       }
-      const subscriptionMatch=/^\/sub\/([A-Za-z0-9_-]{24,128})$/.exec(pathname);
       if(req.method==='GET'&&subscriptionMatch){
-        if(options.origin&&!requestOrigin(req))return json(res,404,{error:'Not found'});
+        if(options.origin&&!requestOrigin(req))return res.destroy();
+        const result=controller?controller.model.resolveSubscription(subscriptionMatch[1]):controllerManaged(store)?null:subscription(store,subscriptionMatch[1]);if(!result)return res.destroy();
         if(!subscriptionLimiter.allow(req.socket.remoteAddress))return json(res,429,{error:'请求过于频繁'});
-        const result=controller?controller.model.resolveSubscription(subscriptionMatch[1]):controllerManaged(store)?null:subscription(store,subscriptionMatch[1]);if(!result)return json(res,404,{error:'Not found'});
         res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','subscription-userinfo':result.userinfo,'profile-title':'base64:'+Buffer.from(result.title).toString('base64'),'Content-Disposition':"attachment; filename=subscription.txt; filename*=UTF-8''"+encodeURIComponent(result.title+'.txt').replace(/[!'()*]/g,char=>'%'+char.charCodeAt(0).toString(16).toUpperCase())});return res.end(result.body);
       }
       // Deliberately do not normalize or redirect malformed/escaped paths.
-      if (!pathname.startsWith(prefix) || /%|\\|\/\//.test(pathname) || pathname.split('/').some(part => part === '.' || part === '..')) return json(res,404,{ error:'Not found' });
+      if (!pathname.startsWith(prefix) || /%|\\|\/\//.test(pathname) || pathname.split('/').some(part => part === '.' || part === '..')) return res.destroy();
       const suffix = pathname.slice(prefix.length);
       const origin = options.origin ? requestOrigin(req) : `${tls ? 'https':'http'}://${req.headers.host}`;
       if (!options.origin) {
@@ -261,7 +264,7 @@ export async function createApp(options = {}) {
         const gate=loginProtection.check(req.socket.remoteAddress);
         if(gate.blocked)return json(res,429,{error:`该来源登录已暂时限制，请在${Math.ceil(gate.retryAfter/60)}分钟后重试。`,retryAfter:gate.retryAfter},{'Retry-After':String(gate.retryAfter)});
         if(pendingLogins>=4)throw new HttpError(429,'正在验证其他登录请求，请稍候再试');
-        const rejectAttempt=(status,message)=>{store.audit('登录失败');const result=loginProtection.failure(req.socket.remoteAddress);if(result.rotated)return json(res,404,{error:'Not found'});if(result.blocked)return json(res,429,{error:'连续登录失败，已限制该来源5分钟登录。',retryAfter:result.retryAfter},{'Retry-After':String(result.retryAfter)});throw new HttpError(status,message);};
+        const rejectAttempt=(status,message)=>{store.audit('登录失败');const result=loginProtection.failure(req.socket.remoteAddress);if(result.rotated)return res.destroy();if(result.blocked)return json(res,429,{error:'连续登录失败，已限制该来源5分钟登录。',retryAfter:result.retryAfter},{'Retry-After':String(result.retryAfter)});throw new HttpError(status,message);};
         let data;try{data=await body(req);}catch(error){if(error instanceof HttpError&&[400,415].includes(error.status))return rejectAttempt(error.status,'登录请求格式错误');throw error;}
         if (typeof data.username !== 'string' || typeof data.password !== 'string' || data.username.length > 80 || data.password.length===0)return rejectAttempt(400,'账户格式错误');
         const admin = store.db.prepare('SELECT * FROM admin WHERE id=1').get();
@@ -569,12 +572,14 @@ export async function createApp(options = {}) {
       if (['api/services','api/pairing','api/role'].some(path=>suffix===path || suffix.startsWith(path+'/'))) throw new HttpError(501,'此功能正在开发，尚未接入系统管理器');
       return json(res,404,{ error:'Not found' });
     } catch (error) {
+      if(!panelPath&&(error.silent||error instanceof HttpError&&[401,404].includes(error.status)))return res.destroy();
       diagnosticFailure={failureClass:error.code==='AGENT_ERROR'?'unavailable':error instanceof HttpError?'validation':'internal',errorCode:typeof error.code==='string'&&/^[A-Z_]{1,32}$/.test(error.code)?error.code:undefined};
       if (res.headersSent) return res.destroy();
       json(res,error instanceof HttpError ? error.status : error.code==='AGENT_ERROR'?502:500,{ error:error instanceof HttpError||error.code==='AGENT_ERROR' ? error.message : '操作未完成，请查看诊断记录' });
     }
   };
   const server = managementMux?createManagementServer({tls,handler}):tls ? https.createServer(tls,handler) : http.createServer(handler);
+  if(!managementMux)hardenHttpServer(server,handler);
   if(managementMux)await pairingChannel.refresh();
   server.requestTimeout=15000; server.headersTimeout=10000;
   function maintenance() {

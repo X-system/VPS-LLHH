@@ -25,8 +25,8 @@ test('HTTP管理取得辅助HTTPS后可生成总控邀请并真实绑定，管�
  assert.equal(new URL(target.url).protocol,'https:');assert.equal(new URL(target.url).pathname,controllerPath);assert.equal(target.fingerprint,tlsFingerprint(material.cert));
  const enrolled=await service.api('nodes','POST',{invite:invite.invite});assert.equal(enrolled.node.id,app.store.get('identity'));assert.equal(app.controllerNode.view().confirmed,true);
  const prefix='/'+app.store.get('entrance').value+'/';assert.equal((await fetch(origin+prefix+'api/meta')).status,200);
- const status=await new Promise((resolve,reject)=>https.get({hostname:'127.0.0.1',port,path:prefix,servername:material.domain,headers:{Host:material.domain+':'+port},ca:material.cert,agent:false},res=>{res.resume();res.on('end',()=>resolve(res.statusCode));}).on('error',reject));assert.equal(status,404);
- const replay=await fetch(origin+controllerPath,{method:'POST',headers:{authorization:'Bearer '+target.token,'content-type':'application/json'},body:JSON.stringify({action:'inspect'})});assert.equal(replay.status,404);
+ await assert.rejects(new Promise((resolve,reject)=>https.get({hostname:'127.0.0.1',port,path:prefix,servername:material.domain,headers:{Host:material.domain+':'+port},ca:material.cert,agent:false},res=>{res.resume();res.on('end',()=>resolve(res.statusCode));}).on('error',reject)),{code:'ECONNRESET'});
+ await assert.rejects(fetch(origin+controllerPath,{method:'POST',headers:{authorization:'Bearer '+target.token,'content-type':'application/json'},body:JSON.stringify({action:'inspect'})}),{name:'TypeError'});
 });
 
 test('没有可用TLS证书的HTTP管理不能伪造总控HTTPS邀请',async t=>{

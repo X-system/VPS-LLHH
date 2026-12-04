@@ -25,11 +25,11 @@ test('已有域名证书时仅为配对提供HTTPS，同端口HTTP管理仍可�
  const policy=await relay.app.pairing.action({action:'transport'});assert.equal(policy.needsConfirmation,false);assert.match(policy.endpoint.url,/https:\/\/relay.example.com:/);
  const invitation=await relay.app.pairing.action({action:'invite'});await exit.app.pairing.action({action:'connect',key:invitation.key});assert.ok(relay.app.pairing.view().pending);
  const prefix='/'+relay.app.store.get('entrance').value+'/';assert.equal((await fetch(relay.origin+prefix+'api/meta')).status,200);
- const result=await new Promise((resolve,reject)=>{https.get({hostname:'127.0.0.1',port:relay.p,path:prefix+'api/meta',servername:relay.material.domain,headers:{Host:relay.material.domain+':'+relay.p},ca:relay.material.cert,agent:false},res=>{res.resume();res.on('end',()=>resolve(res.statusCode));}).on('error',reject);});assert.equal(result,404);
+ await assert.rejects(new Promise((resolve,reject)=>{https.get({hostname:'127.0.0.1',port:relay.p,path:prefix+'api/meta',servername:relay.material.domain,headers:{Host:relay.material.domain+':'+relay.p},ca:relay.material.cert,agent:false},res=>{res.resume();res.on('end',()=>resolve(res.statusCode));}).on('error',reject);}),{code:'ECONNRESET'});
  assert.deepEqual(relay.app.store.get('settings'),before);assert.equal(relay.driver.calls.filter(c=>['panel-configure','configure-relay','configure-network'].includes(c.action)).length,0);
 });
 test('HTTPS生成的密钥不能在HTTP重放，新增TLS能力也不开放明文管理入口',async t=>{
  const relay=await node(t,'relay',{mainTls:true}),invitation=await relay.app.pairing.action({action:'invite'}),target=decodeInvite(invitation.key);
- const response=await fetch('http://127.0.0.1:'+relay.p+pairingPath,{method:'POST',headers:{authorization:'Bearer '+target.token,'content-type':'application/json'},body:JSON.stringify({action:'request'})});assert.equal(response.status,404);
- assert.equal((await fetch('http://127.0.0.1:'+relay.p+'/'+relay.app.store.get('entrance').value+'/api/meta')).status,404);
+ await assert.rejects(fetch('http://127.0.0.1:'+relay.p+pairingPath,{method:'POST',headers:{authorization:'Bearer '+target.token,'content-type':'application/json'},body:JSON.stringify({action:'request'})}),{name:'TypeError'});
+ await assert.rejects(fetch('http://127.0.0.1:'+relay.p+'/'+relay.app.store.get('entrance').value+'/api/meta'),{name:'TypeError'});
 });

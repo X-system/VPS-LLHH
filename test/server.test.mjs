@@ -31,21 +31,19 @@ test('密码允许短密码、Unicode、空格及超过256字符，仅拒绝空�
  const change=(currentPassword,password)=>f.request('api/account',{method:'POST',headers:{'Content-Type':'application/json',Cookie:cookie,'X-CSRF-Token':csrf},body:JSON.stringify({currentPassword,username:'owner',password})});const longPassword=' 空格密码🙂 '.repeat(80);assert.equal((await change('1',longPassword)).status,200);response=await login(longPassword);assert.equal(response.status,200);cookie=response.headers.get('set-cookie').split(';')[0];csrf=(await response.json()).csrf;assert.equal((await change(longPassword,'2')).status,200);assert.equal((await login('2')).status,200);
 });
 
-test('裸端口、猜测入口、旧入口404且不跳转；静态资源也受入口限制',async t=>{
+test('裸端口、猜测入口、旧入口直接断开且不跳转；静态资源也受入口限制',async t=>{
   const f=await fixture(t);
   for(const path of ['/','/login','/api/meta','/app.js','/ui-style.css','/ui-kit.mjs','/ui-help.mjs','/ui-pages.mjs','/ui-config.mjs','/wrong/']){
-    const response=await fetch(f.origin+path,{redirect:'manual'});
-    assert.equal(response.status,404);assert.equal(response.headers.get('location'),null);
-    assert.ok(!(await response.text()).includes(f.app.store.get('entrance').value));
+    await assert.rejects(fetch(f.origin+path,{redirect:'manual'}),{name:'TypeError'});
   }
   assert.equal((await f.request('')).status,200);
   assert.equal((await f.request('app.js')).status,200);
   assert.equal(Object.hasOwn(await(await f.request('api/meta')).json(),'username'),false);
   for(const asset of ['ui-style.css','ui-kit.mjs','ui-help.mjs','ui-pages.mjs','ui-config.mjs','ui-mobile.mjs','ui-mobile.css','ui-monitor.mjs','ui-monitor.css','ui-feedback.css','ui-feedback.mjs','ui-health.mjs','ui-health.css'])assert.equal((await f.request(asset)).status,200);
-  assert.equal((await f.request('%2e%2e/secrets')).status,404);
+  await assert.rejects(f.request('%2e%2e/secrets'),{name:'TypeError'});
   await f.login();
   f.app.store.rotateEntrance();
-  assert.equal((await f.auth('api/settings')).status,404);
+  await assert.rejects(f.auth('api/settings'),{name:'TypeError'});
   assert.equal(f.app.store.db.prepare('SELECT COUNT(*) AS n FROM sessions').get().n,0);
   const rows=f.app.store.db.prepare('SELECT * FROM audit').all();
   assert.ok(!JSON.stringify(rows).includes(f.app.store.get('entrance').value));
@@ -97,7 +95,7 @@ test('域名与明确配置的IP均可访问，但不放开任意Host或跨地�
  assert.equal((await request(ip,'api/settings',options)).status,200);
  assert.equal((await request(domain,'api/settings',options)).status,403);
  assert.equal((await request(ip,'api/settings',{...options,headers:{...options.headers,Host:'evil.invalid:18443','X-Forwarded-Host':new URL(ip).host}})).status,421);
- assert.equal((await fetch(f.origin+'/',{headers:{Host:new URL(ip).host}})).status,404);
+ await assert.rejects(fetch(f.origin+'/',{headers:{Host:new URL(ip).host}}),{name:'TypeError'});
 });
 test('本机公网IP变更立即允许新地址和实际监听端口，拒绝旧地址、内网、伪造Host和跨地址Origin',async t=>{
  let addresses=[{family:'IPv4',internal:false,address:'11.0.0.2'},{family:'IPv4',internal:false,address:'10.0.0.1'}];
@@ -210,7 +208,7 @@ test('TCP加速管理需要登录与CSRF，三选一校验，不接收任意命�
  assert.deepEqual(calls.filter(v=>v.action==='tcp-acceleration-set').map(v=>v.data.mode),['off','bbr','bbrx']);
 });
 
-test('立即更换入口需登录与确认，生成随机新入口并注销旧会话',async t=>{const f=await fixture(t);assert.equal((await f.request('api/entrance/rotate',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"confirmed":true}'})).status,401);await f.login();const before=f.app.store.get('entrance').value;assert.equal((await f.auth('api/entrance/rotate',{method:'POST',data:{confirmed:false}})).status,409);assert.equal(f.app.store.get('entrance').value,before);const response=await f.auth('api/entrance/rotate',{method:'POST',data:{confirmed:true}});assert.equal(response.status,200);const result=await response.json(),after=f.app.store.get('entrance').value;assert.notEqual(after,before);assert.equal(after.length,20);assert.ok(result.url.endsWith('/'+after+'/'));assert.equal(f.app.store.db.prepare('SELECT COUNT(*)AS n FROM sessions').get().n,0);assert.equal((await f.request('api/meta')).status,404);});
+test('立即更换入口需登录与确认，生成随机新入口并注销旧会话',async t=>{const f=await fixture(t);assert.equal((await f.request('api/entrance/rotate',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"confirmed":true}'})).status,401);await f.login();const before=f.app.store.get('entrance').value;assert.equal((await f.auth('api/entrance/rotate',{method:'POST',data:{confirmed:false}})).status,409);assert.equal(f.app.store.get('entrance').value,before);const response=await f.auth('api/entrance/rotate',{method:'POST',data:{confirmed:true}});assert.equal(response.status,200);const result=await response.json(),after=f.app.store.get('entrance').value;assert.notEqual(after,before);assert.equal(after.length,20);assert.ok(result.url.endsWith('/'+after+'/'));assert.equal(f.app.store.db.prepare('SELECT COUNT(*)AS n FROM sessions').get().n,0);await assert.rejects(f.request('api/meta'),{name:'TypeError'});});
 
 
 test('紧急更新由后端锁定，重登录和管理器断线不能绕过；更新入口和日志仍可用',async t=>{

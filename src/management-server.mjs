@@ -3,11 +3,21 @@ import http from'node:http';
 import https from'node:https';
 import{createSecureContext}from'node:tls';
 
+export function hardenHttpServer(server,handler){
+ server.on('clientError',(_error,socket)=>socket.destroy());
+ server.on('upgrade',(_request,socket)=>socket.destroy());
+ server.on('connect',(_request,socket)=>socket.destroy());
+ // Let admission decide before Node can emit an automatic 100 or 417 response.
+ server.on('checkContinue',handler);server.on('checkExpectation',handler);
+ return server;
+}
+
 // One existing port, with separate HTTP management and HTTPS machine channels.
 // No listener, firewall rule, saved origin or proxy configuration is replaced.
 export function createManagementServer({tls,handler}){
  const contexts=new Map(),primaryContext=tls?createSecureContext(tls):undefined;let fallback=primaryContext;
  const plain=http.createServer(handler),secure=https.createServer({...tls,SNICallback:(name,callback)=>callback(null,contexts.get(name.toLowerCase())||primaryContext||fallback)},handler);
+ hardenHttpServer(plain,handler);hardenHttpServer(secure,handler);
  const sockets=new Set();
  const server=net.createServer(socket=>{
   sockets.add(socket);socket.once('close',()=>sockets.delete(socket));socket.on('error',()=>{});

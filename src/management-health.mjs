@@ -6,8 +6,8 @@ import tls from'node:tls';
 import{readFile}from'node:fs/promises';
 import{DatabaseSync}from'node:sqlite';
 
-// Startup can be slow on small machines. Reuse the verified TLS connection and
-// bound the whole check, rather than repeatedly forcing a two-second handshake.
+// Check the private route again after the intentionally closed public request,
+// so a crashed service cannot be mistaken for successful entrance protection.
 export async function probeManagement({origin,port,ca,entrance,httpFallback=false,attempts=15,requestTimeout=15000,totalTimeout=180000,retryDelay=1000}={}){
  const target=new URL(origin);
  const plain=httpFallback&&target.protocol==='http:'&&isIP(target.hostname)===4;
@@ -33,7 +33,8 @@ export async function probeManagement({origin,port,ca,entrance,httpFallback=fals
    try{
     const response=await request(`/${entrance}/api/meta`),value=response.status===200?JSON.parse(response.body):null;
     if(typeof value?.serverName==='string'&&value.serverName.trim()&&['relay','exit','controller'].includes(value.role)&&performance.now()<deadline){
-     const root=await request('/');if(root.status===404&&performance.now()<=deadline)return true;
+     let silent=false;try{await request('/');}catch(error){silent=error.code==='ECONNRESET';}
+     if(silent){const ready=await request(`/${entrance}/api/meta`),meta=ready.status===200?JSON.parse(ready.body):null;if(typeof meta?.serverName==='string'&&meta.serverName.trim()&&['relay','exit','controller'].includes(meta.role)&&performance.now()<=deadline)return true;}
     }
    }catch{}
    const remaining=deadline-performance.now();if(attempt+1<attempts&&remaining>0)await new Promise(resolve=>setTimeout(resolve,Math.min(retryDelay,remaining)));
