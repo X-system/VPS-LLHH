@@ -18,7 +18,7 @@ export function createManagementServer({tls,handler}){
   });
  });
  for(const key of ['requestTimeout','headersTimeout','keepAliveTimeout'])Object.defineProperty(server,key,{get:()=>plain[key],set:value=>{plain[key]=secure[key]=value;}});
- server.addPairingCertificate=({domain,cert,key,ip})=>{const context=createSecureContext({cert,key});if(domain)contexts.set(domain.toLowerCase(),context);if(ip||!fallback){fallback=context;secure.setSecureContext({cert,key});}};
+ server.addPairingCertificate=({domain,cert,key,ip})=>{const context=createSecureContext({cert,key});if(domain)contexts.set(domain.toLowerCase(),context);if(ip)contexts.set(ip.toLowerCase(),context);if(ip||!fallback){fallback=context;secure.setSecureContext({cert,key});}};
  server.closeIdleConnections=()=>{plain.closeIdleConnections();secure.closeIdleConnections();};
  server.closeAllConnections=()=>{for(const socket of sockets)socket.destroy();};
  const close=server.close.bind(server);server.close=callback=>{const result=close(callback);server.closeIdleConnections();return result;};
