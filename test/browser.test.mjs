@@ -103,7 +103,7 @@ test('出口端网页：配对多台中转、证书进度不清空表单、告�
  assert.equal(await page.getByRole('button',{name:'切换为中转机',exact:true}).count(),0);await page.screenshot({path:'test-results/exit-overview.png',fullPage:true});
  await page.getByRole('button',{name:'域名与证书',exact:true}).click();await page.locator('#certificate-form').waitFor();
  await page.locator('#certificate-form input[name=email]').fill('unsaved@example.test');
- await page.getByRole('button',{name:'立即签发／续签',exact:true}).click();await page.locator('#certificate-feedback').getByText(/正在申请证书/).waitFor();
+ await page.getByRole('button',{name:'立即签发／续签',exact:true}).click();await page.getByText('正在签发',{exact:true}).waitFor();
  await page.locator('#certificate-feedback').getByText(/测试签发成功/).waitFor({timeout:15000});
  assert.equal(await page.locator('#certificate-form input[name=email]').inputValue(),'unsaved@example.test','进度更新不得清空尚未保存的表单');
  assert.equal(await page.getByRole('button',{name:'立即签发／续签',exact:true}).isEnabled(),true);
@@ -169,6 +169,6 @@ test('局部更新保留页面、表格行、搜索焦点和滚动；教程可�
  await page.getByRole('button',{name:'域名与证书',exact:true}).click();await page.getByText('已有有效证书',{exact:true}).waitFor();assert.match(await page.getByText('已有有效证书',{exact:true}).getAttribute('class'),/good/);
  assert.equal(await page.locator('.certificate-editor').getAttribute('open'),null);await page.locator('.certificate-editor>summary').click();await page.locator('#certificate-form [name=email]').fill('unsaved@example.test');await page.getByRole('button',{name:'更新数据',exact:true}).click();assert.equal(await page.locator('#certificate-form [name=email]').inputValue(),'unsaved@example.test');
  await page.locator('[data-help=token]').hover();await page.locator('.help-popover').getByText(/Cloudflare API/).waitFor();await page.locator('[data-help=token]').click();await page.locator('dialog.guide-dialog').waitFor();assert.equal(await page.locator('dialog.guide-dialog a[href="https://dash.cloudflare.com/profile/api-tokens"]').count(),1);await page.getByRole('button',{name:'我知道了',exact:true}).click();assert.equal(await page.locator('#certificate-form [name=email]').inputValue(),'unsaved@example.test');
- certificateExpired=true;await page.getByRole('button',{name:'更新数据',exact:true}).click();await page.getByText('证书已过期',{exact:true}).waitFor();assert.match(await page.getByText('证书已过期',{exact:true}).getAttribute('class'),/bad/);await page.locator('#certificate-feedback').getByText(/证书已过期/).waitFor();
+ certificateExpired=true;await page.getByRole('button',{name:'更新数据',exact:true}).click();await page.getByText('证书已过期',{exact:true}).waitFor();assert.match(await page.getByText('证书已过期',{exact:true}).getAttribute('class'),/bad/);assert.equal(await page.getByText('证书已过期',{exact:true}).getAttribute('role'),'status');
  assert.deepEqual(errors,[]);
 });

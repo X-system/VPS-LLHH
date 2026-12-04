@@ -9,11 +9,11 @@ import {setupDriver} from './setup-fixture.mjs';
 
 test('线路原布局新增端口重置：随机不生效、确认时显示同步、订阅更新，失败保留原端口，手机不越界', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'llhh-port-ui-')), driver = setupDriver();
-  let candidate = 23455, actual = 18002, fail = false;
+  let candidate = 23455, actual = 18002, fail = false, delay=500;
   const request = async (action, data) => {
     if (action === 'line-port-plan') return {port: ++candidate};
     if (action === 'line-port-change') {
-      if (data.phase === 'commit') {await new Promise(r => setTimeout(r, 500));if (fail) throw new Error('模拟失败');actual = data.port;}
+      if (data.phase === 'commit') {await new Promise(r => setTimeout(r, delay));if (fail) throw new Error('模拟失败');actual = data.port;}
       if (data.phase === 'abort') actual = data.oldPort;
       return {id: data.id, state: {prepare: 'prepared', commit: 'committed', abort: 'aborted', finalize: 'finalized'}[data.phase]};
     }
@@ -42,5 +42,7 @@ test('线路原布局新增端口重置：随机不生效、确认时显示同�
   await row.locator('[data-port-reset]').click();await page.getByRole('button', {name: '确认修改', exact: true}).click();
   await page.locator('dialog [data-status]').filter({hasText: '同步失败，已保留原端口'}).waitFor();assert.equal(actual, 23457);assert.equal(JSON.parse(app.store.unseal(app.store.get('relay-config'))).ports.vmess.direct, 23457);
   await page.getByRole('button',{name:'再次随机',exact:true}).click();fail=false;await page.getByRole('button',{name:'确认修改',exact:true}).click();await page.locator('dialog [data-status]').filter({hasText:'同步完成'}).waitFor();assert.equal(actual,23459);await page.locator('dialog [data-close]').last().click();await page.reload();await page.locator('.sidebar [data-page=services]').click();await page.locator('[data-line-id="vmess.direct"] small').filter({hasText:'23459'}).waitFor();
+  delay=3000;await page.locator('[data-line-id="vmess.direct"] [data-port-reset]').click();await page.getByRole('button',{name:'确认修改',exact:true}).click();await page.locator('dialog [data-status]').filter({hasText:'同步配置中'}).waitFor();assert.equal(await page.locator('dialog .panel-dialog-header [data-close]').isEnabled(),true);await page.locator('dialog .panel-dialog-header [data-close]').click();await page.locator('dialog[open]').waitFor({state:'detached'});await new Promise(r=>setTimeout(r,3500));assert.equal(actual,23460);assert.equal(JSON.parse(app.store.unseal(app.store.get('relay-config'))).ports.vmess.direct,23460);
+  await page.route('**/api/services/port',async route=>{if(route.request().method()==='POST')await new Promise(r=>setTimeout(r,1500));await route.continue();});await page.locator('[data-line-id="vmess.direct"] [data-port-reset]').click();await page.locator('dialog [data-port]').filter({hasText:'正在查找'}).waitFor();await page.keyboard.press('Escape');await page.locator('dialog[open]').waitFor({state:'detached'});await page.waitForTimeout(1800);
   assert.deepEqual(errors, []);
 });

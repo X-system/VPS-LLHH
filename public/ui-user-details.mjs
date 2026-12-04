@@ -3,13 +3,13 @@ import{esc,bytes,rate}from'./ui-kit.mjs';
 import{lastOnline}from'./presence.mjs';
 import{frameDialog,pinUserEditorActions}from'./ui-dialog.mjs';
 
-const lineStatus=line=>line.state==='available'?'正常':line.state==='configuring'?'正在配置中':line.reason==='尚未开通'?'未开通':line.reason==='线路未启动'||line.reason==='已停止服务'?'已停止':line.state==='unavailable'?'当前不可用':'正在确认';
+const lineStatus=line=>line.state==='available'?'正常':line.state==='stopped'?'未启用':line.state==='configuring'?'正在配置中':line.reason==='尚未开通'?'未开通':line.reason==='线路未启动'||line.reason==='已停止服务'?'已停止':line.state==='unavailable'?'当前不可用':'正在确认';
 const lineDetail=line=>line.reason==='尚未开通'||line.reason===lineStatus(line)?'':line.reason||'';
 const clock=value=>{if(!value)return'';const date=new Date(value);return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);};
 export async function openUserDetails(user,ctx,options={}){
  const loaded=user?await ctx.api('users/'+user.id):{lines:(await ctx.api('line-catalog')).lines},current=loaded.user||user;
  const ordered=['hy2.direct','vmess.direct','hy2.att','vmess.att'].map(id=>loaded.lines.find(line=>line.id===id)).filter(Boolean);
- const initial=ordered.find(line=>line.state==='available')||ordered.find(line=>line.state==='unknown')||ordered.find(line=>line.reason!=='尚未开通')||ordered.find(line=>line.id==='hy2.direct');
+ const initial=ordered.find(line=>line.state==='available')||ordered.find(line=>line.state==='configuring')||ordered.find(line=>line.state==='unknown');
  const selected=new Set(current?.lines||(current?loaded.lines.filter(line=>current.protocols.includes(line.protocol)&&current.exits.includes(line.exit)).map(line=>line.id):initial?[initial.id]:[]));
  const dialog=document.createElement('dialog');dialog.className='user-details-dialog user-editor'+(options.firstUser?' first-user-dialog':'');
  const stats=current?`<section class="editor-usage" aria-label="流量用量">
@@ -23,7 +23,7 @@ export async function openUserDetails(user,ctx,options={}){
  const lines=loaded.lines.map(line=>`<label class="user-line-choice">
    <input type="checkbox" name="line" value="${esc(line.id)}" ${selected.has(line.id)?'checked':''}>
    <span class="editor-line-name"><strong>${esc(line.name)}</strong>
-    <span data-line-status="${esc(line.id)}" class="badge ${line.state==='available'?'good':line.state==='unavailable'?'neutral':'warn'}">${lineStatus(line)}</span>
+    <span data-line-status="${esc(line.id)}" class="badge ${line.state==='available'?'good':['unavailable','stopped'].includes(line.state)?'neutral':'warn'}">${lineStatus(line)}</span>
     <small data-line-detail="${esc(line.id)}" ${lineDetail(line)?'':'hidden'}>${esc(lineDetail(line))}</small>
    </span></label>`).join('');
  dialog.innerHTML=`<div class="dialog-heading"><h2>${current?'编辑用户':options.firstUser?'创建第一个用户':'添加用户'}</h2>
@@ -46,7 +46,7 @@ export async function openUserDetails(user,ctx,options={}){
   </form>`;
  frameDialog(dialog,{dismissible:!options.firstUser});pinUserEditorActions(dialog);
  document.body.append(dialog);dialog.showModal();let refreshing=false;
- const refreshLines=async()=>{if(!dialog.isConnected){clearInterval(refreshTimer);return;}if(refreshing)return;refreshing=true;try{const latest=await ctx.api('line-catalog');if(!dialog.isConnected)return;loaded.lines=latest.lines;for(const line of latest.lines){const status=dialog.querySelector('[data-line-status="'+line.id+'"]'),detail=dialog.querySelector('[data-line-detail="'+line.id+'"]');if(status){status.textContent=lineStatus(line);status.className='badge '+(line.state==='available'?'good':line.state==='unavailable'?'neutral':'warn');}if(detail){detail.textContent=lineDetail(line);detail.hidden=!detail.textContent;}}}catch{}finally{refreshing=false;}};
+ const refreshLines=async()=>{if(!dialog.isConnected){clearInterval(refreshTimer);return;}if(refreshing)return;refreshing=true;try{const latest=await ctx.api('line-catalog');if(!dialog.isConnected)return;loaded.lines=latest.lines;for(const line of latest.lines){const status=dialog.querySelector('[data-line-status="'+line.id+'"]'),detail=dialog.querySelector('[data-line-detail="'+line.id+'"]');if(status){status.textContent=lineStatus(line);status.className='badge '+(line.state==='available'?'good':['unavailable','stopped'].includes(line.state)?'neutral':'warn');}if(detail){detail.textContent=lineDetail(line);detail.hidden=!detail.textContent;}}}catch{}finally{refreshing=false;}};
  const refreshTimer=setInterval(refreshLines,2000);const close=()=>{clearInterval(refreshTimer);dialog.close();dialog.remove();};
  dialog.querySelectorAll('[data-close]').forEach(button=>button.onclick=()=>{close();options.onCancel?.();});dialog.oncancel=event=>{if(options.firstUser){event.preventDefault();return;}clearInterval(refreshTimer);dialog.remove();options.onCancel?.();};
  const controller=dialog.querySelector('[data-controller]');if(controller)controller.onclick=async()=>{controller.disabled=true;try{await options.onController();close();}catch(e){actionFeedback(controller,e.message,{kind:'error'});controller.disabled=false;}};

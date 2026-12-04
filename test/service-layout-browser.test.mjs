@@ -28,7 +28,7 @@ test('中转和出口：字段不遮挡、单选项不拆字、加速提示正�
    }
    await page.setViewportSize({width:1440,height:1000});await page.locator('[data-setting="Bark手机提醒"] > summary').click();
    await page.route('**/api/bark/test',async route=>{await new Promise(r=>setTimeout(r,700));await route.fulfill({contentType:'application/json',body:'{"accepted":true}'});});
-   const button=page.locator('[data-bark-test]');await button.click();await page.locator('[data-bark-test][data-busy]').waitFor();assert.equal(await page.getByText('正在处理，请稍候…',{exact:true}).count(),0);await page.locator('#simple-bark .actions .action-feedback').filter({hasText:'测试通知已提交'}).waitFor();assert.equal(await button.isEnabled(),true);assert.equal(await page.locator('#task-status').count(),0);assert.equal(await page.locator('#toast:visible').count(),0);
+   const button=page.locator('[data-bark-test]');await button.click();await page.locator('[data-bark-test][data-busy]').waitFor();assert.equal(await page.getByText('正在处理，请稍候…',{exact:true}).count(),0);await page.locator('.action-feedback').filter({hasText:'测试通知已提交'}).last().waitFor();assert.equal(await button.isEnabled(),true);assert.equal(await page.locator('#task-status').count(),0);assert.equal(await page.locator('#toast:visible').count(),0);
    await page.screenshot({animations:'disabled',path:'test-results/'+role+'-bark-feedback.png'});
    if(role==='exit'){
     await page.locator('[data-setting="连接中转端"] summary').click();

@@ -27,7 +27,7 @@ function driverFixture(f, {running = true, guard = async () => {}} = {}) {
   const driver = createLinePortDriver({directory: f.directory, coreDirectory: f.directory, state: async () => current, save: async next => {current = next;}, atomicWrite,
     unitFor: stream => {if (!['vmess.direct', 'hy2.direct'].includes(stream)) throw new Error('bad stream');return 'vps-panel-' + stream.replace('.', '-') + '.service';},
     call: async (_binary, args) => {calls.push(args);if (args[0] === 'stop') active = false;if (args[0] === 'start') active = true;},
-    runner: async () => ({}), firewall: {allowPort: async () => {}, removeOwned: async () => {}}, guard,
+    runner: async (_binary,args) => {const staged=args[args.indexOf('-config')+1];assert.ok(staged.endsWith('.json'),'真实Xray按扩展名选择配置格式');assert.equal(JSON.parse(readFileSync(staged)).inbounds[0].protocol,'vmess');return {};}, firewall: {allowPort: async () => {}, removeOwned: async () => {}}, guard,
     inspect: async () => ({panelPort: 18443, panelPorts: [18443, 18445]}), status: async () => ({active}), validate: v => v, bind: async () => {}});
   return {driver, calls, current: () => current, active: () => active};
 }

@@ -49,6 +49,7 @@ export function createControllerModel(store){
  function usage(id){const day=usageDay(now()),month=period(now()),today=db.prepare('SELECT up,down,online_ms FROM cc_days WHERE user_id=? AND day=?').get(id,day)||{up:0,down:0,online_ms:0},monthly=db.prepare('SELECT COALESCE(SUM(up),0) up,COALESCE(SUM(down),0) down FROM cc_days WHERE user_id=? AND substr(day,1,7)=?').get(id,month);return{today:{up:today.up,down:today.down,onlineMs:today.online_ms},month:{...monthly,period:month}};}
  function presence(id){const rows=db.prepare('SELECT p.*,n.contact,n.removed FROM cc_presence p JOIN cc_nodes n ON n.id=p.node_id WHERE user_id=?').all(id),fresh=rows.filter(x=>x.removed===null&&x.contact!==null&&now()>=x.at&&now()-x.at<15000&&now()-x.contact<20000),lastSeen=Math.max(store.db.prepare('SELECT at FROM cc_last_seen WHERE user_id=?').get(id)?.at||0,...rows.map(x=>x.last_seen||0))||null;return{online:fresh.some(x=>x.online===1),lastOnline:lastSeen,speedUp:fresh.reduce((s,x)=>s+x.up,0),speedDown:fresh.reduce((s,x)=>s+x.down,0)};}
  function grants(id){return db.prepare('SELECT node_id nodeId,stream FROM cc_grants WHERE user_id=? AND enabled=1 ORDER BY node_id,stream').all(id);}
+ function assignedNodes(id){return db.prepare('SELECT DISTINCT node_id FROM cc_grants WHERE user_id=?').all(id).map(row=>row.node_id);}
  function users(){return db.prepare('SELECT id,name,enabled,quota,expires,created FROM cc_users WHERE deleted IS NULL ORDER BY created DESC,id').all().map(row=>({...row,enabled:!!row.enabled,grants:grants(row.id),usage:usage(row.id),...presence(row.id)}));}
  function checkedUser(input){
   if(!input||Object.keys(input).some(k=>!['name','enabled','quota','expires','grants'].includes(k)))throw new HttpError(400,'用户设置格式不正确');
@@ -61,7 +62,7 @@ export function createControllerModel(store){
  function saveUser(input,id){const next=checkedUser(input);return store.transaction(()=>{
   const old=id?account(id):null,idValue=id||randomUUID();
   if(db.prepare('SELECT id FROM cc_users WHERE name=? AND id<>?').get(next.name,idValue))throw new HttpError(409,'用户名称已存在');
-  const touched=new Set([...grants(idValue).map(g=>g.nodeId),...next.grants.map(g=>g.nodeId)]);
+  const touched=new Set([...assignedNodes(idValue),...next.grants.map(g=>g.nodeId)]);
   if(old)db.prepare('UPDATE cc_users SET name=?,enabled=?,quota=?,expires=? WHERE id=?').run(next.name,Number(next.enabled),next.quota,next.expires,idValue);
   else db.prepare('INSERT INTO cc_users VALUES(?,?,?,?,?,?,?,?,?)').run(idValue,next.name,Number(next.enabled),next.quota,next.expires,store.seal(JSON.stringify({vmess:randomUUID(),hy2:token()})),digest(token()),null,now());
   db.prepare('UPDATE cc_grants SET enabled=0 WHERE user_id=?').run(idValue);
@@ -69,9 +70,9 @@ export function createControllerModel(store){
   for(const n of touched)db.prepare('UPDATE cc_nodes SET revision=revision+1 WHERE id=?').run(n);
   store.audit(old?'总控修改用户':'总控创建用户',{id:idValue});return users().find(x=>x.id===idValue);
  });}
- function deleteUser(id){return store.transaction(()=>{account(id);for(const g of grants(id))db.prepare('UPDATE cc_nodes SET revision=revision+1 WHERE id=?').run(g.nodeId);db.prepare('UPDATE cc_users SET enabled=0,deleted=?,subscription=?,name=? WHERE id=?').run(now(),digest(token()),'deleted-'+id,id);db.prepare('UPDATE cc_grants SET enabled=0 WHERE user_id=?').run(id);store.audit('总控删除用户',{id});return{ok:true};});}
+ function deleteUser(id){return store.transaction(()=>{account(id);for(const nodeId of assignedNodes(id))db.prepare('UPDATE cc_nodes SET revision=revision+1 WHERE id=?').run(nodeId);db.prepare('UPDATE cc_users SET enabled=0,deleted=?,subscription=?,name=? WHERE id=?').run(now(),digest(token()),'deleted-'+id,id);db.prepare('UPDATE cc_grants SET enabled=0 WHERE user_id=?').run(id);store.audit('总控删除用户',{id});return{ok:true};});}
  function deletedUsage(){return db.prepare('SELECT COALESCE(SUM(d.up),0) up,COALESCE(SUM(d.down),0) down FROM cc_days d JOIN cc_users u ON u.id=d.user_id WHERE u.deleted IS NOT NULL AND substr(d.day,1,7)=?').get(period(now()));}
- function refreshQuotas(){for(const u of db.prepare('SELECT id,quota FROM cc_users WHERE enabled=1 AND deleted IS NULL AND quota IS NOT NULL').all()){const used=usage(u.id).month,blocked=used.up+used.down>=u.quota,key='cc-quota-'+u.id;if(store.get(key)!==blocked){store.set(key,blocked);for(const n of new Set(grants(u.id).map(g=>g.nodeId)))db.prepare('UPDATE cc_nodes SET revision=revision+1 WHERE id=?').run(n);}}}
+ function refreshQuotas(){for(const u of db.prepare('SELECT id,quota FROM cc_users WHERE enabled=1 AND deleted IS NULL AND quota IS NOT NULL').all()){const used=usage(u.id).month,blocked=used.up+used.down>=u.quota,key='cc-quota-'+u.id;if(store.get(key)!==blocked){store.set(key,blocked);for(const n of assignedNodes(u.id))db.prepare('UPDATE cc_nodes SET revision=revision+1 WHERE id=?').run(n);}}}
  function command(id){refreshQuotas();const n=node(id);return{controllerId:store.get('identity'),nodeId:id,revision:n.revision,offlinePolicy:'keep-last',users:db.prepare('SELECT DISTINCT u.* FROM cc_users u JOIN cc_grants g ON g.user_id=u.id WHERE g.node_id=? ORDER BY u.id').all(id).map(u=>{const current=usage(u.id).month;return{id:u.id,name:u.name,enabled:n.removed===null&&!u.deleted&&!!u.enabled&&(u.quota===null||current.up+current.down<u.quota),expires:u.expires,credentials:JSON.parse(store.unseal(u.credentials)),lines:u.deleted?[]:grants(u.id).filter(g=>g.nodeId===id).map(g=>g.stream)};})};}
  function portChange(id,bearer,input){
   const n=node(id);if(n.removed!==null||typeof bearer!=='string'||digest(bearer)!==n.report_hash)throw new HttpError(401,'服务器上报验证失败');

@@ -31,7 +31,7 @@ button+.action-feedback{margin-left:10px}.actions>.action-feedback,.settings-act
 
 /* Button progress is overlaid on its reserved footprint; feedback never joins layout. */
 button[data-busy],button[aria-busy=true]{position:relative;color:transparent!important;cursor:progress;pointer-events:none;opacity:.9}
-button[data-busy]>* ,button[aria-busy=true]>*{visibility:hidden}
+button[data-busy]>* ,button[aria-busy=true]>*{opacity:0}
 button[data-busy] .ui-icon{display:inline-block;visibility:hidden}
 button[data-busy]::before,button[aria-busy=true]::before{display:none!important}
 button[data-busy]::after,button[aria-busy=true]::after{content:"";position:absolute;display:block;box-sizing:border-box;left:50%;top:50%;width:17px;height:17px;margin:-8.5px 0 0 -8.5px;border:2px solid var(--button-spinner,#3276ed);border-right-color:transparent;border-radius:50%;animation:button-spin .75s linear infinite}

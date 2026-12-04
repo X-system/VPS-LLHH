@@ -35,13 +35,14 @@ export async function renderOnboarding(root,ctx){
 
  const pendingButtons=[...body.querySelectorAll('form button[type=submit],[data-next],[data-finish]')].filter(button=>!button.disabled);pendingButtons.forEach(button=>button.disabled=true);
  const showError=e=>{error.hidden=false;error.textContent=e.message||String(e);};
+ let submitting=false;
  const submit=async input=>{
-  const controls=[...body.querySelectorAll('button')];controls.forEach(button=>button.disabled=true);error.hidden=true;
+  if(submitting)return;submitting=true;const controls=[...body.querySelectorAll('button')].map(button=>({button,disabled:button.disabled}));controls.forEach(({button})=>button.disabled=true);error.hidden=true;
   try{const result=await ctx.api('onboarding',{method:'POST',data:{step:data.step,...input}});if(result.csrf)ctx.state.csrf=result.csrf;Object.assign(ctx.state.meta,result.meta);if(root.isConnected)await renderOnboarding(root,ctx);}
   catch(e){
    if(e.network)try{const session=await ctx.api('session');ctx.state.csrf=session.csrf;Object.assign(ctx.state.meta,session);const current=await ctx.api('onboarding');if(!current.active||current.step!==data.step||current.job?.state==='running'||data.step==='certificate'&&current.draft?.domain){Object.assign(ctx.state.meta,current.meta);await renderOnboarding(root,ctx);return;}}catch{}
-   showError(e);controls.forEach(button=>button.disabled=false);
-  }
+   showError(e);
+  }finally{submitting=false;for(const {button,disabled}of controls)if(button.isConnected)button.disabled=disabled;}
  };
  const form=body.querySelector('form');if(form)form.onsubmit=event=>{
   event.preventDefault();const values=Object.fromEntries(new FormData(form));
@@ -55,8 +56,8 @@ export async function renderOnboarding(root,ctx){
  const advance=body.querySelector('[data-next]');if(advance)advance.onclick=()=>submit({});
  const holder=body.querySelector('[data-pairing]');if(holder){await pairingControls(holder,ctx,{onBound:async()=>{if(!body.isConnected)return;if(data.role==='relay'){const choice=body.querySelector('[name=useAtt][value=yes]');if(choice)choice.checked=true;await submit({useAtt:true});}else await submit({});}});body.querySelectorAll('[name=useAtt]').forEach(input=>input.onchange=()=>{holder.hidden=form.elements.useAtt.value!=='yes';});}
  if(data.step==='certificate'&&draft.domain){
-  const status=body.querySelector('.certificate-job-state'),originalSubmit=form.onsubmit;let busy=false;form.addEventListener('input',()=>{if(form.noValidate){form.noValidate=false;form.onsubmit=originalSubmit;delete status.dataset.success;status.textContent='配置已修改，请重新检查并申请证书。';body.querySelector('button[type=submit]').textContent='检查并申请证书';}});
-  const tick=async()=>{if(!body.isConnected){clearInterval(timer);return;}if(busy)return;busy=true;try{const cert=await ctx.api('certificate');status.textContent=cert.job?'正在申请证书，验证域名可能需要几分钟…':cert.ok===false?'申请未完成，请检查上面的域名、令牌和邮箱后重试。':'正在检查证书结果…';if(cert.certificateStaging===false&&cert.certificateDomain===draft.domain&&cert.notAfter>Date.now()){clearInterval(timer);status.dataset.success="";status.textContent="证书申请成功，可以继续下一步。";const button=body.querySelector("button[type=submit]");button.textContent="下一步";form.noValidate=true;form.onsubmit=event=>{event.preventDefault();submit({check:true});};}}catch(e){showError(e);}finally{busy=false;}};
+  const status=body.querySelector('.certificate-job-state'),originalSubmit=form.onsubmit;let busy=false,dirty=false;form.addEventListener('input',event=>{if(event.target.name==='termsAccepted')return;dirty=true;if(form.noValidate){form.noValidate=false;form.onsubmit=originalSubmit;delete status.dataset.success;status.textContent='配置已修改，请重新检查并申请证书。';body.querySelector('button[type=submit]').textContent='检查并申请证书';}delete status.dataset.success;status.textContent='配置已修改，请重新检查并申请证书。';});
+  const tick=async()=>{if(!body.isConnected){clearInterval(timer);return;}if(busy||dirty)return;busy=true;try{const cert=await ctx.api('certificate');if(!body.isConnected||dirty)return;status.textContent=cert.job?'正在申请证书，验证域名可能需要几分钟…':cert.ok===false?'申请未完成，请检查上面的域名、令牌和邮箱后重试。':'正在检查证书结果…';if(cert.certificateStaging===false&&cert.certificateDomain===draft.domain&&cert.notAfter>Date.now()){clearInterval(timer);status.dataset.success="";status.textContent="证书申请成功，可以继续下一步。";const button=body.querySelector("button[type=submit]");button.textContent="下一步";form.noValidate=true;form.onsubmit=event=>{event.preventDefault();submit({check:true});};}}catch(e){showError(e);}finally{busy=false;}};
   const timer=setInterval(tick,2000);tick();
  }
  if(data.step==='review'){
