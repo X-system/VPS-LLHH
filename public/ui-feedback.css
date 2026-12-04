@@ -28,3 +28,15 @@ button+.action-feedback{margin-left:10px}.actions>.action-feedback,.settings-act
 .login-error[hidden]{display:none}.login-card .login-error:not([hidden])+.primary{margin-top:14px}.update-dialog p{line-height:1.8;color:#52647c}.update-form-error{padding:12px;color:#a52c40;background:#fff0f2;border-radius:8px}.entrance-url{overflow-wrap:anywhere;color:#235db4}
 
 .update-dialog{width:min(660px,calc(100vw - 32px));max-height:calc(100dvh - 40px);overflow:auto;box-sizing:border-box;padding:28px;border:1px solid #d9e3f1;border-radius:16px}.update-release-notes{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.85;padding:18px;border:1px solid #e1e8f3;background:#f7f9fd;border-radius:10px;max-height:40dvh;overflow:auto;margin:16px 0}.update-version-link{color:#2563db;text-decoration:underline;text-underline-offset:3px;cursor:pointer}.required-update-message{padding:12px 14px;border-radius:9px;background:#fff0f0;color:#ae273d!important}.required-update-dialog::backdrop{background:#11243b80;backdrop-filter:blur(4px)}@media(max-width:600px){.update-dialog{padding:20px}.update-dialog .settings-actions{flex-wrap:wrap}.update-release-notes{padding:14px;font-size:14px;max-height:38dvh}}
+
+/* Button progress is overlaid on its reserved footprint; feedback never joins layout. */
+button[data-busy],button[aria-busy=true]{position:relative;color:transparent!important;cursor:progress;pointer-events:none;opacity:.9}
+button[data-busy]>* ,button[aria-busy=true]>*{visibility:hidden}
+button[data-busy] .ui-icon{display:inline-block;visibility:hidden}
+button[data-busy]::before,button[aria-busy=true]::before{display:none!important}
+button[data-busy]::after,button[aria-busy=true]::after{content:"";position:absolute;display:block;box-sizing:border-box;left:50%;top:50%;width:17px;height:17px;margin:-8.5px 0 0 -8.5px;border:2px solid var(--button-spinner,#3276ed);border-right-color:transparent;border-radius:50%;animation:button-spin .75s linear infinite}
+button.switch[data-busy]::after{left:50%;top:50%;color:transparent}
+.action-feedback,.action-feedback[popover]{position:fixed;inset:auto;margin:0!important;z-index:10000;max-width:min(360px,calc(100vw - 24px));box-shadow:0 8px 28px #152b4d1c;pointer-events:none;font-size:13px;transform:none;translate:none}
+button{font-weight:500}button.danger{border-color:#efb8be;color:#b52b40}button.primary{box-shadow:0 3px 10px #2f6ce818}button:disabled:not([data-busy]):not([aria-busy=true]){cursor:not-allowed}
+
+.line-control-row [data-line-status]{min-width:110px;display:flex;justify-content:flex-end}.line-control-row [data-toggle-line]{min-width:76px}.line-control-row [data-port-reset]{min-width:98px}

@@ -1,0 +1,3 @@
+const config=new URL(location.href).searchParams,nonce=config.get('token'),destination=config.get('destination');
+const target=new URL(destination),original=new URL('ready?token='+encodeURIComponent(nonce),location.href);const expires=Date.now()+240000;
+while(Date.now()<expires){let finished=false;for(const url of new Set([target.href,original.href])){try{const response=await fetch(url,{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(4000)});if(!response.ok)continue;const value=await response.json();if(value.state==='failed'||value.state==='complete'&&url===target.href){parent.postMessage({token:nonce,state:value.state},location.origin);finished=true;break;}}catch{}}if(finished)break;await new Promise(resolve=>setTimeout(resolve,1500));}

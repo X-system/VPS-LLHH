@@ -15,7 +15,7 @@ export function createControllerService({store,origin,tls,transport=controllerRe
    const inspect=await transport(invite,{action:'inspect'},{allowLocal});inspect.snapshot=checkedSnapshot(inspect.snapshot);
    const key='cc-pending-'+inspect.snapshot?.nodeId;let pending=store.get(key);
    if(!pending){pending={reportToken:token()};store.set(key,store.seal(JSON.stringify(pending)));}else pending=JSON.parse(store.unseal(pending));
-   const finish=async node=>{try{await transport(model.nodeTarget(node.id),{action:'confirm',controllerId:store.get('identity')},{allowLocal});store.set(key,null);return{node};}catch{return{node,confirmationPending:true,message:'接入确认尚未完成，原独立用户保持不变；请重试确认，或在中转面板取消待确认接入。'};}};
+   const finish=async node=>{try{await transport(model.nodeTarget(node.id),{action:'confirm',controllerId:store.get('identity')},{allowLocal});store.set(key,null);return{node};}catch{return{node,confirmationPending:true,message:'已接入，正在后台完成通信配置。'};}};
    if(pending.registered&&pending.inviteDigest===digest(input.invite)){const node=model.nodes().find(n=>n.id===inspect.snapshot.nodeId);if(node)return await finish(node);}
    let replaceNodeId=input.replaceNodeId;
    if(pending.registered&&!replaceNodeId&&model.nodes().some(n=>n.id===inspect.snapshot.nodeId&&n.lastContact===null)){store.set('cc-awaiting-enrollment',{...store.get('cc-awaiting-enrollment'),[inspect.snapshot.nodeId]:true});replaceNodeId=inspect.snapshot.nodeId;}
@@ -31,6 +31,7 @@ export function createControllerService({store,origin,tls,transport=controllerRe
   if(path==='overview'&&method==='GET'){const nodes=model.nodes(),users=model.users(),deleted=model.deletedUsage();return{nodes,users,deleted,totals:{users:users.length,online:users.filter(u=>u.online).length,up:users.reduce((s,u)=>s+u.usage.month.up,deleted.up),down:users.reduce((s,u)=>s+u.usage.month.down,deleted.down),speedUp:users.reduce((s,u)=>s+u.speedUp,0),speedDown:users.reduce((s,u)=>s+u.speedDown,0)}};}
   if(path.startsWith('history/')&&method==='GET')return model.history(path.slice(8));
   if(path==='order'&&method==='PUT')return model.saveOrder(input);
+  if(path==='lines/names'&&method==='PUT')return model.renameLines(input.lines);
   if(path==='lines/name'&&method==='PUT')return model.renameLine(input.nodeId,input.id,input.name);
   const remove=/^nodes\/([A-Za-z0-9_-]{1,80})$/.exec(path);if(remove&&method==='DELETE'){if(input.confirmed!==true)throw new HttpError(409,'移除后将撤销该服务器的用户线路，请确认');const id=remove[1],pending=model.nodes().find(n=>n.id===id)?.awaitingEnrollment;model.removeNode(id);if(!pending)store.set('cc-releases',{...store.get('cc-releases'),[id]:store.seal(JSON.stringify(model.nodeTarget(id)))});observeIncident(store,'controller-node:'+id,{failed:false,recoveryType:'monitor.closed',recoveryBody:'服务器已从总控移除，已结束该服务器的异常监控。'});void repair();return{ok:true};}
   if(path==='nodes'&&method==='GET')return{nodes:model.nodes()};

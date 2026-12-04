@@ -13,7 +13,7 @@ import {token} from '../src/security.mjs';
 import {certificate} from './tls-fixture.mjs';
 async function port(){const s=createServer();await new Promise(r=>s.listen(0,'127.0.0.1',r));const value=s.address().port;await new Promise(r=>s.close(r));return value;}
 
-test('浏览器双面板：返回不生成邀请，确认先保留用户，验证失败可取消或原弹窗重试',async t=>{
+test('浏览器双面板：返回保留独立用户，连接码接入后自动完成，无额外确认',async t=>{
  // 实际HTTPS、SQLite、两端API和UI；仅系统驱动和总控验证故障注入为本机模拟。
  const dirs=[mkdtempSync(join(tmpdir(),'takeover-ui-node-')),mkdtempSync(join(tmpdir(),'takeover-ui-owner-'))],ports=[await port(),await port()],apps=[];
  let browser;t.after(async()=>{await browser?.close();for(const app of apps)await app.close();for(const d of dirs)rmSync(d,{recursive:true,force:true});});
@@ -25,9 +25,6 @@ test('浏览器双面板：返回不生成邀请，确认先保留用户，验�
  await nodePage.locator('.sidebar [data-page=services]').click();await nodePage.locator('[data-setting="总控管理"] summary').click();
  const generate=nodePage.getByRole('button',{name:'生成总控通信密钥',exact:true});await generate.click();await nodePage.getByRole('heading',{name:'切换总控管理',exact:true}).waitFor();await nodePage.getByRole('button',{name:'返回',exact:true}).click();assert.equal(n.store.get('controller-invite'),undefined);kept();assert.equal(await nodePage.locator('.controller-invite-text').count(),0);
  const mint=async()=>{await generate.click();await nodePage.getByRole('button',{name:'确认清空并切换',exact:true}).click();await nodePage.locator('.controller-invite-text').waitFor();kept();return nodePage.locator('.controller-invite-text').inputValue();};
- let invite=await mint();const valid=c.controller.model.enrollmentReady;c.controller.model.enrollmentReady=()=>{throw new HttpError(503,'本机注入验证不可用');};
- await ownerPage.getByRole('button',{name:'服务器',exact:true}).click();await ownerPage.locator('[data-connect]').first().click();await ownerPage.locator('dialog [name=invite]').fill(invite);await ownerPage.locator('dialog button[type=submit]').click();await ownerPage.getByRole('button',{name:'重试确认',exact:true}).waitFor();kept();assert.equal(await ownerPage.locator('dialog[open]').count(),1);
- await nodePage.getByRole('button',{name:'取消待确认接入',exact:true}).waitFor();await nodePage.getByRole('button',{name:'取消待确认接入',exact:true}).click();await generate.waitFor({state:'visible'});await nodePage.waitForFunction(()=>!document.querySelector('[data-invite]').disabled);kept();assert.equal(n.controllerNode.view().pendingTakeover,false);assert.equal(await nodePage.locator('.controller-invite-text').count(),0);
- invite=await mint();await ownerPage.locator('dialog [name=invite]').fill(invite);await ownerPage.getByRole('button',{name:'重试确认',exact:true}).click();await ownerPage.getByRole('button',{name:'重试确认',exact:true}).waitFor();kept();c.controller.model.enrollmentReady=valid;await ownerPage.getByRole('button',{name:'重试确认',exact:true}).click();await ownerPage.waitForFunction(()=>!document.querySelector('dialog[open]'));
+ const invite=await mint();await ownerPage.getByRole('button',{name:'服务器',exact:true}).click();await ownerPage.locator('[data-connect]').first().click();await ownerPage.locator('dialog [name=invite]').fill(invite);await ownerPage.waitForFunction(()=>!document.querySelector('dialog[open]'));
  assert.equal(n.store.db.prepare('SELECT COUNT(*) n FROM users').get().n,0);assert.equal(n.store.db.prepare('SELECT COUNT(*) n FROM subscriptions').get().n,0);assert.equal(n.controllerNode.view().confirmed,true);assert.deepEqual(errors,[]);
 });

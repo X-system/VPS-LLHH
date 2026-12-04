@@ -34,11 +34,11 @@ test('bind等待管理地址时取消邀请，必须不能恢复已取消的接�
  assert.equal(f.store.get('controller-binding'),null);
 });
 
-test('待确认绑定重启后仍保留用户，验证失败不能清空',async t=>{
+test('待确认绑定重启保留用户，其他总控身份无法完成接入',async t=>{
  const f=await fixture(t);f.add();let node=f.make(),invite=node.invite({confirmedLocalUserRemoval:true}).invite,secret=JSON.parse(Buffer.from(invite.slice(6),'base64url')).token,input=f.input();
  const bound=await node.machine(secret,input);const reopened=await f.reopen();node=f.make({transport:async()=>{throw Error('offline');}});
  assert.equal(node.view().pendingTakeover,true);assert.equal(controllerManaged(reopened),false);assert.equal(controllerAuthorizationValid(reopened),true);
- await assert.rejects(node.machine(bound.target.token,{action:'confirm',controllerId:input.controllerId}),/offline/);
+ await assert.rejects(node.machine(bound.target.token,{action:'confirm',controllerId:'other-controller'}),/身份/);
  assert.equal(reopened.db.prepare('SELECT COUNT(*) n FROM users').get().n,1);
  node.cancelEnrollment();assert.equal(node.view().mode,'standalone');
 });

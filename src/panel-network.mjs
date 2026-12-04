@@ -13,7 +13,9 @@ export function parseWebEnvironment(text){return Object.fromEntries(text.split('
 export function createPanelNetwork({directory=componentValue('/etc/vps-panel'),getState,saveState,certificates,schedule,firewall,probe=probeBindings,resolveDomain=resolve4,interfaces=networkInterfaces,begin=async()=>{},release=async()=>{}}){
  async function status(){
   const env=parseWebEnvironment(await readFile(join(directory,'web.env'),'utf8')),state=await getState(),cert=await certificates.status();
-  return{port:Number(env.VPS_PORT),origin:env.VPS_ORIGIN,allowedOrigins:env.VPS_ALLOWED_ORIGINS?env.VPS_ALLOWED_ORIGINS.split(','):[env.VPS_ORIGIN],ipAccess:env.VPS_ALLOW_IP_ACCESS!=='0',useDomainCertificate:!!state.panelUseAcme,availableDomain:cert.certificateStaging===false?cert.certificateDomain:null};
+  let change=null;try{change=JSON.parse(await readFile(join(directory,'panel-rebind-state.json'),'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
+  const allowedOrigins=env.VPS_ALLOWED_ORIGINS?env.VPS_ALLOWED_ORIGINS.split(','):[env.VPS_ORIGIN];
+  return{port:Number(env.VPS_PORT),origin:env.VPS_ORIGIN,allowedOrigins,ipOrigin:allowedOrigins.find(value=>isIP(new URL(value).hostname))||null,change,ipAccess:env.VPS_ALLOW_IP_ACCESS!=='0',useDomainCertificate:!!state.panelUseAcme,availableDomain:cert.certificateStaging===false?cert.certificateDomain:null};
  }
  async function configure(input){
   port(input.port);if(input.ipAccess!==undefined&&typeof input.ipAccess!=='boolean'||input.useDomainCertificate!==undefined&&typeof input.useDomainCertificate!=='boolean'||input.ipAccess===undefined&&input.useDomainCertificate===undefined)throw new Error('管理连接设置错误');
@@ -21,7 +23,7 @@ export function createPanelNetwork({directory=componentValue('/etc/vps-panel'),g
   const reserved=[18444,19001,19002,19003,19004,...Object.values(state.relay?.ports||{}).flatMap(group=>Object.values(group)),state.network?.listenPort].filter(Boolean);
   if(reserved.includes(input.port))throw new Error('管理端口不能占用协议、隧道、认证或统计端口');
   const cert=await certificates.status();
-  const ipAccess=input.ipAccess??(input.useDomainCertificate===false?true:env.VPS_ALLOW_IP_ACCESS!=='0'),validDomain=cert.certificateStaging===false&&!!cert.certificateDomain&&cert.notAfter>Date.now(),useDomainCertificate=input.useDomainCertificate??(!ipAccess||validDomain);
+  const ipAccess=input.ipAccess??(input.useDomainCertificate===false?true:env.VPS_ALLOW_IP_ACCESS!=='0'),validDomain=cert.certificateStaging===false&&!!cert.certificateDomain&&cert.notAfter>Date.now(),useDomainCertificate=input.useDomainCertificate??(!ipAccess||!!state.panelUseAcme);
   if(cert.job)throw new Error('请等待证书任务完成后再修改管理连接');
   if(useDomainCertificate&&(cert.certificateStaging!==false||!cert.certificateDomain||!cert.notAfter||cert.notAfter<=Date.now()))throw new Error('请先签发有效的正式域名证书');
   if(!ipAccess){
@@ -47,13 +49,18 @@ export function createPanelNetwork({directory=componentValue('/etc/vps-panel'),g
    if(useDomainCertificate){const next=file+'.'+randomBytes(10).toString('hex');try{await symlink(target,next);await rename(next,file);}finally{await unlink(next).catch(error=>{if(error.code!=='ENOENT')throw error;});}}
    else await atomicWrite(file,await readFile(join(initial,name)));
   }
-  const initialAddress=new URL(initialOrigin);initialAddress.protocol=origin.protocol;initialAddress.port=String(input.port);
+  const initialAddress=new URL(initialOrigin);initialAddress.port=String(input.port);
+  if(useDomainCertificate&&isIP(initialAddress.hostname)){
+   let trusted=false;try{const{ipCertificateInfo}=await import('./ip-certificate.mjs');const [chain,key]=await Promise.all(['fullchain.pem','privkey.pem'].map(name=>readFile(join(directory,'certs/ip',name),'utf8')));trusted=ipCertificateInfo(chain,key,initialAddress.hostname).notAfter>Date.now();}catch{}
+   initialAddress.protocol=trusted?'https:':'http:';
+  }
   const next={...env,VPS_PORT:String(input.port),VPS_ORIGIN:origin.origin,VPS_ALLOW_IP_ACCESS:ipAccess?'1':'0',VPS_ALLOWED_ORIGINS:[...new Set([origin.origin,...(ipAccess?[initialAddress.origin]:[])])].join(',')};
-  if(origin.protocol==='https:'){next.VPS_HTTP_FALLBACK='0';next.VPS_TLS_CERT=componentValue('/run/credentials/vps-panel-web.service/fullchain.pem');next.VPS_TLS_KEY=componentValue('/run/credentials/vps-panel-web.service/privkey.pem');}
+  if(origin.protocol==='https:'){next.VPS_HTTP_FALLBACK='0';next.VPS_TLS_CERT=componentValue('/run/credentials/vps-panel-web.service/fullchain.pem');next.VPS_TLS_KEY=componentValue('/run/credentials/vps-panel-web.service/privkey.pem');}else{next.VPS_HTTP_FALLBACK='1';delete next.VPS_TLS_CERT;delete next.VPS_TLS_KEY;}
   await atomicWrite(envFile,Object.entries(next).map(([key,value])=>key+'='+value).join('\n')+'\n');
   await saveState({...state,initialOrigin,panelUseAcme:useDomainCertificate,panelIpAccess:ipAccess,panelCertificateFingerprint:useDomainCertificate?cert.fingerprint:null});
   await atomicWrite(join(directory,'panel-rebind-request.json'),JSON.stringify({backup:id,origin:origin.origin}));
-  await schedule();return{accepted:true,origin:origin.origin,port:input.port,ipAccess};
+  await atomicWrite(join(directory,'panel-rebind-state.json'),JSON.stringify({id,state:'pending',at:Date.now(),origin:origin.origin}));
+  await schedule();return{accepted:true,changeId:id,origin:origin.origin,port:input.port,ipAccess};
   }catch(error){
    if(acquired){try{await atomicWrite(envFile,oldText);for(const name of['panel-fullchain.pem','panel-privkey.pem'])await atomicWrite(join(directory,'certs',name),await readFile(join(backup,name)));await saveState(state);if(firewall)await firewall.removeOwned([componentValue('vps-panel-web')],{keepPorts:env.VPS_HOST==='0.0.0.0'?[Number(env.VPS_PORT)]:[]});}finally{await release();}}
    throw error;

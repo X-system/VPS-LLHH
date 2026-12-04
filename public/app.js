@@ -1,3 +1,4 @@
+import{waitAccessChange}from'./ui-access-change.mjs';
 import{frameDialog}from'./ui-dialog.mjs';
 import{navigationFeedback}from'./ui-activation.mjs';
 import{communicationCard,mountCommunication}from'./ui-communication.mjs';
@@ -9,7 +10,7 @@ import{renderOnboarding}from'./ui-onboarding.mjs';
 import{installPairingNotifications}from'./ui-pairing.mjs';
 import{openUserDetails}from'./ui-user-details.mjs';
 import{installHealth}from'./ui-health.mjs';
-import{installFeedback,showOverlay,hideOverlay,actionFeedback}from'./ui-feedback.mjs';
+import{installFeedback,showOverlay,hideOverlay,actionFeedback,setControlBusy}from'./ui-feedback.mjs';
 import{mountMonitor,refreshMonitor}from'./ui-monitor.mjs';
 import{icon,badge}from'./ui-kit.mjs';
 import{livePage,refreshLive}from'./ui-pages.mjs';
@@ -103,7 +104,7 @@ async function panelConnectionControls(page){
  section.innerHTML=`<div class="card-header"><h2>面板连接</h2></div><form class="card-body"><p>当前完整入口：<a data-current-panel href="${escape(value.origin+base)}">${escape(value.origin+base)}</a></p><div class="field"><label>管理端口</label><input name="port" type="number" min="1" max="65535" value="${value.port}" required></div><label class="check-row"><input name="ipAccess" type="checkbox" ${value.ipAccess!==false?'checked':''}>启用IP地址访问</label><button type="submit">保存并检查新连接</button><div data-domain-access><button type="button" class="link-button" data-edit-panel-domain>申请或修改域名证书</button><p>${value.availableDomain?'证书域名：'+escape(value.availableDomain)+'。'+(value.useDomainCertificate?'已用于面板访问。':'签发证书后还需启用域名访问，才能通过该域名打开面板。'):'尚无可用的正式域名证书，请先在服务配置中申请。'}</p><button type="button" data-enable-domain ${!value.availableDomain||value.useDomainCertificate?'disabled':''}>${value.useDomainCertificate?'已启用域名访问':'启用域名访问'}</button></div><div id="new-panel-link"></div></form>`;
  page.append(section);
  const addressNote=document.createElement('p');addressNote.textContent='勾选允许IP地址访问；取消后只允许域名访问。关闭前会检查有效域名证书和解析，自检失败自动恢复旧设置。'+(value.availableDomain?' 域名：'+value.availableDomain:' 请先申请域名证书，才能关闭IP访问。');section.querySelector('form').append(addressNote);section.querySelector('form').insertAdjacentHTML('beforeend',communicationCard());mountCommunication(section.querySelector('[data-communication-state]'),ctx);
- async function apply(useDomainCertificate){if(!confirm('管理连接会短暂中断；端口改变后需要更新用户的订阅地址。确认继续？'))return;const form=section.querySelector('form'),button=form.querySelector('[type=submit]'),domainButton=form.querySelector('[data-enable-domain]'),domainDisabled=domainButton.disabled;button.disabled=true;domainButton.disabled=true;try{const result=await api('panel-network',{method:'PUT',data:{port:Number(form.elements.namedItem('port').value),ipAccess:form.elements.namedItem('ipAccess').checked,...(useDomainCertificate?{useDomainCertificate:true}:{})}});section.querySelector('#new-panel-link').innerHTML=`<a class="button" href="${escape(result.url)}" target="_blank" rel="noreferrer noopener">打开新入口</a>`;}catch(error){toast(error.message,undefined,'error');button.disabled=false;domainButton.disabled=domainDisabled;}}
+ async function apply(useDomainCertificate){if(!confirm('管理连接会短暂中断；端口改变后需要更新用户的订阅地址。确认继续？'))return;const form=section.querySelector('form'),button=form.querySelector('[type=submit]'),domainButton=form.querySelector('[data-enable-domain]'),domainDisabled=domainButton.disabled;button.disabled=true;domainButton.disabled=true;setControlBusy(useDomainCertificate?domainButton:button,true);try{const result=await api('panel-network',{method:'PUT',data:{port:Number(form.elements.namedItem('port').value),ipAccess:form.elements.namedItem('ipAccess').checked,...(useDomainCertificate?{useDomainCertificate:true}:{})}});await waitAccessChange(result);section.querySelector('#new-panel-link').innerHTML=`<a class="button" href="${escape(result.url)}" target="_blank" rel="noreferrer noopener">打开新入口</a>`;}catch(error){toast(error.message,undefined,'error');}finally{setControlBusy(button,false);setControlBusy(domainButton,false);button.disabled=false;domainButton.disabled=domainDisabled;}}
  section.querySelector('form').onsubmit=event=>{event.preventDefault();void apply(false);};section.querySelector('[data-enable-domain]').onclick=()=>void apply(true);section.querySelector('[data-edit-panel-domain]').onclick=()=>void navigate('services');
 }
 async function appearanceControls(page){

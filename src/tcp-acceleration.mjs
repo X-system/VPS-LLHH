@@ -7,6 +7,8 @@ import{randomBytes}from'node:crypto';
 const keys=['net.ipv4.tcp_congestion_control','net.core.default_qdisc','net.ipv4.tcp_mtu_probing'];
 const modes=['off','bbr','bbrx'];
 const legacy='/etc/sysctl.d/99-bbrx-manager.conf';
+export function tcpFailureReason(error){const detail=String(error?.stderr||'')+' '+String(error?.stdout||'')+' '+String(error?.message||'');if(/lock-frontend|Could not get lock|dpkg.*lock/i.test(detail))return{code:'PACKAGE_BUSY',message:'系统软件安装仍在进行，等待结束后可再次选择'};if(/No space left|ENOSPC/i.test(detail))return{code:'DISK_FULL',message:'系统磁盘空间不足，请先清理空间'};if(/linux-headers|build\/Makefile|历史.*headers|编译头文件/i.test(detail))return{code:'KERNEL_HEADERS',message:'当前内核的匹配编译头文件无法取得，已保留原算法；请查看配置日志'};if(/Operation not permitted|Permission denied|EACCES|EPERM/i.test(detail))return{code:'KERNEL_PERMISSION',message:'当前虚拟化环境限制修改内核参数或加载模块'};if(/modprobe|Module .*not found|Invalid module format/i.test(detail))return{code:'KERNEL_MODULE',message:'运行内核不支持所需模块，已保留原算法'};return{code:'APPLY_FAILED',message:'配置未通过生效检查，请查看TCP加速日志'};}
+
 export function createTcpAcceleration({directory=componentValue('/etc/vps-panel'),coreDirectory=componentValue('/usr/local/lib/vps-panel'),runner,kernel=release,read=readFile,write=writeFile,move=rename,remove=unlink,stat=lstat}={}){
  const shared=directory===layout.etc;
  if(shared)directory='/etc/llhh-host';
@@ -30,7 +32,7 @@ export function createTcpAcceleration({directory=componentValue('/etc/vps-panel'
    if(!available.includes('bbrx'))await call('/bin/bash',[join(coreDirectory,'app/scripts/bbrx-oneclick.sh'),'install'],1800000);
   }
   await disableVendor();
-  if(mode!=='off')await call('/usr/sbin/modprobe',['tcp_bbr']);let selected=mode==='off'?'cubic':mode;
+  if(mode!=='off'&&!(await sysctl('net.ipv4.tcp_available_congestion_control')).split(/\s+/).includes('bbr'))await call('/usr/sbin/modprobe',['tcp_bbr']);let selected=mode==='off'?'cubic':mode;
   if(mode==='bbrx')try{await call('/usr/sbin/modprobe',['tcp_bbrx']);}catch(e){if(!boot)throw e;selected='bbr';}
   const values={[keys[0]]:selected,[keys[1]]:mode==='off'?current.baseline?.[keys[1]]||'fq_codel':'fq',[keys[2]]:mode==='bbrx'?'1':current.baseline?.[keys[2]]||'0'};
   await write(config,'# managed-by: vps-panel-tcp\n'+keys.map(key=>key+' = '+values[key]).join('\n')+'\n',{mode:0o644});
@@ -55,7 +57,7 @@ export function createTcpAcceleration({directory=componentValue('/etc/vps-panel'
   const previouslyManaged=!!current.baseline;current=await baseline(current);await save(current);
   try{await apply(mode,current,{boot});await save({...current,mode,job:interrupted?{state:'failed',message:'上次配置被中断，已恢复上次选择',finished:Date.now()}:{state:'done',finished:Date.now()}});}
   catch(e){let restored=true;try{if(previouslyManaged)await apply(current.mode||'off',current,{boot:true});else{await restore();current.mode=['bbr','bbrx'].includes(current.baseline[keys[0]])?current.baseline[keys[0]]:'off';}}catch{restored=false;}
-   await save({...current,job:{state:'failed',message:restored?'配置失败，已恢复上次设置；可查看TCP加速日志':'配置失败且未能完整恢复，请查看TCP加速日志'}});throw e;}
+   const reason=tcpFailureReason(e);await save({...current,job:{state:'failed',reason:reason.code,message:reason.message+(restored?'；已恢复上次设置':'；恢复未完成，请检查配置日志'),finished:Date.now()}});throw e;}
   return status();
  }
  async function restore(){const current=await state();if(!current.baseline)return;await owned(config,'# managed-by: vps-panel-tcp');await disableVendor();for(const key of keys){const value=current.baseline[key];if(typeof value!=='string'||!/^[a-zA-Z0-9_ ]{1,128}$/.test(value))throw new Error('加速恢复参数错误');await call('/usr/sbin/sysctl',['-w',key+'='+value]);}if(await owned(config,'# managed-by: vps-panel-tcp'))await remove(config);await call('/usr/bin/systemctl',['disable',unitPrefix+'-tcp-acceleration.service']);await save({mode:'off'});}

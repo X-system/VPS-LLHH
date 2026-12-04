@@ -33,7 +33,7 @@ export async function executeRebind({root=componentValue('/etc/vps-panel'),resta
  if(!/^panel-backup-[a-f0-9]{20}$/.test(request.backup))throw new Error('管理连接回退标识错误');
  let failure=null,rollbackFailure=null;
  async function step(stage,operation){try{return await operation();}catch(error){if(stage.startsWith('rollback-'))rollbackFailure={rollbackFailureStage:stage,rollbackErrorCode:safeCode(error)};else if(!failure)failure={failureStage:stage,errorCode:safeCode(error)};throw error;}}
- const record=value=>atomicWrite(join(root,'panel-rebind-state.json'),JSON.stringify({...value,...failure,...rollbackFailure,at:Date.now()}));
+ const record=value=>atomicWrite(join(root,'panel-rebind-state.json'),JSON.stringify({id:request.backup,state:value.ok?'complete':'failed',...value,...failure,...rollbackFailure,at:Date.now()}));
  async function cleanFirewall(){
   const env=parseWebEnvironment(await readFile(join(root,'web.env'),'utf8'));
   await firewall.removeOwned([componentValue('vps-panel-web')],{keepPorts:env.VPS_HOST==='0.0.0.0'?[Number(env.VPS_PORT)]:[]});

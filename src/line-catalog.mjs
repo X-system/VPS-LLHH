@@ -21,10 +21,10 @@ export function catalog(store){
  const encoded=store.get('relay-config'),config=encoded?JSON.parse(store.unseal(encoded)):null;
  return settings.order.map(id=>{
   const[protocol,exit]=id.split('.');let state='unknown',reason='暂未取得最新状态';
-  if(!config||config.enabledProtocols&&!config.enabledProtocols.includes(protocol)||exit==='att'&&config.attEnabled===false){state='unavailable';reason='尚未开通';}
+  if(!config||config.enabledProtocols&&!config.enabledProtocols.includes(protocol)||exit==='att'&&config.attEnabled===false){state='stopped';reason='未启用';}
   else if(!runtime?.emergencyStop&&(changing||fresh&&['activating','reloading'].includes(status.profiles[id]?.state))&&!status?.profiles[id]?.active){state='configuring';reason='正在配置中';}
-  else if(runtime?.maintenance||runtime?.emergencyStop){state='unavailable';reason=runtime.emergencyStop?'已急停':'已停止服务';}
-  else if(fresh&&!status.profiles[id]?.active){state='unavailable';reason='线路未启动';}
+  else if(runtime?.maintenance||runtime?.emergencyStop){state='stopped';reason=runtime.emergencyStop?'已急停':'已停止服务';}
+  else if(fresh&&!status.profiles[id]?.active){state=status.desired?.[id]===true?'unavailable':'stopped';reason=state==='stopped'?'未启用':'线路启动异常';}
   else if(fresh){
    state='available';reason='服务运行中';
    if(exit==='att'){

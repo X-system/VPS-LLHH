@@ -28,7 +28,7 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
    const system=await request('status');const {profiles,desired={},certificate,emergencyStop,network:networkStatus,networkDesired,autoRepair,guardPresent,panelUseAcme,maintenance={}}=system;
    evaluateConnectionAlerts(store,system);
    observeUpdateNotices(store,system.updates);
-   store.set('service-status',{at:store.clock(),profiles});
+   store.set('service-status',{at:store.clock(),profiles,desired});
    const observed=store.get('maintenance-observed')||{};
    for(const[kind,job]of Object.entries(maintenance))if(['update','panel'].includes(kind)&&Number.isSafeInteger(job.at)&&typeof job.failed==='boolean'&&(job.failed||['complete','rolled-back'].includes(job.state))){
     observeIncident(store,'maintenance:'+kind,{failed:job.failed,type:'maintenance.failed',line:kind==='panel'?'面板访问配置':'面板更新',body:kind==='panel'?'面板访问配置未通过自检，请检查维护日志及回退结果。':'面板更新或回滚未完成，请检查更新日志及回退结果。',recoveryBody:kind==='panel'?'面板访问配置已通过自检，本次维护异常已解除。':'面板更新已通过自检，本次维护异常已解除。'});

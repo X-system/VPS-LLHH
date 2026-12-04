@@ -26,7 +26,7 @@ async function fixture(t){
  const authKey=token();n.set('auth-services',n.seal(JSON.stringify({'hy2.direct':authKey})));const auth=createAuthService({directory:dirs[0],clock:()=>now});await new Promise(r=>auth.server.listen(0,'127.0.0.1',r));
  let node,service;
  const transport=async(target,payload)=>{
-  if(payload.action==='enrollment-check'){if(rejectProof)throw Error('offline');return service.model.enrollmentReady(payload.nodeId,target.token,payload.controllerId);}
+  if(payload.action==='confirm'&&rejectProof)throw Error('offline');
   if(target.url.includes('node-report'))return service.model.report(payload.nodeId,target.token,payload);
   return node.machine(target.token,payload);
  };
@@ -37,7 +37,7 @@ async function fixture(t){
  return{n,c,node,service,old,keep,oldAuth,reject:value=>rejectProof=value,advance:ms=>now+=ms,stops:()=>stops,kept:()=>{for(const[k,v]of Object.entries(keep))assert.deepEqual(n.get(k),v);}};
 }
 
-test('独立用户切总控须明确确认；验证中断保留用户、订阅与旧鉴权，重试成功才原子清除',async t=>{
+test('连接码自动接入，网络中断保留独立用户，通信恢复后自动完成',async t=>{
  const f=await fixture(t);assert.throws(()=>f.node.invite(),/确认/);assert.equal(await f.oldAuth(),true);assert.equal(f.n.get('controller-binding'),undefined);
  const invite=f.node.invite({confirmedLocalUserRemoval:true}).invite;assert.equal(await f.oldAuth(),true);f.reject(true);
  const pending=await f.service.api('nodes','POST',{invite});assert.equal(pending.confirmationPending,true);assert.equal(f.node.view().pendingTakeover,true);assert.equal(controllerManaged(f.n),false);assert.equal(controllerAuthorizationValid(f.n),true);

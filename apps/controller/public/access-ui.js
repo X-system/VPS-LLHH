@@ -1,3 +1,4 @@
+import{waitAccessChange}from'./ui-access-change.mjs';
 import{communicationCard,mountCommunication}from'./ui-communication.mjs';
 import{esc,badge}from'./ui-kit.mjs';
 const mounted=new WeakSet();
@@ -9,7 +10,7 @@ export function mountControllerAccess(element,{api,action,dialog,feedback}){
  if(!element.querySelector('[data-communication-state]')){element.querySelector('[data-access]').insertAdjacentHTML('afterend',communicationCard());mountCommunication(element.querySelector('[data-communication-state]'),{api});}
  if(mounted.has(element))return;mounted.add(element);
  const access=element.querySelector('[data-access]'),certificate=element.querySelector('[data-certificate]'),button=certificate.querySelector('[type=submit]'),use=certificate.querySelector('[data-use-certificate]'),save=access.querySelector('[type=submit]'),status=certificate.querySelector('[data-certificate-status]');let timer=null,loading=false,ready=false;
- function nextAddress(result){const d=dialog('正在应用访问设置','<p><a data-new-address></a></p>');const a=d.querySelector('a');a.href=result.url;a.textContent=result.url;}
+ async function nextAddress(result){const url=await waitAccessChange(result),status=element.querySelector('[data-access-status]');status.replaceChildren();const a=document.createElement('a');a.href=url;a.textContent='已完成 · 打开新入口';a.className='button';status.append(a);}
  async function load(){
   if(loading||!element.isConnected)return;loading=true;
   try{
@@ -25,6 +26,6 @@ export function mountControllerAccess(element,{api,action,dialog,feedback}){
  }
  element.addEventListener('toggle',()=>{clearTimeout(timer);if(element.open)void load();});
  certificate.onsubmit=e=>{e.preventDefault();action(button,async()=>{const fields=Object.fromEntries(new FormData(certificate));await api('certificate',{method:'PUT',data:{domain:fields.domain,token:fields.token,email:fields.email,termsAccepted:certificate.elements.terms.checked,staging:false}});certificate.elements.token.value='';await api('certificate',{method:'POST',data:{}});await load();feedback(button,'已开始申请，状态会自动更新');}).finally(()=>{if(timer)button.disabled=true;});};
- access.onsubmit=e=>{e.preventDefault();action(save,async()=>{const result=await api('panel-network',{method:'PUT',data:{port:Number(access.elements.port.value),ipAccess:access.elements.ipAccess.checked}});nextAddress(result);});};
- use.onclick=()=>action(use,async()=>{const network=await api('panel-network'),result=await api('panel-network',{method:'PUT',data:{port:network.port,ipAccess:network.ipAccess,useDomainCertificate:true}});nextAddress(result);});
+ access.onsubmit=e=>{e.preventDefault();action(save,async()=>{const result=await api('panel-network',{method:'PUT',data:{port:Number(access.elements.port.value),ipAccess:access.elements.ipAccess.checked}});await nextAddress(result);});};
+ use.onclick=()=>action(use,async()=>{const result=await api('panel-network',{method:'PUT',data:{port:Number(access.elements.port.value),ipAccess:access.elements.ipAccess.checked,useDomainCertificate:true}});await nextAddress(result);});
 }

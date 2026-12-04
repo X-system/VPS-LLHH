@@ -58,7 +58,7 @@ import{notificationSettingsView,saveNotificationProfile,setNotificationEnabled,n
 
 const controllerAssets=new Set(['controller.js','controller.css','backup-ui.js','maintenance-ui.js','access-ui.js','alerts-ui.js','updates-ui.js']);
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
-const assets = new Map([['', ['index.html','text/html; charset=utf-8']],...['ui-diagnostics.mjs','ui-startup.js','ui-dialog.mjs','ui-activation.mjs','ui-port-change.mjs','ui-communication.mjs','ui-order.mjs','app.js','ui-controller-link.mjs','ui-alert-settings.mjs','ui-updates.mjs','presence.mjs','ui-kit.mjs','ui-help.mjs','ui-pages.mjs','ui-peer-order.mjs','ui-config.mjs','ui-mobile.mjs','ui-monitor.mjs','ui-feedback.mjs','ui-health.mjs','ui-user-details.mjs','ui-first-user.mjs','ui-request.mjs','ui-onboarding.mjs','ui-pairing.mjs','ui-service-settings.mjs'].map(name=>[name,[name,'text/javascript; charset=utf-8']]),...['ui-dialog.css','ui-activation.css','style.css','ui-style.css','ui-mobile.css','ui-monitor.css','ui-feedback.css','ui-health.css'].map(name=>[name,[name,'text/css; charset=utf-8']]),['login-background.png',['login-background.png','image/png']]]);
+const assets = new Map([['', ['index.html','text/html; charset=utf-8']],...['ui-access-change.mjs','ui-access-probe.mjs','ui-diagnostics.mjs','ui-startup.js','ui-dialog.mjs','ui-activation.mjs','ui-port-change.mjs','ui-communication.mjs','ui-order.mjs','app.js','ui-controller-link.mjs','ui-alert-settings.mjs','ui-updates.mjs','presence.mjs','ui-kit.mjs','ui-help.mjs','ui-pages.mjs','ui-peer-order.mjs','ui-config.mjs','ui-mobile.mjs','ui-monitor.mjs','ui-feedback.mjs','ui-health.mjs','ui-user-details.mjs','ui-first-user.mjs','ui-request.mjs','ui-onboarding.mjs','ui-pairing.mjs','ui-service-settings.mjs'].map(name=>[name,[name,'text/javascript; charset=utf-8']]),...['ui-dialog.css','ui-activation.css','style.css','ui-style.css','ui-mobile.css','ui-monitor.css','ui-feedback.css','ui-health.css'].map(name=>[name,[name,'text/css; charset=utf-8']]),['login-background.png',['login-background.png','image/png']]]);
 const DAY = 86400_000;
 const controllerVersion=JSON.parse(readFileSync(new URL('../apps/controller/package.json',import.meta.url),'utf8')).version;
 const nodeVersion=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
@@ -68,19 +68,19 @@ export async function createApp(options = {}) {
   const configuredOrigins=new Map();
   for(const value of [options.origin,...(options.allowedOrigins||[])].filter(Boolean)){
     const parsed=new URL(value);
-    if(!['http:','https:'].includes(parsed.protocol)||parsed.origin!==value||options.origin&&parsed.protocol!==new URL(options.origin).protocol)throw new Error('管理访问地址配置错误');
-    configuredOrigins.set(parsed.host,parsed.origin);
+    if(!['http:','https:'].includes(parsed.protocol)||parsed.origin!==value||options.origin&&parsed.protocol!==new URL(options.origin).protocol&&!(new URL(options.origin).protocol==='https:'&&parsed.protocol==='http:'&&isIP(parsed.hostname)===4&&options.allowIpAccess!==false))throw new Error('管理访问地址配置错误');
+    configuredOrigins.set(parsed.protocol+'//'+parsed.host,parsed.origin);
   }
   if(!options.origin&&configuredOrigins.size)throw new Error('额外访问地址需要配置主管理地址');
   function requestOrigin(req){
     if(options.allowIpAccess===false){let host;try{host=new URL('http://'+req.headers.host).hostname.replace(/^\[|\]$/g,'');}catch{return null;}if(isIP(host))return null;}
-    const configured=configuredOrigins.get(req.headers.host);if(configured)return configured;
+    const scheme=req.socket.encrypted?'https:':!tls&&!options.production&&!options.httpFallback&&options.origin?new URL(options.origin).protocol:'http:';const configured=configuredOrigins.get(scheme+'//'+req.headers.host);if(configured)return configured;
     if(!options.origin)return null;
     // A changed host IP must work without accepting arbitrary Host headers or DNS.
     // Only literal, currently assigned public IPv4s on this actual listener qualify.
     const match=/^((?:\d{1,3}\.){3}\d{1,3})(?::([1-9]\d{0,4}))?$/.exec(req.headers.host||'');
     if(!match||!publicProbeIPv4(match[1]))return null;
-    const protocol=new URL(options.origin).protocol,port=Number(match[2]||(protocol==='https:'?443:80));
+    const protocol=new URL(options.origin).protocol;if(scheme!==protocol)return null;const port=Number(match[2]||(protocol==='https:'?443:80));
     if(port!==req.socket.localPort)return null;
     const addresses=Object.values((options.networkInterfaces||networkInterfaces)()).flat();
     if(!addresses.some(address=>address&&!address.internal&&address.family==='IPv4'&&address.address===match[1]))return null;
@@ -106,8 +106,8 @@ export async function createApp(options = {}) {
   const portChanges=createPortChanges({store,request:systemRequest,controllerNode,nodeTransport:options.controllerTransport,attTransport:options.pairingTransport,allowLocal:!!options.allowLocalController||!!options.allowLocalPairing});
   if(options.onboarding===true&&!store.get('onboarded')&&!store.get('onboarding')){store.set('onboarding',{version:2,step:'account',completed:[],draft:{}});store.set('settings',{...store.get('settings'),uiVersion:2});}
   const onboarding=createOnboarding({store,request:systemRequest,fetchImpl:options.fetchImpl,allowLocalBark:!!options.allowLocalBark,resolve:options.resolveDomain});
-  const pairingMux=!options.controller&&!!(options.production&&systemRequest||options.pairingCertificateProvider);
-  const pairingChannel=createPairingChannel({origin:options.origin,tls,material:pairingMux?options.pairingCertificateProvider||(()=>systemRequest('pairing-certificate')):undefined,ipMaterial:pairingMux?()=>systemRequest('pairing-ip-certificate'):undefined,enable:material=>server.addPairingCertificate(material),inspect:()=>systemRequest('inspect'),resolveDomain:options.pairingResolveDomain,allowLocal:!!options.allowLocalPairing,clock:options.pairingClock});
+  const pairingMux=!options.controller&&!!(options.production&&systemRequest||options.pairingCertificateProvider),managementMux=pairingMux||!!(options.production&&systemRequest&&tls);
+  const pairingChannel=createPairingChannel({origin:options.origin,tls,material:pairingMux?options.pairingCertificateProvider||(()=>systemRequest('pairing-certificate')):undefined,ipMaterial:managementMux?()=>systemRequest('pairing-ip-certificate'):undefined,enable:material=>server.addPairingCertificate(material),inspect:()=>systemRequest('inspect'),resolveDomain:options.pairingResolveDomain,allowLocal:!!options.allowLocalPairing,clock:options.pairingClock});
   const communication=createAttCommunication({store,endpoint:()=>pairingChannel.endpoint(),request:options.attIdentityRequest,allowLocal:!!options.allowLocalPairing});
   const pairing=createPairing({store,channel:pairingChannel,request:systemRequest,origin:options.origin,tls,transport:options.pairingTransport,fetchImpl:options.fetchImpl,allowLocal:!!options.allowLocalPairing,applyServices:options=>onboarding.apply({},options)});
   const pairingLimiter=new RateLimiter({max:60,window:60000,capacity:1024,clock:store.clock});
@@ -128,7 +128,7 @@ export async function createApp(options = {}) {
   async function catalogView(){
     const job=store.get('onboarding')?.job,now=store.clock();
     if(systemRequest&&(job?.state==='running'||job?.state==='done'&&now-job.finished<60000)&&now-catalogCheckedAt>=1500){
-      if(!catalogPending)catalogPending=systemRequest('status').then(status=>{store.set('service-status',{at:store.clock(),profiles:status.profiles});if(status.network)store.set('network-status',{at:store.clock(),...status.network});catalogCheckedAt=store.clock();}).catch(()=>{}).finally(()=>{catalogPending=null;});
+      if(!catalogPending)catalogPending=systemRequest('status').then(status=>{store.set('service-status',{at:store.clock(),profiles:status.profiles,desired:status.desired});if(status.network)store.set('network-status',{at:store.clock(),...status.network});catalogCheckedAt=store.clock();}).catch(()=>{}).finally(()=>{catalogPending=null;});
       await catalogPending;
     }return catalog(store);
   }
@@ -168,13 +168,13 @@ export async function createApp(options = {}) {
       const pathname = String(req.url || '').split('?')[0];
       const diagnosticSuffix=pathname.startsWith(prefix)?pathname.slice(prefix.length):null;
       diagnosticResource=assets.has(diagnosticSuffix)?diagnosticSuffix||'index.html':controllerAssets.has(diagnosticSuffix)||['panel.css','appearance.css'].includes(diagnosticSuffix)?diagnosticSuffix:diagnosticSuffix?.startsWith('api/')?'api/'+(['meta','session','bootstrap','onboarding','diagnostics','diagnostic-log','client-diagnostics','services','certificate','panel-network','updates','controller','users','settings','health','logs','bark','network','relay','notification-settings','notification-test'].includes(diagnosticSuffix.split('/')[1])?diagnosticSuffix.split('/')[1]:'other'):null;
-      const auxiliaryTls=pairingMux&&req.socket.encrypted&&(!tls||!configuredOrigins.has(req.headers.host));
-      if(pairingMux&&((tls&&!req.socket.encrypted)||auxiliaryTls)&&pathname!==pairingPath&&pathname!==attIdentityPath&&pathname!==controllerPath)return json(res,404,{error:'Not found'});
+      const auxiliaryTls=pairingMux&&req.socket.encrypted&&(!tls||!requestOrigin(req));
+      if(pairingMux&&!requestOrigin(req)&&((tls&&!req.socket.encrypted)||auxiliaryTls)&&pathname!==pairingPath&&pathname!==attIdentityPath&&pathname!==controllerPath)return json(res,404,{error:'Not found'});
       if(pathname===controllerPath||pathname===controllerReportPath){
         if(req.method!=='POST'||!req.socket.encrypted||options.origin&&!requestOrigin(req)&&!(controllerNode&&pathname===controllerPath&&pairingChannel.accepts(req))||!pairingLimiter.allow(req.socket.remoteAddress))return json(res,404,{error:'Not found'});
         const match=/^Bearer ([A-Za-z0-9_-]{32,128})$/.exec(req.headers.authorization||'');if(!match)return json(res,404,{error:'Not found'});
         const input=await body(req,1024*1024);
-        if(controller&&pathname===controllerReportPath){const phase=(await updateView())?.job?.step;if(['installing','checking'].includes(phase))return json(res,503,{error:'总控正在完成升级自检，请保留报告稍后重试'});return json(res,200,input.action==='enrollment-check'?controller.model.enrollmentReady(input.nodeId,match[1],input.controllerId):input.action==='port-change'?controller.model.portChange(input.nodeId,match[1],input):controller.model.report(input.nodeId,match[1],input));}
+        if(controller&&pathname===controllerReportPath){const phase=(await updateView())?.job?.step;if(['installing','checking'].includes(phase))return json(res,503,{error:'总控正在完成升级自检，请保留报告稍后重试'});return json(res,200,input.action==='port-change'?controller.model.portChange(input.nodeId,match[1],input):controller.model.report(input.nodeId,match[1],input));}
         if(controllerNode&&pathname===controllerPath)return json(res,200,await controllerNode.machine(match[1],input));
         return json(res,404,{error:'Not found'});
       }
@@ -206,6 +206,19 @@ export async function createApp(options = {}) {
         let host; try { host = new URL(origin).hostname; } catch { throw new HttpError(400,'请求地址错误'); }
         if (!['127.0.0.1','localhost','[::1]'].includes(host)) throw new HttpError(421,'需要配置管理域名');
       } else if (!origin) throw new HttpError(421,'请求地址错误');
+      if(req.method==='GET'&&['api/panel-network/probe-frame','api/panel-network/ready'].includes(suffix)){
+        const query=new URL(req.url,origin).searchParams,probeToken=query.get('token')||'',probe=store.get('panel-access-probe');
+        if(!probe||probe.expires<=store.clock()||digest(probeToken)!==probe.hash)return json(res,404,{error:'Not found'});
+        if(suffix.endsWith('probe-frame')){
+          if(origin!==probe.previousOrigin)return json(res,404,{error:'Not found'});
+          const destination=probe.targetOrigin+prefix+'api/panel-network/ready?token='+encodeURIComponent(probeToken);
+          res.setHeader('X-Frame-Options','SAMEORIGIN');res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; connect-src 'self' "+probe.targetOrigin+"; frame-ancestors 'self'; base-uri 'none'");
+          res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});return res.end('<!doctype html><meta charset="utf-8"><script type="module" src="'+prefix+'ui-access-probe.mjs"></script>');
+        }
+        if(![probe.previousOrigin,probe.targetOrigin].includes(origin)||req.headers.origin&&![probe.previousOrigin,probe.targetOrigin].includes(req.headers.origin))return json(res,404,{error:'Not found'});
+        if(req.headers.origin)res.setHeader('Access-Control-Allow-Origin',req.headers.origin);res.setHeader('Vary','Origin');
+        const status=await systemRequest('panel-status'),change=status.change;return json(res,200,{state:change?.id===probe.changeId?change.state:'pending'});
+      }
       if (req.headers.origin && req.headers.origin !== origin) throw new HttpError(403,'请求来源错误');
       if(suffix==='api/client-diagnostics'&&req.method==='POST'){
         if(req.headers.origin!==origin)throw new HttpError(403,'请求来源错误');
@@ -440,7 +453,9 @@ export async function createApp(options = {}) {
         if(req.method==='GET')return json(res,200,await systemRequest('panel-status'));
         if(req.method==='PUT'){
           const result=await systemRequest('panel-configure',await body(req));
-          store.audit('请求变更管理连接');return json(res,202,{...result,url:result.origin+'/'+store.get('entrance').value+'/'});
+          const probeToken=token(),targetOrigin=result.origin;store.set('panel-access-probe',{hash:digest(probeToken),previousOrigin:origin,targetOrigin,changeId:result.changeId,expires:store.clock()+300000});
+          const destination=targetOrigin+prefix+'api/panel-network/ready?token='+encodeURIComponent(probeToken);
+          store.audit('请求变更管理连接');return json(res,202,{...result,url:targetOrigin+prefix,probeToken,probeFrame:result.changeId?prefix+'api/panel-network/probe-frame?token='+encodeURIComponent(probeToken)+'&destination='+encodeURIComponent(destination):null});
         }
       }
       if(req.method==='POST'&&suffix==='api/role'){
@@ -559,8 +574,8 @@ export async function createApp(options = {}) {
       json(res,error instanceof HttpError ? error.status : error.code==='AGENT_ERROR'?502:500,{ error:error instanceof HttpError||error.code==='AGENT_ERROR' ? error.message : '操作未完成，请查看诊断记录' });
     }
   };
-  const server = pairingMux?createManagementServer({tls,handler}):tls ? https.createServer(tls,handler) : http.createServer(handler);
-  if(pairingMux)void pairingChannel.refresh();
+  const server = managementMux?createManagementServer({tls,handler}):tls ? https.createServer(tls,handler) : http.createServer(handler);
+  if(managementMux)await pairingChannel.refresh();
   server.requestTimeout=15000; server.headersTimeout=10000;
   function maintenance() {
     loginProtection.tick();
@@ -574,7 +589,7 @@ export async function createApp(options = {}) {
   function flushEvents(){if(dispatching)return;dispatching=true;return dispatchEvents(store,{fetchImpl:options.fetchImpl,origin:options.origin,...(options.notificationTransport?{delegate:event=>delegateNotification(store,event,{transport:options.notificationTransport,allowLocal:!!options.allowLocalPairing})}:{})}).catch(()=>{}).finally(()=>{dispatching=false;});}
   const timer=setInterval(()=>{
     try { maintenance(); } catch { /* Keep authentication fail-closed on maintenance errors. */ }
-    void portChanges.tick().catch(()=>{});void communication.tick();onboarding.syncCertificate().catch(()=>{});if(pairingMux)void pairingChannel.refresh();
+    void portChanges.tick().catch(()=>{});void communication.tick();onboarding.syncCertificate().catch(()=>{});if(managementMux)void pairingChannel.refresh();
     flushEvents();
   },30000);
   const controllerHost=controller?createControllerHost({store,request:systemRequest,enabled:options.production===true&&process.platform==='linux'&&!!systemRequest}):null;void controllerHost?.tick();

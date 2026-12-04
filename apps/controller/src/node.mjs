@@ -40,10 +40,6 @@ export function createControllerNode({store,origin,tls,endpoint,transport=contro
    if(b.confirmed)return{ok:true};
    if(confirming)return confirming;
    confirming=(async()=>{
-    if(b.localUsersConsent){
-     const ready=await transport(JSON.parse(store.unseal(b.reportTarget)),{action:'enrollment-check',nodeId:store.get('identity'),controllerId:b.controllerId},{allowLocal,path:controllerReportPath});
-     if(ready?.ok!==true||ready.controllerId!==b.controllerId)throw new HttpError(409,'总控接入验证未完成，独立用户已保留');
-    }
     store.transaction(()=>{
      const current=store.get('controller-binding');if(current?.controlHash!==hash||current.detaching)throw new HttpError(409,'接入状态已变化，独立用户已保留');
      if(current.localUsersConsent){
