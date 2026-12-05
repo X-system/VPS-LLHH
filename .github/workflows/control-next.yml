@@ -39,3 +39,6 @@ jobs:
             exit 0
           fi
           gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false --title "【统一总控】$version" --notes-file "apps/control-next/releases/$version.md" "dist/llhh-control-v$version.tar.gz" "dist/llhh-control-v$version.tar.gz.sha256" apps/control-next/bootstrap-control.sh
+          if [[ "$tag" == control-v0.1.0-test1 ]] && gh release view control-v0.2.0-test1 >/dev/null 2>&1; then
+            gh release edit control-v0.2.0-test1 --title "【版本号误标·已停用】统一总控 0.2.0-test1" --notes "初版版本号应为 0.1.0-test1。请使用 https://github.com/X-system/VPS-LLHH/releases/tag/control-v0.1.0-test1 。本记录仅保留历史源码和安装包，不再作为安装入口。"
+          fi

@@ -2,7 +2,7 @@
 
 一个网页管理中转、出口和用户。中转与出口仅运行后台程序，执行总控生成的专属安装命令即可接入。
 
-当前为 **0.2.0-test1 初版**，在 `next` 分支开发。旧三面板源码和历史版本保留在 [legacy 分支](https://github.com/X-system/VPS-LLHH/tree/legacy)，现有公开安装入口不受本分支影响。
+当前为 **0.1.0-test1 初版**，在 `next` 分支开发。旧三面板源码和历史版本保留在 [legacy 分支](https://github.com/X-system/VPS-LLHH/tree/legacy)，现有公开安装入口不受本分支影响。
 
 ## 五个部分
 
@@ -29,7 +29,7 @@ CF 令牌使用指定区域的“区域读取”和“DNS 编辑”权限。网�
 ### 总控安装
 
 ```bash
-apt-get -qq update && apt-get -qq -y -o DPkg::Lock::Timeout=180 install curl ca-certificates && f=$(mktemp) && curl -fsSL --retry 3 https://github.com/X-system/VPS-LLHH/releases/download/control-v0.2.0-test1/bootstrap-control.sh -o "$f" && bash "$f"
+apt-get -qq update && apt-get -qq -y -o DPkg::Lock::Timeout=180 install curl ca-certificates && f=$(mktemp) && curl -fsSL --retry 3 https://github.com/X-system/VPS-LLHH/releases/download/control-v0.1.0-test1/bootstrap-control.sh -o "$f" && bash "$f"
 ```
 
 初版支持 Debian 12、Linux amd64。中转和出口的安装命令在总控网页中生成，不使用旧三面板的安装入口。
@@ -53,4 +53,4 @@ npm test
 python scripts/build_next_release.py
 ```
 
-源码入口、范围和测试说明见 [新总控说明](apps/control-next/README.md)，更新内容见 [0.2.0-test1](apps/control-next/releases/0.2.0-test1.md)。`next` 分支独立构建预览包，不覆盖旧中转、出口或总控版本；用户验收通过后再调整默认入口。
+源码入口、范围和测试说明见 [新总控说明](apps/control-next/README.md)，更新内容见 [0.1.0-test1](apps/control-next/releases/0.1.0-test1.md)。`next` 分支独立构建预览包，不覆盖旧中转、出口或总控版本；用户验收通过后再调整默认入口。

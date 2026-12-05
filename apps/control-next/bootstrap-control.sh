@@ -9,7 +9,7 @@ trap 'rm -rf -- "$stage"' EXIT
 printf '\n  LLHH · 统一总控安装\n  › 验证环境\n'
 apt-get -qq -o DPkg::Lock::Timeout=180 update
 apt-get -qq -y -o DPkg::Lock::Timeout=180 install curl ca-certificates python3 tar
-version=0.2.0-test1
+version=0.1.0-test1
 url="https://github.com/X-system/VPS-LLHH/releases/download/control-v$version"
 step=下载并校验安装包
 curl -fsSL --retry 3 "$url/llhh-control-v$version.tar.gz" -o "$stage/package.tar.gz"
