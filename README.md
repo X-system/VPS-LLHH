@@ -29,8 +29,10 @@ CF 令牌使用指定区域的“区域读取”和“DNS 编辑”权限。网�
 ### 总控安装
 
 ```bash
-apt-get -qq update && apt-get -qq -y -o DPkg::Lock::Timeout=180 install curl ca-certificates && f=$(mktemp) && curl -fsSL --retry 3 https://github.com/X-system/VPS-LLHH/releases/download/control-v0.1.0-test1/bootstrap-control.sh -o "$f" && bash "$f"
+apt-get -qq update && apt-get -qq -y -o DPkg::Lock::Timeout=180 install curl ca-certificates && f=$(mktemp) && curl -fsSL --retry 3 https://github.com/X-system/VPS-LLHH/releases/download/control-preview/bootstrap-control.sh -o "$f" && bash "$f"
 ```
+
+以上命令使用持续预览的最新构建，面板版本仍为 **0.1.0-test1**；历史固定版本安装包保留。
 
 初版支持 Debian 12、Linux amd64。中转和出口的安装命令在总控网页中生成，不使用旧三面板的安装入口。
 
