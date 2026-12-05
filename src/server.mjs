@@ -207,8 +207,8 @@ export async function createApp(options = {}) {
       }
       if(req.method==='GET'&&subscriptionMatch){
         if(options.origin&&!requestOrigin(req))return res.destroy();
-        const result=controller?controller.model.resolveSubscription(subscriptionMatch[1]):controllerManaged(store)?null:subscription(store,subscriptionMatch[1]);if(!result)return res.destroy();
-        if(!subscriptionLimiter.allow(req.socket.remoteAddress))return json(res,429,{error:'请求过于频繁'});
+        const result=controller?controller.model.resolveSubscription(subscriptionMatch[1],{consume:true,allow:()=>subscriptionLimiter.allow(req.socket.remoteAddress)}):controllerManaged(store)?null:subscription(store,subscriptionMatch[1]);if(!result)return res.destroy();
+        if(result.rateLimited||!controller&&!subscriptionLimiter.allow(req.socket.remoteAddress))return json(res,429,{error:'请求过于频繁'});
         res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','subscription-userinfo':result.userinfo,'profile-title':'base64:'+Buffer.from(result.title).toString('base64'),'Content-Disposition':'inline','Cache-Control':'no-store'});return res.end(result.body);
       }
       // Deliberately do not normalize or redirect malformed/escaped paths.

@@ -204,3 +204,9 @@ test('新架构：复用本机固定启停操作，维护跳过或服务未生�
   assert.equal(calls.length, 4);
   assert.deepEqual(calls[0], {action: 'start', data: {stream: 'hy2.att'}});
 });
+
+
+test('断开请求离线超过一小时仍排队，重新上线时领取新有效期并执行',async t=>{
+ const f=fixture(t),task=f.coordinator.queue(f.worker.nodeId,'node.disconnect',{}, {ttl:3600000});
+ f.advance(7200000);await f.tick();await f.tick();assert.equal(f.coordinator.taskView(task.id).status,'succeeded');assert.equal(f.count,1);
+});

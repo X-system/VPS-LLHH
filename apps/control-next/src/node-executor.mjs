@@ -9,6 +9,13 @@ export function nodeExecutor({store,request}){
  const execute=async(operation,input,context={})=>{
   const args=checkedOperation(operation,input);
   try{
+   if(operation==='node.disconnect'){
+    store.set('next-disconnect-pending',context.taskId);
+    await serviceAction(store,{action:'stop-all'},request);
+    const actual=await request('status');
+    if(Object.values(actual.profiles||{}).some(p=>p.active)||actual.network?.up)throw new Error('服务器尚未确认停止，请重试断开');
+    return{ok:true};
+   }
    if(operation==='certificate.prepare'){
     const existing=readSecret(store,'next-csr'),pair=existing?.domain===args.domain?existing:null;
     const[key,csr]=pair?[pair.key,pair.csr]:await acme.crypto.createCsr({commonName:args.domain,altNames:[args.domain]},await acme.crypto.createPrivateEcdsaKey());
@@ -66,7 +73,7 @@ export function nodeExecutor({store,request}){
    return{ok:false};
   }catch(error){recordDiagnostic(store,{category:'system',code:'agent.failed',operation:operation.replaceAll('.','-'),failureClass:'internal'});throw error;}
  };
- execute.acknowledge=async taskId=>{const pending=readSecret(store,'next-port-recovery');if(pending?.taskId===taskId){await request('line-port-change',{...pending.change,phase:'finalize'});store.set('next-port-recovery',null);}};
+ execute.acknowledge=async taskId=>{if(store.get('next-disconnect-pending')===taskId&&store.db.prepare('SELECT status FROM next_receipts WHERE id=?').get(taskId)?.status==='succeeded'){store.set('next-disconnected',true);store.set('next-disconnect-pending',null);}else if(store.get('next-disconnect-pending')===taskId){store.set('next-disconnect-pending',null);}const pending=readSecret(store,'next-port-recovery');if(pending?.taskId===taskId){await request('line-port-change',{...pending.change,phase:'finalize'});store.set('next-port-recovery',null);}};
  return execute;
 }
 

@@ -10,6 +10,7 @@ cat >/etc/systemd/system/vps-panel-worker.service <<'UNIT'
 Description=LLHH headless node and usage worker
 After=network-online.target vps-panel-agent.service vps-panel-auth.service
 Wants=network-online.target vps-panel-agent.service vps-panel-auth.service
+StartLimitIntervalSec=0
 [Service]
 Type=simple
 User=vps-panel
@@ -17,7 +18,7 @@ Group=vps-panel
 Environment=VPS_DATA_DIR=/var/lib/vps-panel
 WorkingDirectory=/usr/local/lib/vps-panel/app
 ExecStart=/usr/local/lib/vps-panel/runtime/bin/node /usr/local/lib/vps-panel/app/apps/control-next/src/node.mjs
-Restart=on-failure
+Restart=always
 RestartSec=5
 TimeoutStopSec=90
 NoNewPrivileges=yes
@@ -32,7 +33,13 @@ UNIT
 install -m 755 "$base/app/apps/control-next/ssh-menu.sh" /usr/local/bin/llhh
 systemctl daemon-reload
 started_ms=$(/usr/local/lib/vps-panel/runtime/bin/node -p 'Date.now()')
-systemctl enable --now vps-panel-agent.service vps-panel-auth.service vps-panel-worker.service
+systemctl enable --now vps-panel-agent.service vps-panel-auth.service
+if runuser -u vps-panel -- "$base/runtime/bin/node" --input-type=module -e "import{openStore}from'$base/app/src/store.mjs';const s=await openStore({directory:'/var/lib/vps-panel'});const stopped=s.get('next-local-stopped')||s.get('next-disconnected');s.close();process.exit(stopped?0:1)";then
+ systemctl enable vps-panel-worker.service
+ echo '  ✓ 程序已安装，保留主动停止或断开状态。'
+ exit 0
+fi
+systemctl enable --now vps-panel-worker.service
 for attempt in $(seq 1 30);do
  if runuser -u vps-panel -- "$base/runtime/bin/node" --input-type=module -e "import{openStore}from'$base/app/src/store.mjs';const s=await openStore({directory:'/var/lib/vps-panel'});const b=s.get('agent-binding'),contact=s.get('controller-binding')?.lastContact||0;s.close();process.exit(b&&contact>=Number(process.argv[1])?0:1)" "$started_ms";then
   systemctl is-active --quiet vps-panel-worker.service

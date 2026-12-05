@@ -6,6 +6,7 @@ import {token,digest} from '../../../src/security.mjs';
 import {lineIds} from '../../../src/line-permissions.mjs';
 import {usageDay} from '../../../src/user-ledger.mjs';
 import{userDelta,userPresence}from'../../control-next/src/traffic-perspective.mjs';
+import{createSubscriptionAccess,checkedSubscriptionAccess}from'./subscription-access.mjs';
 import {checkedControllerTarget} from './transport.mjs';
 
 const integer=(v,name)=>{if(!Number.isSafeInteger(v)||v<0)throw new HttpError(400,name+'格式不正确');return v;};
@@ -34,6 +35,7 @@ export function createControllerModel(store){
  CREATE TABLE IF NOT EXISTS cc_history(at INTEGER PRIMARY KEY,up REAL NOT NULL,down REAL NOT NULL);
  CREATE TABLE IF NOT EXISTS cc_presence(node_id TEXT NOT NULL,user_id TEXT NOT NULL,at INTEGER NOT NULL,online INTEGER NOT NULL,up REAL NOT NULL,down REAL NOT NULL,last_seen INTEGER,PRIMARY KEY(node_id,user_id));`);
  if(!db.prepare('PRAGMA table_info(cc_nodes)').all().some(x=>x.name==='removed'))db.exec('ALTER TABLE cc_nodes ADD COLUMN removed INTEGER');
+ const subscriptionAccess=createSubscriptionAccess(store);
  function node(id){const row=db.prepare('SELECT * FROM cc_nodes WHERE id=?').get(id);if(!row)throw new HttpError(404,'服务器不存在');return row;}
  function authorizeReport(id,bearer){if(!identifier(id)||typeof bearer!=='string')throw new HttpError(401,'服务器上报验证失败');const n=node(id);if(digest(bearer)!==n.report_hash)throw new HttpError(401,'服务器上报验证失败');return n;}
  function account(id){const row=db.prepare('SELECT * FROM cc_users WHERE id=? AND deleted IS NULL').get(id);if(!row)throw new HttpError(404,'用户不存在');return row;}
@@ -54,14 +56,14 @@ export function createControllerModel(store){
  function presence(id){const rows=db.prepare('SELECT p.*,n.contact,n.removed FROM cc_presence p JOIN cc_nodes n ON n.id=p.node_id WHERE user_id=?').all(id),fresh=rows.filter(x=>x.removed===null&&x.contact!==null&&now()>=x.at&&now()-x.at<15000&&now()-x.contact<20000),lastSeen=Math.max(store.db.prepare('SELECT at FROM cc_last_seen WHERE user_id=?').get(id)?.at||0,...rows.map(x=>x.last_seen||0))||null;return{online:fresh.some(x=>x.online===1),lastOnline:lastSeen,speedUp:fresh.reduce((s,x)=>s+x.up,0),speedDown:fresh.reduce((s,x)=>s+x.down,0)};}
  function grants(id){return db.prepare('SELECT node_id nodeId,stream FROM cc_grants WHERE user_id=? AND enabled=1 ORDER BY node_id,stream').all(id);}
  function assignedNodes(id){return db.prepare('SELECT DISTINCT node_id FROM cc_grants WHERE user_id=?').all(id).map(row=>row.node_id);}
- function users(){return db.prepare('SELECT id,name,enabled,quota,expires,created FROM cc_users WHERE deleted IS NULL ORDER BY created DESC,id').all().map(row=>({...row,enabled:!!row.enabled,grants:grants(row.id),usage:usage(row.id),...presence(row.id)}));}
+ function users(){return db.prepare('SELECT id,name,enabled,quota,expires,created FROM cc_users WHERE deleted IS NULL ORDER BY created DESC,id').all().map(row=>({...row,enabled:!!row.enabled,subscriptionAccess:subscriptionAccess.view(row.id),grants:grants(row.id),usage:usage(row.id),...presence(row.id)}));}
  function checkedUser(input){
-  if(!input||Object.keys(input).some(k=>!['name','enabled','quota','expires','grants'].includes(k)))throw new HttpError(400,'用户设置格式不正确');
+  if(!input||Object.keys(input).some(k=>!['name','enabled','quota','expires','grants','subscriptionAccess'].includes(k)))throw new HttpError(400,'用户设置格式不正确');
   const name=text(input.name,'用户名称',{max:48}),enabled=input.enabled??true,quota=input.quota??null,expires=input.expires??null;
   if(typeof enabled!=='boolean')throw new HttpError(400,'启用状态不正确');for(const v of[quota,expires])if(v!==null)integer(v,'流量或到期时间');
   if(!Array.isArray(input.grants)||input.grants.length>1000)throw new HttpError(400,'请选择用户可用线路');const seen=new Set();
   const checked=input.grants.map(g=>{const key=g?.nodeId+':'+g?.stream;if(seen.has(key)||!identifier(g?.nodeId)||!lineIds.includes(g?.stream))throw new HttpError(400,'分配的线路重复或格式错误');seen.add(key);const n=node(g.nodeId);if(n.removed!==null||n.role!=='relay'||!JSON.parse(n.snapshot).lines.some(x=>x.id===g.stream&&x.state!=='stopped'))throw new HttpError(400,'所选线路不存在，请刷新线路列表');return{nodeId:g.nodeId,stream:g.stream};});
-  return{name,enabled,quota,expires,grants:checked};
+  return{name,enabled,quota,expires,grants:checked,...(input.subscriptionAccess===undefined?{}:{subscriptionAccess:checkedSubscriptionAccess(input.subscriptionAccess)})};
  }
  function saveUser(input,id){const next=checkedUser(input);return store.transaction(()=>{
   const old=id?account(id):null,idValue=id||randomUUID();
@@ -69,6 +71,7 @@ export function createControllerModel(store){
   const touched=new Set([...assignedNodes(idValue),...next.grants.map(g=>g.nodeId)]);
   if(old)db.prepare('UPDATE cc_users SET name=?,enabled=?,quota=?,expires=? WHERE id=?').run(next.name,Number(next.enabled),next.quota,next.expires,idValue);
   else db.prepare('INSERT INTO cc_users VALUES(?,?,?,?,?,?,?,?,?)').run(idValue,next.name,Number(next.enabled),next.quota,next.expires,store.seal(JSON.stringify({vmess:randomUUID(),hy2:token()})),digest(token()),null,now());
+  if(next.subscriptionAccess)subscriptionAccess.set(idValue,next.subscriptionAccess);
   db.prepare('UPDATE cc_grants SET enabled=0 WHERE user_id=?').run(idValue);
   for(const g of next.grants)db.prepare('INSERT INTO cc_grants VALUES(?,?,?,1) ON CONFLICT(user_id,node_id,stream) DO UPDATE SET enabled=1').run(idValue,g.nodeId,g.stream);
   for(const n of touched)db.prepare('UPDATE cc_nodes SET revision=revision+1 WHERE id=?').run(n);
@@ -117,7 +120,9 @@ export function createControllerModel(store){
  }
 
  function subscription(id){const u=account(id);return{id:u.id,token:u.subscription};}
- function resolveSubscription(raw){const u=db.prepare('SELECT * FROM cc_users WHERE subscription=? AND deleted IS NULL').get(raw);if(!u)return null;const used=usage(u.id).month;if(!u.enabled||u.expires!==null&&u.expires<=now()||u.quota!==null&&used.up+used.down>=u.quota)return{body:'',title:store.get('cc-settings')?.subscriptionTitle||store.get('settings').serverName,userinfo:`upload=${used.up}; download=${used.down}; total=${u.quota??0}`};const credentials=JSON.parse(store.unseal(u.credentials)),links=[];
+ function setSubscriptionAccess(id,input){account(id);return store.transaction(()=>subscriptionAccess.set(id,input));}
+ function resolveSubscription(raw,{consume=false,allow=()=>true}={}){const u=db.prepare('SELECT * FROM cc_users WHERE subscription=? AND deleted IS NULL').get(raw);if(!u||!subscriptionAccess.view(u.id).open)return null;const result=buildSubscription(u);if(!consume)return result;const permission=subscriptionAccess.claim(u.id,allow);return !permission?null:permission.rateLimited?permission:result;}
+ function buildSubscription(u){const used=usage(u.id).month;if(!u.enabled||u.expires!==null&&u.expires<=now()||u.quota!==null&&used.up+used.down>=u.quota)return{body:'',title:store.get('cc-settings')?.subscriptionTitle||store.get('settings').serverName,userinfo:`upload=${used.up}; download=${used.down}; total=${u.quota??0}`};const credentials=JSON.parse(store.unseal(u.credentials)),links=[];
   for(const g of ordered(grants(u.id),nodes().flatMap(n=>n.lines.map(l=>n.id+':'+l.id)),g=>g.nodeId+':'+g.stream)){const n=node(g.nodeId),line=JSON.parse(n.snapshot).lines.find(x=>x.id===g.stream);if(!line||n.removed!==null)continue;if(line.state==='stopped')continue;const available=now()>=(n.contact??n.created)&&now()-(n.contact??n.created)<120000&&presentLine(n.id,line).state==='available',name=presentLine(n.id,line).name+(available?'':' | 当前不可用');if(g.stream.startsWith('hy2'))links.push(`hysteria2://${encodeURIComponent(u.id+':'+credentials.hy2)}@${line.host}:${line.port}/?sni=${line.host}&insecure=0#${encodeURIComponent(name)}`);else links.push('vmess://'+Buffer.from(JSON.stringify({v:'2',ps:name,add:line.host,port:String(line.port),id:credentials.vmess,aid:'0',scy:'auto',net:'tcp',type:'none',host:'',path:'',tls:''})).toString('base64'));}
   return{body:Buffer.from(links.join('\n')).toString('base64'),title:store.get('cc-settings')?.subscriptionTitle||store.get('settings').serverName,userinfo:`upload=${used.up}; download=${used.down}; total=${u.quota??0}${u.expires?'; expire='+Math.floor(u.expires/1000):''}`};
  }
@@ -135,5 +140,5 @@ export function createControllerModel(store){
   checkedOrder(Object.keys(values),groups.map(n=>n.id));const lines={...store.get('cc-line-order')};for(const n of groups)lines[n.id]=checkedOrder(values[n.id],n.lines.map(l=>l.id));
   store.transaction(()=>{store.set('cc-node-order',order);store.set('cc-line-order',lines);store.audit('调整总控线路显示与订阅顺序');});return{ok:true};
  }if(input.nodeId){const n=list.find(n=>n.id===input.nodeId);if(!n)throw new HttpError(409,'服务器已变化');store.set('cc-line-order',{...store.get('cc-line-order'),[n.id]:checkedOrder(input.order,n.lines.map(l=>l.id))});}else store.set('cc-node-order',checkedOrder(input.order,list.map(n=>n.id)));store.audit('调整总控线路显示与订阅顺序');return{ok:true};}
- return{authorizeReport,renameNode,saveOrder,enrollmentPlan,removeNode,history,renameLine,renameLines,nodes,addNode,users,saveUser,deleteUser,deletedUsage,command,report,portChange,subscription,resolveSubscription,usage,nodeTarget:id=>{const value=JSON.parse(store.unseal(node(id).target));if(!value)throw new HttpError(409,'该服务器尚未重新接入');return value;}};
+ return{authorizeReport,renameNode,saveOrder,enrollmentPlan,removeNode,history,renameLine,renameLines,nodes,addNode,users,saveUser,deleteUser,setSubscriptionAccess,deletedUsage,command,report,portChange,subscription,resolveSubscription,usage,nodeTarget:id=>{const value=JSON.parse(store.unseal(node(id).target));if(!value)throw new HttpError(409,'该服务器尚未重新接入');return value;}};
 }

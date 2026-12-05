@@ -57,6 +57,16 @@ jobs:
           # while a new build is being uploaded, and no old program is overwritten.
           gh release upload "$preview" dist/bootstrap-control.sh --clobber
           gh release edit "$preview" --title "【统一总控】$version · 持续预览" --notes-file "apps/control-next/releases/$version.md"
+          node_version=$(node -p "require('./apps/control-next/node-package.json').version")
+          node_package="llhh-node-v$node_version-$build.tar.gz"
+          cp "dist/llhh-node-v$node_version.tar.gz" "dist/$node_package"
+          sha256sum "dist/$node_package" | sed 's@dist/@@' > "dist/$node_package.sha256"
+          if ! gh release view "$preview" --json assets --jq '.assets[].name' | grep -Fxq "$node_package"; then
+            gh release upload "$preview" "dist/$node_package" "dist/$node_package.sha256"
+          fi
+          if ! gh release view "node-v$node_version" >/dev/null 2>&1; then
+            gh release create "node-v$node_version" --target "$GITHUB_SHA" --prerelease --latest=false --title "【中转／出口节点】$node_version" --notes-file "apps/control-next/releases/node-$node_version.md" "dist/llhh-node-v$node_version.tar.gz" "dist/llhh-node-v$node_version.tar.gz.sha256"
+          fi
           tag="control-v$version"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo 'This preview version already exists; kept its published files unchanged.'

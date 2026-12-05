@@ -24,7 +24,7 @@ export async function createHeadlessNode({store,origin,request=agentRequest,tran
   const info=await request('inspect'),cert=await request('certificate-status');
   store.set('next-physical-interface',info.physicalInterface||null);
   const network=store.get('network-status'),config=readSecret(store,'network-config');
-  const next={publicIPv4:info.publicIPv4,physicalInterface:info.physicalInterface,publicKey:networkIdentity(store).publicKey,managementOrigin:store.get('next-current-origin')||origin,tunnel:{address:config?.address||null,up:network?.up===true,protected:network?.protected===true},certificate:cert.notAfter?{domain:cert.certificateDomain||cert.domain,notAfter:cert.notAfter,fingerprint:cert.fingerprint}:null};
+  const next={version:'0.1.0-test2',publicIPv4:info.publicIPv4,physicalInterface:info.physicalInterface,publicKey:networkIdentity(store).publicKey,managementOrigin:store.get('next-current-origin')||origin,tunnel:{address:config?.address||null,up:network?.up===true,protected:network?.protected===true},certificate:cert.notAfter?{domain:cert.certificateDomain||cert.domain,notAfter:cert.notAfter,fingerprint:cert.fingerprint}:null};
   next.measurements=nodeMeasurements(store);
   const envelope=worker.request({...report,next}),cooldowns=store.get('next-address-cooldowns')||{};
   const candidates=[...new Set([...(store.get('next-origins')||[]),origin])],targets=candidates.filter(target=>!(cooldowns[target]>store.clock()));
@@ -33,16 +33,17 @@ export async function createHeadlessNode({store,origin,request=agentRequest,tran
    try{
     const response=await (transport||controlTransport(target))(machinePath,envelope);
     await worker.acceptResponse(response);
+    if(store.get('next-disconnected'))throw new Error('服务器已断开总控');
     if(!response.value.report)throw new Error('总控尚未确认用户权限报告');
     const name=response.value.report.serverName;if(typeof name==='string'&&name.trim()&&name.length<=48)store.set('settings',{...store.get('settings'),serverName:name});
     const origins=(response.value.report.origins||[]).filter(value=>{try{const url=new URL(value);return url.protocol==='https:'&&url.origin===value&&!url.username&&!url.password;}catch{return false;}});
     if(origins.length)store.set('next-origins',origins);
     store.set('next-current-origin',target);return response.value.report;
-   }catch{cooldowns[target]=store.clock()+60000;store.set('next-address-cooldowns',cooldowns);}
+   }catch(error){if(store.get('next-disconnected'))throw error;cooldowns[target]=store.clock()+60000;store.set('next-address-cooldowns',cooldowns);}
   }
   throw new Error('总控通信暂时中断，继续沿用最后一次授权');
  }});
- return{async tick(){await recoverNodePort({store,request});await runtime.tick();await runtime.close();},async close(){await runtime.close();}};
+ return{async tick(){if(store.get('next-disconnected')||store.get('next-local-stopped'))return;await recoverNodePort({store,request});await runtime.tick();await runtime.close();},async close(){await runtime.close();}};
 }
 
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){

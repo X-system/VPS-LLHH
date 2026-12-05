@@ -20,8 +20,9 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
   let origins=origin?.startsWith('https://')?[origin]:[],lastAddressCheck=0,checkingAddress=null;
   const coordinator = createCoordinator(store,{
     onEnroll(node){if(!model)return;const secret=token();store.set('next-report-'+node.id,store.seal(secret));store.set('next-joined-'+node.id,store.clock());model.addNode({snapshot:{nodeId:node.id,serverName:node.name,role:node.role,lines:[]},reportToken:secret,pull:true});store.db.prepare('UPDATE cc_nodes SET contact=? WHERE id=?').run(store.clock(),node.id);},
-    onReport(id,input){if(!model)return null;const encoded=store.get('next-report-'+id);if(!encoded)throw new HttpError(401,'服务器报告身份缺失');const result=model.report(id,store.unseal(encoded),input);if(input.next&&typeof input.next==='object'){const{measurements,ports,...info}=input.next;store.set('next-info-'+id,info);}metrics?.accept(id,input);controls?.reconcile();return{...result,origins,serverName:coordinator.nodes().find(n=>n.id===id)?.name};},
+    onReport(id,input){if(store.get('next-disconnected-'+id))return{disconnected:true};if(!model)return null;const encoded=store.get('next-report-'+id);if(!encoded)throw new HttpError(401,'服务器报告身份缺失');const result=model.report(id,store.unseal(encoded),input);if(input.next&&typeof input.next==='object'){const{measurements,ports,...info}=input.next;store.set('next-info-'+id,info);}metrics?.accept(id,input);controls?.reconcile();return{...result,origins,serverName:coordinator.nodes().find(n=>n.id===id)?.name};},
     onResult(task,receipt){
+      if(task.operation==='node.disconnect'&&receipt.status==='succeeded'){store.set('next-disconnected-'+task.node_id,true);if(model){const values=store.get('next-service-controls')||{};values[task.node_id]={desiredPaused:true,effectivePaused:true,pending:false,at:store.clock(),targets:[]};store.set('next-service-controls',values);for(const n of model.nodes())if(store.get('next-job-'+n.id)?.exitNodeId===task.node_id)store.db.prepare('UPDATE cc_nodes SET revision=revision+1 WHERE id=?').run(n.id);model.removeNode(task.node_id);}coordinator.revoke(task.node_id);store.audit('服务器已断开并确认停服',{id:task.node_id});return;}
       if(!model||!task.operation.startsWith('line.')||store.clock()-(store.get('next-joined-'+task.node_id)||0)<300000)return;
       const node=model.nodes().find(n=>n.id===task.node_id),line=node?.lines.find(l=>l.id===task.args.line)?.name||node?.name||'线路';
       observeIncident(store,'next-operation:'+task.node_id+':'+task.args.line,{failed:receipt.status==='failed',type:'service.failed',line,body:`“${line}”操作失败：${receipt.message}`,recoveryBody:`“${line}”操作已完成，之前的操作异常已解除。`});
@@ -30,7 +31,7 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
   });
   const controls=model?serverControls({store,model,coordinator}):null;
   const metrics=model?serverMetrics({store,model}):null;
-  const paths = new Set([machinePath, enrollmentPath]);
+  const paths = new Set([machinePath, enrollmentPath,'/machine/v2/update']);
   const jobs=configurationJobs({store,coordinator,fetch});
   function download(req,res,path){
     if(!['/machine/v2/install','/machine/v2/package'].includes(path))return false;
@@ -45,9 +46,10 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
     res.writeHead(200,{'Content-Type':'text/x-shellscript; charset=utf-8'});res.end(script);return true;
   }
   function machine(path, envelope) {
-    try { return path === enrollmentPath ? coordinator.enroll(envelope) : coordinator.exchange(envelope); }
+    try { if(path==='/machine/v2/update'){const bundle=readFileSync(process.env.LLHH_NEXT_PACKAGE||new URL('../../../data/control-next-package.tar.gz',import.meta.url));return{metadata:coordinator.packageResponse(envelope,{sha256:createHash('sha256').update(bundle).digest('hex'),version:'0.1.0-test2'}),archive:bundle.toString('base64')};}return path === enrollmentPath ? coordinator.enroll(envelope) : coordinator.exchange(envelope); }
     catch (error) { if ([400, 401].includes(error.status)) error.silent = true; throw error; }
   }
+  function disconnectView(id){const task=store.db.prepare("SELECT id FROM next_tasks WHERE node_id=? AND operation='node.disconnect' ORDER BY created DESC,rowid DESC LIMIT 1").get(id);return task?coordinator.taskView(task.id):null;}
   async function api(path, method, input) {
     if(path==='panel/domains'&&method==='GET'){
       if(!request)throw new HttpError(501,'当前实例未连接系统执行器');
@@ -56,19 +58,27 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
       return{domains:await cloudflareDomains({token:store.unseal(secret),fetch}).matching(info.publicIPv4),currentDomain:cert.certificateDomain||cert.domain||null};
     }
     if (path === 'nodes' && method === 'GET') return {nodes: coordinator.nodes()};
-    if(path==='state'&&method==='GET')return{nodes:coordinator.nodes().map(n=>({...n,info:store.get('next-info-'+n.id)||null,job:store.get('next-job-'+n.id)||null,service:controls?.view(n.id),metrics:metrics?.view(n.id)})),cloudflare:!!store.get('next-cf-token'),communication:{preferred:origins[0]||null,origins}};
+    if(path==='state'&&method==='GET')return{nodes:coordinator.nodes().map(n=>({...n,info:store.get('next-info-'+n.id)||null,disconnect:disconnectView(n.id),job:store.get('next-job-'+n.id)||null,service:controls?.view(n.id),metrics:metrics?.view(n.id)})),cloudflare:!!store.get('next-cf-token'),communication:{preferred:origins[0]||null,origins}};
+    const disconnect=/^nodes\/([A-Za-z0-9_-]{1,80})\/disconnect$/.exec(path);
+    if(disconnect&&method==='POST'){
+      if(input.confirmed!==true)throw new HttpError(400,'请确认断开服务器');
+      const id=disconnect[1],n=coordinator.nodes().find(n=>n.id===id);if(!n)throw new HttpError(404,'服务器不存在');
+      if(store.get('next-job-'+id)?.state==='running')throw new HttpError(409,'请等待线路配置完成后再断开');
+      const pending=store.db.prepare("SELECT id FROM next_tasks WHERE node_id=? AND operation='node.disconnect' AND status IN ('queued','running')").get(id);
+      return pending?coordinator.taskView(pending.id):coordinator.queue(id,'node.disconnect',{}, {ttl:3600000});
+    }
     const bandwidth=/^nodes\/([A-Za-z0-9_-]{1,80})\/bandwidth$/.exec(path);
     if(bandwidth&&metrics&&method==='PUT')return metrics.save(bandwidth[1],input);
     const server=/^nodes\/([A-Za-z0-9_-]{1,80})(?:\/(service))?$/.exec(path);
-    if(server&&controls&&method==='PUT'){if(server[2])return controls.pause(server[1],input.paused);return controls.rename(server[1],input.name);}
-    if(path==='configure'&&method==='POST'){if(controls?.view(input.nodeId).paused||model?.nodes().find(n=>n.id===input.nodeId)?.lines.some(l=>l.paused)||input.exitNodeId&&controls?.view(input.exitNodeId).paused)throw new HttpError(409,'请先恢复相关服务器服务');return jobs.start(input);}
+    if(server&&controls&&method==='PUT'){if(['queued','running'].includes(disconnectView(server[1])?.status))throw new HttpError(409,'服务器正在断开');if(server[2])return controls.pause(server[1],input.paused);return controls.rename(server[1],input.name);}
+    if(path==='configure'&&method==='POST'){if(['queued','running'].includes(disconnectView(input.nodeId)?.status)||input.exitNodeId&&['queued','running'].includes(disconnectView(input.exitNodeId)?.status))throw new HttpError(409,'服务器正在断开，请等待完成');if(controls?.view(input.nodeId).paused||model?.nodes().find(n=>n.id===input.nodeId)?.lines.some(l=>l.paused)||input.exitNodeId&&controls?.view(input.exitNodeId).paused)throw new HttpError(409,'请先恢复相关服务器服务');return jobs.start(input);}
     if (path === 'invites' && method === 'POST') {
       if (!tls?.cert || !origin?.startsWith('https://')) throw new HttpError(409, '请先为总控启用有效 HTTPS，再生成服务器安装接入信息');
       const invite=coordinator.createInvite(input),auth=invite.id+'.'+invite.secret;
-      const command=`apt-get -qq update && apt-get -qq -y -o DPkg::Lock::Timeout=180 install curl ca-certificates && f=$(mktemp) && curl -fsSL --retry 2 -H 'Authorization: Bearer ${auth}' '${origin}/machine/v2/install' -o "$f" && bash "$f"`;
+      const command=`apt-get -qq -o DPkg::Lock::Timeout=180 update && apt-get -qq -y -o DPkg::Lock::Timeout=180 install curl ca-certificates && f=$(mktemp) && curl -fsSL --retry 2 -H 'Authorization: Bearer ${auth}' '${origin}/machine/v2/install' -o "$f" && bash "$f"`;
       return {...invite,command};
     }
-    if(path==='tasks'&&method==='POST'){if(model?.nodes().find(n=>n.id===input.nodeId)?.lines.some(l=>l.id===input.args?.line&&l.paused))throw new HttpError(409,'请先恢复服务器服务');return coordinator.queue(input.nodeId,input.operation,input.args);}
+    if(path==='tasks'&&method==='POST'){if(input.operation==='node.disconnect')throw new HttpError(400,'请使用确认断开的操作入口');if(['queued','running'].includes(disconnectView(input.nodeId)?.status))throw new HttpError(409,'服务器正在断开');if(model?.nodes().find(n=>n.id===input.nodeId)?.lines.some(l=>l.id===input.args?.line&&l.paused))throw new HttpError(409,'请先恢复服务器服务');return coordinator.queue(input.nodeId,input.operation,input.args);}
     const task = /^tasks\/([a-f0-9-]{36})$/.exec(path);
     if (task && method === 'GET') return coordinator.taskView(task[1]);
     if (path === 'cloudflare' && method === 'GET') return {configured: !!store.get('next-cf-token')};

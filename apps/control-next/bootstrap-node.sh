@@ -6,7 +6,7 @@ step=验证环境
 [[ $(id -u) == 0 ]] || { echo '请使用 root 执行。';exit 1; }
 JOIN_B64='@@JOIN@@'
 EXPECTED='@@CHECKSUM@@'
-printf '\n  LLHH · 后台服务器接入\n\n  › 验证环境\n'
+printf '\n  LLHH · 后台服务器接入  0.1.0-test2\n\n  › 验证环境\n'
 apt-get -qq -o DPkg::Lock::Timeout=180 update
 apt-get -qq -y -o DPkg::Lock::Timeout=180 install python3 curl ca-certificates tar
 stage=$(mktemp -d /var/tmp/llhh-next.XXXXXXXX)

@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import http from 'node:http';
+import {openStore} from '../src/store.mjs';
+import {createControllerModel} from '../apps/controller/src/model.mjs';
+import {createApp} from '../src/server.mjs';
+
+const day=86400000;
+const policy=(changes={})=>({mode:'always',until:null,limitEnabled:false,windowDays:1,maxPulls:10,...changes});
+async function fixture(t){
+ const directory=mkdtempSync(join(tmpdir(),'subscription-access-'));let at=1800000000000;
+ const store=await openStore({directory,clock:()=>at}),model=createControllerModel(store);
+ model.addNode({snapshot:{nodeId:'node-a',serverName:'测试节点',role:'relay',lines:[{id:'hy2.direct',name:'测试线路',host:'node.example.com',port:8443,state:'available'}]},reportToken:'r'.repeat(43),pull:true});
+ const user=model.saveUser({name:'订阅测试',grants:[{nodeId:'node-a',stream:'hy2.direct'}]}),token=model.subscription(user.id).token;
+ t.after(()=>{store.close();rmSync(directory,{recursive:true,force:true});});
+ return{store,model,user,token,advance:ms=>at+=ms};
+}
+test('订阅关闭、限时、次数限制只限制拉取，不更换令牌或撤销用户授权',async t=>{
+ const f=await fixture(t),{model:m,user:u,token}=f,before=m.command('node-a');
+ m.setSubscriptionAccess(u.id,policy({mode:'closed'}));assert.equal(m.resolveSubscription(token,{consume:true}),null);assert.deepEqual(m.command('node-a'),before);
+ m.setSubscriptionAccess(u.id,policy({mode:'until',until:f.store.clock()+60000}));assert.ok(m.resolveSubscription(token,{consume:true}));f.advance(60000);assert.equal(m.resolveSubscription(token),null);assert.equal(m.users()[0].subscriptionAccess.status,'已到期');
+ m.setSubscriptionAccess(u.id,policy());assert.ok(m.resolveSubscription(token));assert.equal(m.subscription(u.id).token,token);assert.deepEqual(m.command('node-a'),before);
+ m.saveUser({name:'更名',grants:u.grants},u.id);assert.equal(m.users()[0].subscriptionAccess.mode,'always');
+});
+test('滚动天数按成功次数执行，管理员预览、限流和未知令牌不计数，边界到期释放额度',async t=>{
+ const f=await fixture(t),{model:m,user:u,token}=f;
+ m.setSubscriptionAccess(u.id,policy({limitEnabled:true,windowDays:2,maxPulls:2}));
+ for(let i=0;i<5;i++)assert.ok(m.resolveSubscription(token));assert.equal(m.users()[0].subscriptionAccess.used,0);
+ assert.deepEqual(m.resolveSubscription(token,{consume:true,allow:()=>false}),{rateLimited:true});assert.equal(m.users()[0].subscriptionAccess.used,0);
+ assert.equal(m.resolveSubscription('invalid',{consume:true}),null);
+ assert.ok(m.resolveSubscription(token,{consume:true}));const first=f.store.clock();f.advance(day);
+ assert.ok(m.resolveSubscription(token,{consume:true}));assert.equal(m.resolveSubscription(token,{consume:true}),null);
+ assert.equal(m.users()[0].subscriptionAccess.nextAvailableAt,first+2*day);assert.equal(m.users()[0].subscriptionAccess.status,'额度已用完');
+ f.advance(day-1);assert.equal(m.resolveSubscription(token),null);f.advance(1);assert.ok(m.resolveSubscription(token,{consume:true}));assert.equal(m.resolveSubscription(token),null);
+ m.setSubscriptionAccess(u.id,policy({mode:'closed',limitEnabled:true,maxPulls:2}));f.advance(3*day);assert.equal(m.resolveSubscription(token),null);
+});
+test('访问设置和次数跨模型重建保留；无效设置不覆盖现值；用户之间互不影响',async t=>{
+ const f=await fixture(t),{model:m,user:u,token}=f;
+ m.setSubscriptionAccess(u.id,policy({limitEnabled:true,maxPulls:1}));m.resolveSubscription(token,{consume:true});
+ const second=m.saveUser({name:'其他用户',grants:u.grants});assert.ok(m.resolveSubscription(m.subscription(second.id).token,{consume:true}));
+ const again=createControllerModel(f.store);assert.equal(again.resolveSubscription(token),null);
+ for(const bad of[{mode:'other'},policy({maxPulls:0}),policy({windowDays:1.5}),policy({mode:'until',until:null}),policy({admin:true})])assert.throws(()=>m.setSubscriptionAccess(u.id,bad));
+ assert.equal(m.users().find(x=>x.id===u.id).subscriptionAccess.used,1);
+});
+
+test('实际HTTP并发拉取只放行额度次数，关闭时断连接；管理员接口有登录及CSRF保护',async t=>{
+ const directory=mkdtempSync(join(tmpdir(),'subscription-http-')),app=await createApp({directory,controller:true,controlNext:true,password:'fixture-only',healthEnabled:false});app.store.set('onboarded',true);
+ await new Promise(r=>app.server.listen(0,'127.0.0.1',r));t.after(async()=>{await app.close();rmSync(directory,{recursive:true,force:true});});
+ const base='http://127.0.0.1:'+app.server.address().port,prefix='/'+app.store.get('entrance').value+'/api/',m=app.controller.model;
+ const u=m.saveUser({name:'并发测试',grants:[]}),token=m.subscription(u.id).token;
+ function get(){return new Promise(resolve=>{const req=http.get(base+'/sub/'+token,res=>{res.resume();res.on('end',()=>resolve(res.statusCode));});req.on('error',()=>resolve(0));});}
+ const access=prefix+'controller/users/'+u.id+'/subscription-access',raw=policy({limitEnabled:true,maxPulls:3});
+ const request=(path,data,headers={})=>fetch(base+path,{method:'PUT',headers:{Origin:base,'Content-Type':'application/json',...headers},body:JSON.stringify(data)});
+ assert.equal((await request(access,raw)).status,401);
+ const login=await fetch(base+prefix+'login',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},body:JSON.stringify({username:'admin',password:'fixture-only'})});const session=await login.json(),cookie=login.headers.get('set-cookie').split(';')[0];
+ assert.equal((await request(access,raw,{Cookie:cookie})).status,403);assert.equal((await request(access,raw,{Cookie:cookie,'X-CSRF-Token':session.csrf})).status,200);
+ const codes=await Promise.all(Array.from({length:12},get));assert.equal(codes.filter(x=>x===200).length,3);assert.equal(codes.filter(x=>x===0).length,9);assert.equal(m.users()[0].subscriptionAccess.used,3);
+ m.setSubscriptionAccess(u.id,policy({mode:'closed'}));assert.equal(await get(),0);
+});

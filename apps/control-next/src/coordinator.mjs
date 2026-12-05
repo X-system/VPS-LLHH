@@ -62,8 +62,10 @@ export function createCoordinator(store, {onEnroll = () => {}, onReport = () => 
   function exchange(envelope) {
     const input = envelope?.value;
     if (!input || !identifier(input.nodeId) || !Number.isSafeInteger(input.sequence) || input.sequence < 1) throw new HttpError(401, '通信序号不正确');
-    const sender = node(input.nodeId);
+    const sender = db.prepare('SELECT * FROM next_nodes WHERE id=?').get(input.nodeId);if(!sender)throw new HttpError(401,'服务器未接入或已移除');
     verified('exchange', envelope, sender.public_key);
+    // Only an exact replay of the final signed request can recover a lost disconnect acknowledgement.
+    if(sender.revoked){if(input.sequence===sender.sequence&&digest(JSON.stringify(input))===sender.request_hash)return JSON.parse(store.unseal(sender.response));throw new HttpError(401,'服务器已断开或已移除');}
     if (!Array.isArray(input.receipts) || input.receipts.length > 16) throw new HttpError(400, '执行回执不正确');
     return store.transaction(() => {
       const current = node(input.nodeId), hash = digest(JSON.stringify(envelope.value));
@@ -81,11 +83,12 @@ export function createCoordinator(store, {onEnroll = () => {}, onReport = () => 
         if(task.status==='running')onResult({...task,args:JSON.parse(store.unseal(task.args))},receipt);
         acknowledged.push(task.id);
       }
-      db.prepare("UPDATE next_tasks SET status='expired' WHERE node_id=? AND status='queued' AND expires<=?").run(input.nodeId, clock());
+      db.prepare("UPDATE next_tasks SET status='expired' WHERE node_id=? AND status='queued' AND operation<>'node.disconnect' AND expires<=?").run(input.nodeId, clock());
       let task = db.prepare("SELECT * FROM next_tasks WHERE node_id=? AND status='running' ORDER BY created,id LIMIT 1").get(input.nodeId);
       if (!task) task = db.prepare("SELECT * FROM next_tasks WHERE node_id=? AND status='queued' ORDER BY created,rowid LIMIT 1").get(input.nodeId);
       let command = null;
       if (task) {
+        if(task.operation==='node.disconnect'&&task.status==='queued'){task.expires=clock()+3600000;db.prepare('UPDATE next_tasks SET expires=? WHERE id=?').run(task.expires,task.id);}
         db.prepare("UPDATE next_tasks SET status='running' WHERE id=?").run(task.id);
         command = signed('task', {controllerId: controller.id, nodeId: input.nodeId, taskId: task.id, operation: task.operation, args: JSON.parse(store.unseal(task.args)), expires: task.expires}, signingKey());
       }
@@ -97,6 +100,7 @@ export function createCoordinator(store, {onEnroll = () => {}, onReport = () => 
   }
   function nodes() { return db.prepare('SELECT id,name,role,ipv4,contact FROM next_nodes WHERE revoked=0 ORDER BY rowid').all().map(row => ({...row, online: clock() - row.contact <= 120000})); }
   function rename(id,name){node(id);name=text(name,'服务器名称',{max:48});if(db.prepare('SELECT id FROM next_nodes WHERE name=? AND id<>?').get(name,id))throw new HttpError(409,'已有同名服务器，请更换名称');db.prepare('UPDATE next_nodes SET name=? WHERE id=?').run(name,id);return{name};}
-  function revoke(id) { node(id); db.prepare('UPDATE next_nodes SET revoked=1 WHERE id=?').run(id); }
-  return {createInvite, enroll, queue, exchange, taskView, nodes, rename,revoke, publicIdentity: {id: controller.id, publicKey: controller.publicKey}};
+  function revoke(id) { node(id); db.prepare("UPDATE next_nodes SET revoked=1,name=? WHERE id=?").run('disconnected-'+id,id);db.prepare("UPDATE next_tasks SET status='expired' WHERE node_id=? AND status='queued'").run(id); }
+  function packageResponse(envelope,metadata){const input=envelope?.value;if(!input||!identifier(input.nodeId)||!Number.isSafeInteger(input.at)||Math.abs(clock()-input.at)>60000||typeof input.nonce!=='string'||!/^[a-f0-9-]{36}$/.test(input.nonce))throw new HttpError(401,'更新请求已失效');verified('node-package-request',envelope,node(input.nodeId).public_key);return signed('node-package',{...metadata,nodeId:input.nodeId,nonce:input.nonce},signingKey());}
+  return {packageResponse,createInvite, enroll, queue, exchange, taskView, nodes, rename,revoke, publicIdentity: {id: controller.id, publicKey: controller.publicKey}};
 }

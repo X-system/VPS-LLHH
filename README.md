@@ -29,7 +29,7 @@ CF 令牌使用指定区域的“区域读取”和“DNS 编辑”权限。网�
 ### 总控安装
 
 ```bash
-apt-get -qq update && apt-get -qq -y -o DPkg::Lock::Timeout=180 install curl ca-certificates && f=$(mktemp) && curl -fsSL --retry 3 https://github.com/X-system/VPS-LLHH/releases/download/control-preview/bootstrap-control.sh -o "$f" && bash "$f"
+apt-get -qq -o DPkg::Lock::Timeout=180 update && apt-get -qq -y -o DPkg::Lock::Timeout=180 install curl ca-certificates && f=$(mktemp) && curl -fsSL --retry 3 https://github.com/X-system/VPS-LLHH/releases/download/control-preview/bootstrap-control.sh -o "$f" && bash "$f"
 ```
 
 以上命令使用持续预览的最新构建，面板版本仍为 **0.1.0-test1**；历史固定版本安装包保留。
@@ -43,7 +43,10 @@ apt-get -qq update && apt-get -qq -y -o DPkg::Lock::Timeout=180 install curl ca-
 - 优先使用有效 IP 证书，域名 HTTPS 保留备用；IP 证书未就绪时继续通过域名通信。
 - 配置有排队、执行和最终回执，未确认实际执行不会显示成功。
 - 总控断线时沿用最后授权，保留本机有效期与手动停止状态；流量在恢复后补报，总额度在恢复后校准。
-- SSH 输入 `llhh`，仅提供重新安装和彻底卸载；卸载不删除其他软件或依赖。
+- SSH 输入 `llhh`，提供更新、重装／卸载、启动／停止和查看状态；卸载不删除其他软件或依赖。
+- 总控版本为 **0.1.0-test1**，中转／出口后台节点版本为 **0.1.0-test2**。
+- 用户订阅可关闭、限时开启或常开，也可限制最近 X 天成功拉取 X 次；限制订阅拉取不停止已有节点服务。
+- 断开服务器先等待实际停服确认，再撤销接入；断开后不再连接总控，重新接入需先卸载节点，再运行总控新生成的接入命令。
 - 保留原有官方 Hysteria2、原始 VMess TCP 和 WireGuard 数据通路。
 
 ## 开发与检查

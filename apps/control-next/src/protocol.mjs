@@ -32,7 +32,7 @@ export function verified(purpose, envelope, publicKey) {
 }
 export function checkedOperation(operation, args) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) throw new HttpError(400, '任务参数不正确');
-  if (operation === 'system.inspect' && Object.keys(args).length === 0) return {};
+  if (['system.inspect','node.disconnect'].includes(operation) && Object.keys(args).length === 0) return {};
   if (operation === 'line.set-enabled' && Object.keys(args).length === 2 && ['hy2.att', 'hy2.direct', 'vmess.att', 'vmess.direct'].includes(args.line) && typeof args.enabled === 'boolean') return {line: args.line, enabled: args.enabled};
   const domain=v=>typeof v==='string'&&v.length<=253&&/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(v);
   const keys=list=>Object.keys(args).every(k=>list.includes(k));
