@@ -45,3 +45,9 @@ test('节点更新：校验总控签名与校验和；篡改或撤销的节点�
  const self=f.agent.get('agent-identity'),request=signed('node-package-request',{nodeId:self.id,nonce:'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',at:f.agent.clock()-120000},f.agent.unseal(self.secret));assert.throws(()=>f.service.machine('/machine/v2/update',request),/失效/);
  f.service.coordinator.revoke(f.id);await assert.rejects(downloadNodeUpdate(f.agent,f.directory,async(path,input)=>f.service.machine(path,input)),/未能/);
 });
+
+
+test('缺失安装缓存时，未认证的更新请求仍静默拒绝，不能探测机器接口',async t=>{
+ const f=await fixture(t),old=process.env.LLHH_NEXT_PACKAGE;process.env.LLHH_NEXT_PACKAGE=join(f.directory,'missing-package');t.after(()=>{if(old===undefined)delete process.env.LLHH_NEXT_PACKAGE;else process.env.LLHH_NEXT_PACKAGE=old;});
+ assert.throws(()=>f.service.machine('/machine/v2/update',{value:{}}),e=>e.status===401&&e.silent===true);
+});

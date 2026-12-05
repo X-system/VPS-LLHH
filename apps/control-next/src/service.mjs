@@ -46,8 +46,18 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
     res.writeHead(200,{'Content-Type':'text/x-shellscript; charset=utf-8'});res.end(script);return true;
   }
   function machine(path, envelope) {
-    try { if(path==='/machine/v2/update'){const bundle=readFileSync(process.env.LLHH_NEXT_PACKAGE||new URL('../../../data/control-next-package.tar.gz',import.meta.url));return{metadata:coordinator.packageResponse(envelope,{sha256:createHash('sha256').update(bundle).digest('hex'),version:'0.1.0-test2'}),archive:bundle.toString('base64')};}return path === enrollmentPath ? coordinator.enroll(envelope) : coordinator.exchange(envelope); }
-    catch (error) { if ([400, 401].includes(error.status)) error.silent = true; throw error; }
+    try {
+      if(path==='/machine/v2/update'){
+        let bundle;
+        // Authenticate before accessing the installation cache, including when it is missing.
+        const metadata=coordinator.packageResponse(envelope,()=>{
+          bundle=readFileSync(process.env.LLHH_NEXT_PACKAGE||new URL('../../../data/control-next-package.tar.gz',import.meta.url));
+          return{sha256:createHash('sha256').update(bundle).digest('hex'),version:'0.1.0-test2'};
+        });
+        return{metadata,archive:bundle.toString('base64')};
+      }
+      return path === enrollmentPath ? coordinator.enroll(envelope) : coordinator.exchange(envelope);
+    }catch(error){if([400,401].includes(error.status))error.silent=true;throw error;}
   }
   function disconnectView(id){const task=store.db.prepare("SELECT id FROM next_tasks WHERE node_id=? AND operation='node.disconnect' ORDER BY created DESC,rowid DESC LIMIT 1").get(id);return task?coordinator.taskView(task.id):null;}
   async function api(path, method, input) {
