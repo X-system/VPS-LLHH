@@ -1,0 +1,78 @@
+import {randomUUID} from 'node:crypto';
+import {publicKey} from '../../../src/core-config.mjs';
+import {cloudflareDomains} from './cloudflare.mjs';
+import {centralIssuer,cleanupChallenges} from './issuer.mjs';
+import {HttpError} from '../../../src/validation.mjs';
+import {observeIncident} from '../../../src/incidents.mjs';
+
+export function configurationJobs({store,coordinator,fetch,issue=centralIssuer(store,{fetchImpl:fetch})}){
+ const pending=new Map();let cleaned=false,closed=false;
+ const get=id=>store.get('next-job-'+id);
+ const write=job=>{store.set('next-job-'+job.nodeId,job);return job;};
+ function node(id){const value=coordinator.nodes().find(n=>n.id===id);if(!value)throw new HttpError(404,'服务器不存在');return value;}
+ async function start(input){
+  const target=node(input.nodeId);if(target.role!=='relay')throw new HttpError(400,'请为中转服务器配置用户线路');
+  if(!target.online||!store.get('next-info-'+target.id))throw new HttpError(409,'请等待服务器完成首次上报');
+  if(['running','queued'].includes(get(target.id)?.state))throw new HttpError(409,'此服务器正在配置，请等待完成');
+  if(!Array.isArray(input.protocols)||!input.protocols.length||input.protocols.some(p=>!['hy2','vmess'].includes(p))||new Set(input.protocols).size!==input.protocols.length)throw new HttpError(400,'请选择有效的线路协议');
+  const secret=store.get('next-cf-token');if(!secret)throw new HttpError(409,'请先配置 CF 令牌');
+  const records=await cloudflareDomains({token:store.unseal(secret),fetch}).matching(target.ipv4),record=records.find(r=>r.domain===input.domain);
+  if(!record)throw new HttpError(409,'所选域名没有指向这台服务器，请刷新列表');
+  if(record.proxied)throw new HttpError(409,'此域名开启了代理，请在 DNS 中改为仅 DNS 后重试');
+  if(input.exitNodeId){const exit=node(input.exitNodeId);if(exit.role!=='exit'||!exit.online||!store.get('next-info-'+exit.id))throw new HttpError(409,'所选出口尚未准备好');}
+  const job={id:randomUUID(),nodeId:target.id,domain:record.domain,zoneId:record.zoneId,protocols:input.protocols,exitNodeId:input.exitNodeId||null,state:'running',phase:'prepare',label:'准备证书请求',created:store.clock(),renewOnly:input.renewOnly===true};
+  const certificate=store.get('next-info-'+target.id)?.certificate;
+  if(!job.renewOnly&&certificate?.domain===job.domain&&certificate.notAfter>store.clock()+86400000){job.phase='ready';job.label='复用已生效证书';}
+  return write(job);
+ }
+ function task(job,nodeId,operation,args,phase,label){const queued=coordinator.queue(nodeId,operation,args,{ttl:3600000});write({...job,phase,label,taskId:queued.id});}
+ function result(job){const task=coordinator.taskView(job.taskId);if(['queued','running'].includes(task.status))return null;if(task.status!=='succeeded')throw new Error(task.result?.message||'配置任务未完成');return task.result?.data||{};}
+ function networkPlan(job){
+  const relay=node(job.nodeId),exit=node(job.exitNodeId),relayInfo=store.get('next-info-'+relay.id),exitInfo=store.get('next-info-'+exit.id);
+  publicKey(relayInfo.publicKey);publicKey(exitInfo.publicKey);
+  let allocations=store.get('next-tunnel-addresses')||{};
+  const allocate=id=>{if(!allocations[id]){let n=1;while(Object.values(allocations).includes('10.76.0.'+n))n++;if(n>254)throw new Error('隧道地址已用完');allocations[id]='10.76.0.'+n;}return allocations[id];};
+  const exitAddress=allocate(exit.id),relayAddress=allocate(relay.id);store.set('next-tunnel-addresses',allocations);
+  const attachments={...(store.get('next-exit-attachments')||{}),[relay.id]:exit.id};
+  const peers=Object.entries(attachments).filter(([,e])=>e===exit.id).map(([id])=>{const value=node(id),info=store.get('next-info-'+id);return{publicKey:info.publicKey,address:allocate(id),publicIPv4:value.ipv4,name:value.name};});
+  return{attachments,exit:{address:exitAddress,listenPort:51820,peers},relay:{address:relayAddress,listenPort:51820,peers:[{publicKey:exitInfo.publicKey,address:exitAddress,endpointIPv4:exit.ipv4,endpointPort:51820,name:exit.name}]}};
+ }
+ async function advance(job){
+  try{
+   if(job.phase==='prepare'){task(job,job.nodeId,'certificate.prepare',{domain:job.domain},'csr','生成本机证书请求');return;}
+   if(job.phase==='csr'){
+    const data=result(job);if(!data)return;
+    write({...job,phase:'issuing',label:'申请域名证书'});
+    const certificate=await issue({domain:job.domain,zoneId:job.zoneId,csr:data.csr});
+    task(job,job.nodeId,'certificate.install',{domain:job.domain,certificate},'install','安装并验证证书');return;
+   }
+   if(job.phase==='issuing')throw new Error('证书申请期间服务重启，请确认申请结果后重新配置');
+   if(job.phase==='install'||job.phase==='ready'){
+    if(job.phase==='install'&&!result(job))return;
+    if(job.renewOnly){finish(job);return;}
+    if(job.exitNodeId){const plan=networkPlan(job);store.set('next-network-plan-'+job.nodeId,plan);task(job,job.exitNodeId,'network.configure',plan.exit,'exit','配置出口隧道');return;}
+    task(job,job.nodeId,'relay.configure',{domain:job.domain,protocols:job.protocols,attEnabled:false},'relay','配置并启动线路');return;
+   }
+   if(job.phase==='exit'){if(!result(job))return;const plan=store.get('next-network-plan-'+job.nodeId);task(job,job.nodeId,'network.configure',plan.relay,'network','连接加密出口');return;}
+   if(job.phase==='network'){if(!result(job))return;task(job,job.nodeId,'relay.configure',{domain:job.domain,protocols:job.protocols,attEnabled:true},'relay','配置并启动线路');return;}
+   if(job.phase==='relay'){if(!result(job))return;const plan=store.get('next-network-plan-'+job.nodeId);if(job.exitNodeId&&plan)store.set('next-exit-attachments',plan.attachments);finish(job);}
+  }catch(error){
+   write({...job,state:'failed',label:'配置失败',message:typeof error.message==='string'?error.message.slice(0,200):'配置未完成',finished:store.clock()});
+   observeIncident(store,'next-config:'+job.nodeId,{failed:true,type:'service.failed',line:node(job.nodeId).name,body:'服务器配置失败，请在总控线路管理中查看结果。'});
+  }
+ }
+ function finish(job){write({...job,state:'succeeded',phase:'done',label:'配置完成',finished:store.clock()});observeIncident(store,'next-config:'+job.nodeId,{failed:false,recoveryBody:'服务器配置已完成，线路及证书检查通过。'});}
+ function tick(){
+  if(closed)return;
+  if(!cleaned){cleaned=true;void cleanupChallenges(store,{fetchImpl:fetch});}
+  for(const target of coordinator.nodes()){
+   const job=get(target.id),info=store.get('next-info-'+target.id);
+   if(job?.state==='running'&&!pending.has(target.id)){
+    const work=advance(job).finally(()=>pending.delete(target.id));pending.set(target.id,work);
+   }else if(job?.state==='succeeded'&&info?.certificate?.notAfter<store.clock()+30*86400000&&store.clock()-job.finished>86400000&&!pending.has(target.id)){
+    const work=start({...job,renewOnly:true}).catch(()=>{}).finally(()=>pending.delete(target.id));pending.set(target.id,work);
+   }
+  }
+ }
+ return{start,tick,async close(){closed=true;await Promise.allSettled([...pending.values()]);}};
+}

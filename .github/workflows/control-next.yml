@@ -1,0 +1,41 @@
+name: Unified controller preview
+on:
+  push:
+    branches: [next]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: control-next-preview
+  cancel-in-progress: false
+jobs:
+  verify-and-package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run check
+      - run: npm test
+      - run: for script in install.sh apps/control-next/bootstrap-node.sh apps/control-next/bootstrap-control.sh apps/control-next/install-node.sh apps/control-next/install-control.sh apps/control-next/repair-node.sh apps/control-next/ssh-menu.sh; do bash -n "$script"; done
+      - run: python scripts/build_next_release.py
+      - name: Publish independent preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./apps/control-next/package.json').version")
+          tag="control-v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo 'This preview version already exists; kept its published files unchanged.'
+            exit 0
+          fi
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false --title "【统一总控】$version" --notes-file "apps/control-next/releases/$version.md" "dist/llhh-control-v$version.tar.gz" "dist/llhh-control-v$version.tar.gz.sha256" apps/control-next/bootstrap-control.sh

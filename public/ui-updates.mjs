@@ -20,10 +20,12 @@ export function showUpdatePrompt(ctx,status,{notesOnly=false}={}){
  dialog.querySelector('[data-now]')?.addEventListener('click',async event=>{const button=event.currentTarget,note=dialog.querySelector('[data-update-error]');button.disabled=true;note.hidden=true;try{const accepted=await startUpdate(ctx,{required});if(accepted){leaving=true;close();}}catch(e){note.hidden=false;note.textContent=e.message;}finally{button.disabled=false;}});
 }
 export async function checkUpdateGate(ctx){
+ if(ctx.state.meta?.generation==='next')return false;
  if(!ctx.state.csrf)return false;let status;try{status=await ctx.api('updates');}catch(error){if(error.mandatory)return true;return false;}
  ctx.state.lastUpdateStatus=status;if(!status.required)return false;ctx.state.mandatoryUpdate=status;showUpdatePrompt(ctx,status);return true;
 }
 export async function updateReminder(ctx){
+ if(ctx.state.meta?.generation==='next')return;
  if(!ctx.state.csrf||document.querySelector('#app')?.dataset.updating)return;
  let status;try{status=await ctx.api('updates');}catch{return;}
  if(status.required){ctx.state.mandatoryUpdate=status;showUpdatePrompt(ctx,status);return;}

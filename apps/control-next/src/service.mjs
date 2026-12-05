@@ -1,0 +1,97 @@
+import {createCoordinator} from './coordinator.mjs';
+import {cloudflareDomains} from './cloudflare.mjs';
+import {machinePath, enrollmentPath} from './protocol.mjs';
+import {HttpError} from '../../../src/validation.mjs';
+import {token} from '../../../src/security.mjs';
+import {digest} from '../../../src/security.mjs';
+import {configurationJobs} from './configuration.mjs';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {enqueueEvent} from '../../../src/bark.mjs';
+import {observeIncident} from '../../../src/incidents.mjs';
+import {isIP} from 'node:net';
+
+// Mounted only in the new controller, behind the existing admin session and CSRF gate.
+export function createControlNextService({store, origin, tls, fetch,model,request}) {
+  let origins=origin?.startsWith('https://')?[origin]:[],lastAddressCheck=0,checkingAddress=null;
+  const coordinator = createCoordinator(store,{
+    onEnroll(node){if(!model)return;const secret=token();store.set('next-report-'+node.id,store.seal(secret));store.set('next-joined-'+node.id,store.clock());model.addNode({snapshot:{nodeId:node.id,serverName:node.name,role:node.role,lines:[]},reportToken:secret,pull:true});store.db.prepare('UPDATE cc_nodes SET contact=? WHERE id=?').run(store.clock(),node.id);},
+    onReport(id,input){if(!model)return null;const encoded=store.get('next-report-'+id);if(!encoded)throw new HttpError(401,'服务器报告身份缺失');const result=model.report(id,store.unseal(encoded),input);if(input.next&&typeof input.next==='object')store.set('next-info-'+id,input.next);return{...result,origins};},
+    onResult(task,receipt){
+      if(!model||!task.operation.startsWith('line.')||store.clock()-(store.get('next-joined-'+task.node_id)||0)<300000)return;
+      const node=model.nodes().find(n=>n.id===task.node_id),line=node?.lines.find(l=>l.id===task.args.line)?.name||node?.name||'线路';
+      observeIncident(store,'next-operation:'+task.node_id+':'+task.args.line,{failed:receipt.status==='failed',type:'service.failed',line,body:`“${line}”操作失败：${receipt.message}`,recoveryBody:`“${line}”操作已完成，之前的操作异常已解除。`});
+      if(receipt.status==='succeeded'&&task.operation==='line.set-enabled')enqueueEvent(store,task.args.enabled?'service.started':'service.stopped',{line,body:`“${line}”已${task.args.enabled?'启动':'停止'}。`},{key:'next-task:'+task.id,cooldown:0});
+    }
+  });
+  const paths = new Set([machinePath, enrollmentPath]);
+  const jobs=configurationJobs({store,coordinator,fetch});
+  function download(req,res,path){
+    if(!['/machine/v2/install','/machine/v2/package'].includes(path))return false;
+    if(req.method!=='GET'||!req.socket.encrypted){res.destroy();return true;}
+    const match=/^Bearer ([a-f0-9-]{36})\.([A-Za-z0-9_-]{32,128})$/.exec(req.headers.authorization||'');
+    const invite=match&&store.db.prepare('SELECT * FROM next_invites WHERE id=?').get(match[1]);
+    if(!invite||invite.expires<=store.clock()||invite.node_id||invite.secret_hash!==digest(match[2])){res.destroy();return true;}
+    const bundle=readFileSync(process.env.LLHH_NEXT_PACKAGE||new URL('../../../data/control-next-package.tar.gz',import.meta.url));
+    if(path.endsWith('/package')){res.writeHead(200,{'Content-Type':'application/gzip','Content-Length':bundle.length});res.end(bundle);return true;}
+    const join={origin,invite:{id:invite.id,secret:match[2],controllerId:coordinator.publicIdentity.id,controllerKey:coordinator.publicIdentity.publicKey},role:invite.role};
+    const script=readFileSync(new URL('../bootstrap-node.sh',import.meta.url),'utf8').replace('@@JOIN@@',Buffer.from(JSON.stringify(join)).toString('base64')).replace('@@CHECKSUM@@',createHash('sha256').update(bundle).digest('hex'));
+    res.writeHead(200,{'Content-Type':'text/x-shellscript; charset=utf-8'});res.end(script);return true;
+  }
+  function machine(path, envelope) {
+    try { return path === enrollmentPath ? coordinator.enroll(envelope) : coordinator.exchange(envelope); }
+    catch (error) { if ([400, 401].includes(error.status)) error.silent = true; throw error; }
+  }
+  async function api(path, method, input) {
+    if(path==='panel/domains'&&method==='GET'){
+      if(!request)throw new HttpError(501,'当前实例未连接系统执行器');
+      const secret=store.get('next-cf-token');if(!secret)throw new HttpError(409,'请先保存 CF 令牌');
+      const info=await request('inspect'),cert=await request('certificate-status');
+      return{domains:await cloudflareDomains({token:store.unseal(secret),fetch}).matching(info.publicIPv4),currentDomain:cert.certificateDomain||cert.domain||null};
+    }
+    if (path === 'nodes' && method === 'GET') return {nodes: coordinator.nodes()};
+    if(path==='state'&&method==='GET')return{nodes:coordinator.nodes().map(n=>({...n,info:store.get('next-info-'+n.id)||null,job:store.get('next-job-'+n.id)||null})),cloudflare:!!store.get('next-cf-token'),communication:{preferred:origins[0]||null,origins}};
+    if(path==='configure'&&method==='POST')return jobs.start(input);
+    if (path === 'invites' && method === 'POST') {
+      if (!tls?.cert || !origin?.startsWith('https://')) throw new HttpError(409, '请先为总控启用有效 HTTPS，再生成服务器安装接入信息');
+      const invite=coordinator.createInvite(input),auth=invite.id+'.'+invite.secret;
+      const command=`apt-get -qq update && apt-get -qq -y -o DPkg::Lock::Timeout=180 install curl ca-certificates && f=$(mktemp) && curl -fsSL --retry 2 -H 'Authorization: Bearer ${auth}' '${origin}/machine/v2/install' -o "$f" && bash "$f"`;
+      return {...invite,command};
+    }
+    if (path === 'tasks' && method === 'POST') return coordinator.queue(input.nodeId, input.operation, input.args);
+    const task = /^tasks\/([a-f0-9-]{36})$/.exec(path);
+    if (task && method === 'GET') return coordinator.taskView(task[1]);
+    if (path === 'cloudflare' && method === 'GET') return {configured: !!store.get('next-cf-token')};
+    if (path === 'cloudflare' && method === 'PUT') {
+      await cloudflareDomains({token: input.token, fetch}).matching('0.0.0.0');
+      store.set('next-cf-token', store.seal(input.token));
+      return {configured: true};
+    }
+    const domain = /^nodes\/([A-Za-z0-9_-]{1,80})\/domains$/.exec(path);
+    if (domain && method === 'GET') {
+      const node = coordinator.nodes().find(row => row.id === domain[1]);
+      if (!node) throw new HttpError(404, '服务器不存在');
+      const encoded = store.get('next-cf-token');
+      if (!encoded) throw new HttpError(409, '请先配置 CF 令牌');
+      return {domains: await cloudflareDomains({token: store.unseal(encoded), fetch}).matching(node.ipv4)};
+    }
+    throw new HttpError(404, '此项新总控功能尚未接通');
+  }
+  async function certificateSettings(data){
+    const current=new URL(origin),usingIp=origins.some(value=>isIP(new URL(value).hostname)===4);
+    if(coordinator.nodes().length&&!isIP(current.hostname)&&data.domain!==current.hostname&&!usingIp)throw new HttpError(409,'当前节点使用此域名通信，IP证书尚未就绪；为避免中断，暂不能更换总控域名');
+    const secret=store.get('next-cf-token');if(!secret)throw new HttpError(409,'请先在域名授权中保存 CF 令牌');
+    const info=await request('inspect'),records=await cloudflareDomains({token:store.unseal(secret),fetch}).matching(info.publicIPv4),record=records.find(r=>r.domain===data.domain);
+    if(!record||record.proxied)throw new HttpError(409,'请选择指向本机且未开启代理的域名');
+    return{...data,token:store.unseal(secret),zoneId:record.zoneId,email:'admin@'+record.domain};
+  }
+  function tick(){
+    jobs.tick();
+    if(request&&!checkingAddress&&store.clock()-lastAddressCheck>60000){lastAddressCheck=store.clock();checkingAddress=request('pairing-ip-certificate').then(value=>{const candidates=[];if(value?.ip&&isIP(value.ip)===4&&value.notAfter>store.clock()){const url=new URL(origin);url.hostname=value.ip;url.protocol='https:';candidates.push(url.origin);}if(origin?.startsWith('https://'))candidates.push(origin);origins=[...new Set(candidates)];}).catch(()=>{}).finally(()=>{checkingAddress=null;});}
+    for(const node of model?.nodes()||[]){
+      if(!node.online||store.clock()-(store.get('next-joined-'+node.id)||0)<300000||store.get('next-job-'+node.id)?.state==='running')continue;
+      for(const line of node.lines)observeIncident(store,'next-line:'+node.id+':'+line.id,{failed:line.state==='unavailable',type:'service.failed',line:line.name,body:`“${line.name}”运行异常，请检查线路。`,recoveryType:line.state==='stopped'?'monitor.closed':'monitor.recovered',recoveryBody:line.state==='stopped'?`“${line.name}”已主动停止，本次异常监控结束。`:`“${line.name}”已恢复正常。`,graceMs:15000});
+    }
+  }
+  return {coordinator, paths, machine, api,download,certificateSettings,tick,async close(){await jobs.close();await checkingAddress;}};
+}

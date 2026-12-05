@@ -2,6 +2,7 @@ import{listenPorts}from'./listen-ports.mjs';
 import{setTimeout as portWait}from'node:timers/promises';
 import{createLinePortDriver}from'./line-port-driver.mjs';
 import{componentValue,layout}from'./component.mjs';
+import{installIssuedCertificate}from'../apps/control-next/src/issued-certificate.mjs';
 import{execFile}from'node:child_process';
 import{promisify}from'node:util';
 import{mkdir,readFile,writeFile,rename,lstat,unlink}from'node:fs/promises';
@@ -309,6 +310,7 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
   if(['stop','stop-all','network-down','emergency-stop'].includes(action)&&!Object.hasOwn(data,'expectedAutomationToken'))tripFuse(directory,'automation');
   if(Object.hasOwn(data,'expectedAutomationToken')&&readFuse(directory,'automation')!==data.expectedAutomationToken)throw new Error('已收到新的手动停止操作，自动配置已取消');
   if(['start','restart','configure-relay','configure-network','switch-role','release-emergency','policy','certificate-configure','certificate-issue','update-source','update-start','update-reserve','update-cancel','update-rollback','network-up','panel-configure','reload-panel-certificate','reload-hy2-certificate','repair-profile','repair-network','repair-guard','forget-network'].includes(action))await assertMaintenanceIdle();
+  if(action==='certificate-install')return installIssuedCertificate(data,{directory:join(directory,'certs'),atomicWrite});
   if(action==='probe-status')return probeStatus();
   if(action==='line-port-plan'){await assertMaintenanceIdle();return portChanges.plan(data.stream);}
   if(action==='line-port-change'){await assertMaintenanceIdle();return portChanges.action(data);}

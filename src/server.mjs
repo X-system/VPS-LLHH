@@ -8,6 +8,7 @@ import{saveLineOrder}from'./line-catalog.mjs';
 import{controllerHealth}from'../apps/controller/src/health.mjs';
 import{createControllerHost}from'../apps/controller/src/host.mjs';
 import{createControllerService}from'../apps/controller/src/service.mjs';
+import{createControlNextService}from'../apps/control-next/src/service.mjs';
 import{createControllerNode}from'../apps/controller/src/node.mjs';
 import{controllerPath,controllerReportPath}from'../apps/controller/src/transport.mjs';
 import{controllerManaged}from'./controller-mode.mjs';
@@ -56,15 +57,17 @@ import{connectionStates}from'./line-state.mjs';
 import{createLineActionQueue}from'./line-action-queue.mjs';
 import{notificationSettingsView,saveNotificationProfile,setNotificationEnabled,notificationTestMessage}from'./alert-settings.mjs';
 
-const controllerAssets=new Set(['controller.js','controller.css','backup-ui.js','maintenance-ui.js','access-ui.js','alerts-ui.js','updates-ui.js']);
+const controllerAssets=new Set(['next-ui.js','next-ui.css','controller.js','controller.css','backup-ui.js','maintenance-ui.js','access-ui.js','alerts-ui.js','updates-ui.js']);
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
 const assets = new Map([['', ['index.html','text/html; charset=utf-8']],...['ui-access-change.mjs','ui-access-probe.mjs','ui-diagnostics.mjs','ui-startup.js','ui-dialog.mjs','ui-activation.mjs','ui-port-change.mjs','ui-communication.mjs','ui-order.mjs','app.js','ui-controller-link.mjs','ui-alert-settings.mjs','ui-updates.mjs','presence.mjs','ui-kit.mjs','ui-help.mjs','ui-pages.mjs','ui-peer-order.mjs','ui-config.mjs','ui-mobile.mjs','ui-monitor.mjs','ui-feedback.mjs','ui-health.mjs','ui-user-details.mjs','ui-first-user.mjs','ui-request.mjs','ui-onboarding.mjs','ui-pairing.mjs','ui-service-settings.mjs'].map(name=>[name,[name,'text/javascript; charset=utf-8']]),...['ui-dialog.css','ui-activation.css','style.css','ui-style.css','ui-mobile.css','ui-monitor.css','ui-feedback.css','ui-health.css'].map(name=>[name,[name,'text/css; charset=utf-8']]),['login-background.png',['login-background.png','image/png']]]);
 const DAY = 86400_000;
 const controllerVersion=JSON.parse(readFileSync(new URL('../apps/controller/package.json',import.meta.url),'utf8')).version;
+const controlNextVersion=JSON.parse(readFileSync(new URL('../apps/control-next/package.json',import.meta.url),'utf8')).version;
 const nodeVersion=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
 
 export async function createApp(options = {}) {
-  const appVersion=options.controller?controllerVersion:nodeVersion;
+  if(options.controlNext&&!options.controller)throw new Error('新总控功能只能由总控程序启用');
+  const appVersion=options.controlNext?controlNextVersion:options.controller?controllerVersion:nodeVersion;
   const configuredOrigins=new Map();
   for(const value of [options.origin,...(options.allowedOrigins||[])].filter(Boolean)){
     const parsed=new URL(value);
@@ -101,13 +104,16 @@ export async function createApp(options = {}) {
   const tls = options.tls;
   const systemRequest=options.systemRequest;
   const lineActions=createLineActionQueue({store,request:systemRequest,onComplete:()=>{void health.sample(true);void portMonitor.tick();}});
-  const controller=options.controller?createControllerService({store,origin:options.origin,tls,transport:options.controllerTransport,allowLocal:!!options.allowLocalController}):null;
+  const controller=options.controller?createControllerService({store,origin:options.origin,tls,transport:options.controllerTransport,allowLocal:!!options.allowLocalController,startupGrace:options.controlNext?120000:0}):null;
+  const controlOrigin=options.controlNext&&options.origin&&options.communicationPort?(()=>{const url=new URL(options.origin);url.port=String(options.communicationPort);return url.origin;})():options.origin;
+  const controlNext=options.controlNext?createControlNextService({store,origin:controlOrigin,tls,fetch:options.fetchImpl,model:controller.model,request:systemRequest}):null;
   const controllerNode=controller?null:createControllerNode({stop:systemRequest?()=>serviceAction(store,{action:'stop-all'},systemRequest):undefined,store,origin:options.origin,tls,endpoint:()=>pairingChannel.endpoint(),transport:options.controllerTransport,allowLocal:!!options.allowLocalController});
   const portChanges=createPortChanges({store,request:systemRequest,controllerNode,nodeTransport:options.controllerTransport,attTransport:options.pairingTransport,allowLocal:!!options.allowLocalController||!!options.allowLocalPairing});
   if(options.onboarding===true&&!store.get('onboarded')&&!store.get('onboarding')){store.set('onboarding',{version:2,step:'account',completed:[],draft:{}});store.set('settings',{...store.get('settings'),uiVersion:2});}
   const onboarding=createOnboarding({store,request:systemRequest,fetchImpl:options.fetchImpl,allowLocalBark:!!options.allowLocalBark,resolve:options.resolveDomain});
   const pairingMux=!options.controller&&!!(options.production&&systemRequest||options.pairingCertificateProvider),managementMux=pairingMux||!!(options.production&&systemRequest&&tls);
-  const pairingChannel=createPairingChannel({origin:options.origin,tls,material:pairingMux?options.pairingCertificateProvider||(()=>systemRequest('pairing-certificate')):undefined,ipMaterial:managementMux?()=>systemRequest('pairing-ip-certificate'):undefined,enable:material=>server.addPairingCertificate(material),inspect:()=>systemRequest('inspect'),resolveDomain:options.pairingResolveDomain,allowLocal:!!options.allowLocalPairing,clock:options.pairingClock});
+  let communicationServer=null;
+  const pairingChannel=createPairingChannel({origin:options.origin,tls,material:pairingMux?options.pairingCertificateProvider||(()=>systemRequest('pairing-certificate')):undefined,ipMaterial:managementMux?()=>systemRequest('pairing-ip-certificate'):undefined,enable:material=>{server.addPairingCertificate(material);communicationServer?.addPairingCertificate(material);},inspect:()=>systemRequest('inspect'),resolveDomain:options.pairingResolveDomain,allowLocal:!!options.allowLocalPairing,clock:options.pairingClock});
   const communication=createAttCommunication({store,endpoint:()=>pairingChannel.endpoint(),request:options.attIdentityRequest,allowLocal:!!options.allowLocalPairing});
   const pairing=createPairing({store,channel:pairingChannel,request:systemRequest,origin:options.origin,tls,transport:options.pairingTransport,fetchImpl:options.fetchImpl,allowLocal:!!options.allowLocalPairing,applyServices:options=>onboarding.apply({},options)});
   const pairingLimiter=new RateLimiter({max:60,window:60000,capacity:1024,clock:store.clock});
@@ -138,7 +144,7 @@ export async function createApp(options = {}) {
   }
   function metadata() {
     const config = store.get('settings');
-    return { transport:{secure:!!tls,httpFallback:!!options.httpFallback,ipCertificate:store.get('ip-certificate-status')||null},version:appVersion,product:controller?'controller':'node',management:controllerNode?.view()||null,serverName: config.serverName, role: config.role, setupComplete: !!store.get('onboarded'),onboarding:{active:onboarding.view().active},uiVersion:config.uiVersion||1,systemChangesEnabled:!!systemRequest,appearance:appearanceView(store) };
+    return { transport:{secure:!!tls,httpFallback:!!options.httpFallback,ipCertificate:store.get('ip-certificate-status')||null},version:appVersion,generation:options.controlNext?'next':'legacy',product:controller?'controller':'node',management:controllerNode?.view()||null,serverName: config.serverName, role: config.role, setupComplete: !!store.get('onboarded'),onboarding:{active:onboarding.view().active},uiVersion:config.uiVersion||1,systemChangesEnabled:!!systemRequest,appearance:appearanceView(store) };
   }
   let updateStatusCache=null,updateStatusAt=0,updateStatusPending=null;
   async function updateView(){if(!systemRequest)return null;if(Date.now()-updateStatusAt<500)return updateStatusCache;if(updateStatusPending)return updateStatusPending;updateStatusPending=systemRequest('update-status').then(value=>{updateStatusCache=value;updateStatusAt=Date.now();return value;}).catch(()=>null).finally(()=>{updateStatusPending=null;});return updateStatusPending;}
@@ -150,7 +156,7 @@ export async function createApp(options = {}) {
     const entrance=store.get('entrance'),prefix=`/${entrance.value}/`,pathname=String(req.url||'').split('?')[0];
     const panelPath=pathname.startsWith(prefix)&&!/%|\\|\/\//.test(pathname)&&!pathname.split('/').some(part=>part==='.'||part==='..');
     const subscriptionMatch=/^\/sub\/([A-Za-z0-9_-]{24,128})$/.exec(pathname);
-    const machinePath=pathname===pairingPath&&!controller||pathname===attIdentityPath&&!controller||pathname===controllerPath&&!!controllerNode||pathname===controllerReportPath&&!!controller;
+    const machinePath=pathname===pairingPath&&!controller||pathname===attIdentityPath&&!controller||pathname===controllerPath&&!!controllerNode||pathname===controllerReportPath&&!!controller||!!controlNext?.paths.has(pathname)||!!controlNext&&['/machine/v2/install','/machine/v2/package'].includes(pathname);
     if(!panelPath&&!(req.method==='GET'&&subscriptionMatch)&&!machinePath)return res.destroy();
     if(req.headers.expect){if(!panelPath)return res.destroy();if(req.headers.expect.toLowerCase()==='100-continue')res.writeContinue();else return res.writeHead(417).end();}
     const machineBody=async limit=>{try{const value=await body(req,limit);if(!value||typeof value!=='object'||Array.isArray(value))throw new HttpError(400,'通信请求格式不正确');return value;}catch(error){error.silent=true;throw error;}};
@@ -170,6 +176,11 @@ export async function createApp(options = {}) {
     res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     if (tls&&req.socket.encrypted&&!pairingChannel.accepts(req)) res.setHeader('Strict-Transport-Security','max-age=31536000');
     try {
+      if(controlNext?.download(req,res,pathname))return;
+      if(controlNext?.paths.has(pathname)){
+        if(req.method!=='POST'||!req.socket.encrypted||!pairingLimiter.allow(req.socket.remoteAddress))return res.destroy();
+        return json(res,200,controlNext.machine(pathname,await machineBody(1024*1024)));
+      }
       const diagnosticSuffix=pathname.startsWith(prefix)?pathname.slice(prefix.length):null;
       diagnosticResource=assets.has(diagnosticSuffix)?diagnosticSuffix||'index.html':controllerAssets.has(diagnosticSuffix)||['panel.css','appearance.css'].includes(diagnosticSuffix)?diagnosticSuffix:diagnosticSuffix?.startsWith('api/')?'api/'+(['meta','session','bootstrap','onboarding','diagnostics','diagnostic-log','client-diagnostics','services','certificate','panel-network','updates','controller','users','settings','health','logs','bark','network','relay','notification-settings','notification-test'].includes(diagnosticSuffix.split('/')[1])?diagnosticSuffix.split('/')[1]:'other'):null;
       const auxiliaryTls=pairingMux&&req.socket.encrypted&&(!tls||!requestOrigin(req));
@@ -251,7 +262,7 @@ export async function createApp(options = {}) {
         const data = readFileSync(controller&&file==='index.html'?new URL('../apps/controller/public/index.html',import.meta.url):join(publicDirectory,file));
         return sendStaticAsset(req,res,data,type,(controller?'controller:':'node:')+file);
       }
-      if(controller&&req.method==='GET'&&controllerAssets.has(suffix)){const data=readFileSync(new URL('../apps/controller/public/'+suffix,import.meta.url));return sendStaticAsset(req,res,data,suffix.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8','controller:'+suffix);}
+      if(controller&&req.method==='GET'&&controllerAssets.has(suffix)){const data=readFileSync(new URL((suffix.startsWith('next-ui.')?'../apps/control-next/public/':'../apps/controller/public/')+suffix,import.meta.url));return sendStaticAsset(req,res,data,suffix.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8','controller:'+suffix);}
       if (req.method === 'GET' && suffix === 'api/meta') return json(res,200,metadata());
       if(req.method==='POST'&&suffix==='api/bootstrap'){
         if(!loginLimiter.allow(req.socket.remoteAddress))throw new HttpError(429,'请求过于频繁，请稍后再试');
@@ -286,7 +297,12 @@ export async function createApp(options = {}) {
       if (!['GET','HEAD'].includes(req.method) && req.headers['x-csrf-token'] !== session.csrf) throw new HttpError(403,'操作验证失败，请刷新后重试');
       if(!['GET','HEAD'].includes(req.method)&&['api/network','api/relay','api/role','api/service-setup','api/services/port','api/backup/import','api/backup/rollback'].includes(suffix)&&lineActions.snapshot().some(job=>['queued','running'].includes(job.state)))throw new HttpError(409,'线路操作正在排队，请完成后再修改线路配置');
       if (req.method === 'GET' && suffix === 'api/session') return json(res,200,{ csrf:session.csrf,...metadata(),username:store.db.prepare('SELECT username FROM admin WHERE id=1').get().username });
+      if(controlNext&&suffix.startsWith('api/control-next/')){
+        if(!store.get('onboarded'))throw new HttpError(409,'请先完成总控首次设置');
+        return json(res,200,await controlNext.api(suffix.slice(17),req.method,['GET','HEAD'].includes(req.method)?null:await body(req,65536)));
+      }
       if(controller){
+        if(controlNext&&(suffix.startsWith('api/controller/backup/')||['api/tcp-acceleration','api/controller-system/logs','api/updates','api/updates/logs'].includes(suffix)))throw new HttpError(404,'新总控不提供此功能');
         const shared=new Set(['api/diagnostic-log','api/diagnostics','api/audit','api/att-communication','api/health','api/onboarding','api/logout','api/entrance/rotate','api/settings','api/appearance','api/account','api/bark','api/bark/test','api/notification-settings','api/notification-settings/test','api/notification-settings/preview','api/notification-control','api/notification-test','api/alerts','api/tcp-acceleration','api/controller-system/logs','api/certificate','api/panel-network','api/updates','api/updates/logs']);
         if(suffix.startsWith('api/controller/')){if(!store.get('onboarded'))throw new HttpError(409,'请先完成总控首次设置');return json(res,200,await controller.api(suffix.slice(15),req.method,['GET','HEAD'].includes(req.method)?null:await body(req,12*1024*1024),origin));}
         if(!shared.has(suffix))throw new HttpError(404,'总控不提供该节点操作');
@@ -479,7 +495,8 @@ export async function createApp(options = {}) {
           return json(res,200,saved&&!status.configured?{...status,configured:true,importPending:true,domain:saved.domain,email:saved.email,zoneId:saved.zoneId,staging:saved.staging}:status);
         }
         if(req.method==='PUT'){
-          const data=await body(req),saved=readSecret(store,'certificate-settings');
+          let data=await body(req);const saved=readSecret(store,'certificate-settings');
+          if(controlNext)data=await controlNext.certificateSettings(data);
           data.domain=text(data.domain,'代理域名',{max:253}).toLowerCase();for(const key of['token','email','zoneId'])if(typeof data[key]==='string')data[key]=data[key].trim();
           if(!data.zoneId)data.zoneId=saved?.domain===data.domain?saved.zoneId:await onboarding.zone(data.domain,data.token||saved?.token);
           const result=await systemRequest('certificate-configure',{...data,token:data.token||saved?.token});
@@ -579,6 +596,10 @@ export async function createApp(options = {}) {
     }
   };
   const server = managementMux?createManagementServer({tls,handler}):tls ? https.createServer(tls,handler) : http.createServer(handler);
+  if(options.controlNext&&options.communicationPort){
+    communicationServer=createManagementServer({tls,handler:(req,res)=>String(req.url||'').startsWith('/machine/v2/')?handler(req,res):res.destroy()});
+    await new Promise((done,reject)=>{communicationServer.once('error',reject);communicationServer.listen(options.communicationPort,options.communicationHost||'127.0.0.1',()=>{communicationServer.off('error',reject);done();});});
+  }
   if(!managementMux)hardenHttpServer(server,handler);
   if(managementMux)await pairingChannel.refresh();
   server.requestTimeout=15000; server.headersTimeout=10000;
@@ -598,9 +619,9 @@ export async function createApp(options = {}) {
     flushEvents();
   },30000);
   const controllerHost=controller?createControllerHost({store,request:systemRequest,enabled:options.production===true&&process.platform==='linux'&&!!systemRequest}):null;void controllerHost?.tick();
-  const controllerTick=()=>{if(!controller)return;try{void controller.repair().catch(()=>{});}catch{store.set('worker-health',{at:store.clock(),ok:false});}};const controllerTimer=controller?setInterval(controllerTick,5000):null;controllerTimer?.unref();controllerTick();
+  const controllerTick=()=>{if(!controller)return;try{void controller.repair().catch(()=>{});controlNext?.tick();}catch{store.set('worker-health',{at:store.clock(),ok:false});}};const controllerTimer=controller?setInterval(controllerTick,options.controlNext?3000:5000):null;controllerTimer?.unref();controllerTick();
   timer.unref();const portMonitor=createPortMonitor({store,request:systemRequest,enabled:options.portMonitorEnabled??(options.production===true&&!!systemRequest),...options.portMonitorOptions});void portChanges.tick().catch(()=>{});const history=createHistorySampler(store);const health=createNodeHealth({store,request:systemRequest,enabled:options.healthEnabled??(options.production===true&&!!systemRequest),...options.healthOptions});
-  return { server,store,maintenance,history,health,onboarding,pairing,communication,controller,controllerNode, async close() { await lineActions.close();clearInterval(timer);if(controllerTimer)clearInterval(controllerTimer);history.close();await controllerHost?.close();await health.close();await portMonitor.close();await portChanges.close(); await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve())); await pairingChannel.wait();await communication.close();while(dispatching)await new Promise(resolve=>setTimeout(resolve,20));await onboarding.wait();await controller?.wait();store.close(); } };
+  return { server,store,maintenance,history,health,onboarding,pairing,communication,controller,controllerNode, async close() { await lineActions.close();clearInterval(timer);if(controllerTimer)clearInterval(controllerTimer);history.close();await controllerHost?.close();await health.close();await portMonitor.close();await portChanges.close(); await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve())); await pairingChannel.wait();await communication.close();while(dispatching)await new Promise(resolve=>setTimeout(resolve,20));await onboarding.wait();await controller?.wait();await controlNext?.close();if(communicationServer)await new Promise((done,reject)=>communicationServer.close(e=>e?reject(e):done()));store.close(); } };
 }
 
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {

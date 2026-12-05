@@ -1,0 +1,8 @@
+{
+  "name": "llhh-control-next",
+  "version": "0.2.0-test1",
+  "private": true,
+  "type": "module",
+  "description": "统一总控与无网页节点的开发入口，尚未发布",
+  "scripts": {"start": "node src/server.mjs"}
+}

@@ -4,7 +4,7 @@ import{promisify}from'node:util';
 import{port,interfaceName}from'./core-config.mjs';
 
 const execute=promisify(execFile);
-const ownedTags=new Set([componentValue('vps-panel-web'),componentValue('vps-panel-ip-certificate'),componentValue('vps-panel-wireguard'),componentValue('vps-panel-forward'),componentValue('vps-panel-vmess-att'),componentValue('vps-panel-vmess-direct'),componentValue('vps-panel-hy2-att'),componentValue('vps-panel-hy2-direct')]);
+const ownedTags=new Set([componentValue('vps-panel-node-link'),componentValue('vps-panel-web'),componentValue('vps-panel-ip-certificate'),componentValue('vps-panel-wireguard'),componentValue('vps-panel-forward'),componentValue('vps-panel-vmess-att'),componentValue('vps-panel-vmess-direct'),componentValue('vps-panel-hy2-att'),componentValue('vps-panel-hy2-direct')]);
 export function addedRules(text){
  return text.split('\n').filter(line=>line.startsWith('ufw ')).map(line=>{
   const at=line.indexOf(' comment '),spec=(at<0?line.slice(4):line.slice(4,at)).trim(),comment=at<0?'':line.slice(at+9).trim();

@@ -255,6 +255,16 @@ pathlib.Path('/etc/vps-panel/identities.json').write_text(json.dumps(identities)
 pathlib.Path('/etc/vps-panel/accounts.json').write_text(json.dumps(accounts))
 PY
 PRESERVE_CERT=0
+if [[ ${LLHH_HEADLESS_NODE:-0} == 1 ]];then
+ cat >/etc/vps-panel/web.env <<EOF
+NODE_ENV=production
+VPS_DATA_DIR=/var/lib/vps-panel
+VPS_HOST=127.0.0.1
+VPS_PORT=$PANEL_PORT
+VPS_ORIGIN=http://$PANEL_IP:$PANEL_PORT
+VPS_AGENT_ENABLED=1
+EOF
+else
 if [[ $RESTORE == 1 && -s /etc/vps-panel/certs/panel-fullchain.pem && -s /etc/vps-panel/certs/panel-privkey.pem ]]; then PRESERVE_CERT=1;fi
 if [[ $PRESERVE_CERT == 1 ]] && grep -qx 'VPS_HTTP_FALLBACK=1' /etc/vps-panel/web.env;then PRESERVE_CERT=0;fi
 if [[ $PRESERVE_CERT == 1 ]]; then
@@ -283,6 +293,7 @@ EOF
 if [[ $PRESERVE_CERT == 0 ]];then
  llhh_step '申请受信任IP证书（最多60秒，失败后继续安装）'
  /usr/local/lib/vps-panel/runtime/bin/node /usr/local/lib/vps-panel/app/src/ip-certificate-cli.mjs --initial
+fi
 fi
 LLHH_INSTALL_ROLE="$INSTALL_ROLE" /usr/local/lib/vps-panel/runtime/bin/node --input-type=module - <<'JS'
 import{writeFileSync}from'node:fs';
@@ -320,8 +331,10 @@ llhh_step '启动管理服务并验证配置'
 systemctl daemon-reload
 START_UNITS=(vps-panel-agent.service vps-panel-web.service vps-panel-ip-certificate.timer)
 VERIFY_UNITS=(/etc/systemd/system/vps-panel-agent.service /etc/systemd/system/vps-panel-web.service)
+if [[ ${LLHH_HEADLESS_NODE:-0} == 1 ]];then START_UNITS=(vps-panel-agent.service);VERIFY_UNITS=(/etc/systemd/system/vps-panel-agent.service);fi
 if [[ $INSTALL_ROLE != controller ]];then
- START_UNITS+=(vps-panel-auth.service vps-panel-worker.service)
+ START_UNITS+=(vps-panel-auth.service)
+ [[ ${LLHH_HEADLESS_NODE:-0} == 1 ]] || START_UNITS+=(vps-panel-worker.service)
  VERIFY_UNITS+=(/etc/systemd/system/vps-panel-{auth,worker,network,guard}.service /etc/systemd/system/vps-panel-{vmess-att,vmess-direct,hy2-att,hy2-direct}.service)
 fi
 systemd-analyze verify "${VERIFY_UNITS[@]}"
@@ -334,13 +347,13 @@ if [[ $INSTALL_ROLE == controller && -f /etc/vps-panel/stop-controller.fuse ]];t
 else
  systemctl enable --now "${START_UNITS[@]}"
 fi
-if [[ $PANEL_BIND != 127.0.0.1 ]]; then
+if [[ $PANEL_BIND != 127.0.0.1 && ${LLHH_HEADLESS_NODE:-0} != 1 ]]; then
  /usr/local/lib/vps-panel/runtime/bin/node --input-type=module - "$PANEL_PORT" <<'JS'
 import{createFirewall}from'/usr/local/lib/vps-panel/app/src/firewall.mjs';
 await createFirewall().allowPort(Number(process.argv[2]),'tcp','vps-panel-web');
 JS
 fi
-if [[ $MANAGEMENT_STOPPED == 0 ]];then
+if [[ $MANAGEMENT_STOPPED == 0 && ${LLHH_HEADLESS_NODE:-0} != 1 ]];then
 llhh_step '检查面板连接、管理入口和后台服务'
 /usr/local/lib/vps-panel/runtime/bin/node --input-type=module - <<'JS'
 import{managementHealth}from'/usr/local/lib/vps-panel/app/src/management-health.mjs';
@@ -358,6 +371,7 @@ if [[ $MANAGEMENT_STOPPED == 1 ]];then
  llhh_done
  exit 0
 fi
+if [[ ${LLHH_HEADLESS_NODE:-0} == 1 ]];then echo '后台执行器安装完成，正在接入总控。';llhh_done;exit 0;fi
 if [[ $INSTALL_ROLE == controller ]];then echo '总控面板已安装；请在网页激活后接入服务器并创建用户。';else echo '面板已安装；所有代理线路仍处于停止状态。';fi
 if grep -qx 'VPS_HTTP_FALLBACK=1' /etc/vps-panel/web.env;then echo '证书暂未签发，已启用HTTP的IP入口（明文连接）；24小时后自动重试，每天一次，最多3次。';else echo '面板使用受信任IP证书并自动续期，账号及后续配置均在网页完成。';fi
 if [[ -f /var/lib/vps-panel/.bootstrap.json ]];then
