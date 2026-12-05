@@ -1,0 +1,59 @@
+import{HttpError}from'../../../src/validation.mjs';
+import{observeIncident}from'../../../src/incidents.mjs';
+import{lineIds}from'../../../src/line-permissions.mjs';
+
+const FRESH=20000,finite=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=1e12;
+export function nodeMeasurements(store){
+ const now=store.clock(),host=store.get('host-telemetry'),status=store.get('service-status'),live=store.get('live-traffic')||{};
+ const connections=store.db.prepare('SELECT id FROM users WHERE enabled=1').all().flatMap(({id})=>{
+  const lines=Object.entries(live[id]||{}).filter(([stream,s])=>lineIds.includes(stream)&&status?.profiles?.[stream]?.active&&store.get('collector-health.'+stream)?.ok&&now>=s.at&&now-s.at<15000&&s.connections>0).map(([stream])=>stream);
+  return lines.length?[{userId:id,lines}]:[];
+ });
+ return{at:now,host:host&&now>=host.at&&now-host.at<=FRESH&&finite(host.physical?.up)&&finite(host.physical?.down)?{at:host.at,up:host.physical.up,down:host.physical.down}:null,connections};
+}
+export function serverMetrics({store,model}){
+ const config=id=>store.get('next-bandwidth-'+id)||{enabled:false,bandwidthMbps:null,thresholdPercent:90,durationMinutes:5};
+ function accept(id,report){
+  const raw=report.next?.measurements,now=store.clock();if(!raw||!Number.isSafeInteger(raw.at)||raw.at>now+60000||raw.at<0)return;
+  const at=Math.min(raw.at,report.sampledAt??now,now),h=raw.host;
+  const allowed=new Map(store.db.prepare('SELECT user_id,stream FROM cc_grants WHERE node_id=? AND enabled=1').all(id).map(r=>[r.user_id+':'+r.stream,true]));
+  const online=new Set(report.presence.filter(p=>p.online).map(p=>p.userId)),seen=new Set(),connections=[];
+  for(const r of Array.isArray(raw.connections)?raw.connections.slice(0,10000):[]){if(!online.has(r?.userId)||seen.has(r.userId)||!Array.isArray(r.lines))continue;seen.add(r.userId);const lines=[...new Set(r.lines)].filter(s=>lineIds.includes(s)&&allowed.has(r.userId+':'+s)&&report.snapshot.lines.some(l=>l.id===s&&l.state==='available'));if(lines.length)connections.push({userId:r.userId,lines});}
+  store.set('next-measurements-'+id,{at,host:h&&Number.isSafeInteger(h.at)&&h.at<=raw.at&&h.at>=0&&finite(h.up)&&finite(h.down)?{at:Math.min(h.at,at),up:h.up,down:h.down}:null,connections});
+ }
+ const fresh=value=>value&&store.clock()>=value.at&&store.clock()-value.at<=FRESH;
+ function view(id){
+  const nodes=model.nodes(),node=nodes.find(n=>n.id===id),sample=store.get('next-measurements-'+id),h=fresh(sample)&&fresh(sample.host)?sample.host:null,cfg=config(id);let connectedUsers=null;
+  if(node?.online&&node.role==='relay'){
+   connectedUsers=store.db.prepare('SELECT COUNT(*) n FROM cc_presence WHERE node_id=? AND online=1 AND at>? AND at<=?').get(id,store.clock()-15000,store.clock()).n;
+  }else if(node?.online&&node.role==='exit'){
+   const relays=nodes.filter(n=>n.role==='relay'&&(store.get('next-exit-attachments')?.[n.id]||store.get('next-job-'+n.id)?.exitNodeId)===id),ids=new Set();let complete=true;
+   for(const relay of relays){const r=store.get('next-measurements-'+relay.id);if(!relay.online){complete=false;continue;}if(!fresh(r)){
+    // An older, unchanged node can still prove zero users or an ATT-only user.
+    // Never count a mixed direct/ATT user's connection twice or guess its route.
+    for(const p of store.db.prepare('SELECT user_id FROM cc_presence WHERE node_id=? AND online=1 AND at>? AND at<=?').all(relay.id,store.clock()-15000,store.clock())){const grants=store.db.prepare('SELECT stream FROM cc_grants WHERE node_id=? AND user_id=? AND enabled=1').all(relay.id,p.user_id);if(grants.some(g=>g.stream.endsWith('.att'))){if(grants.every(g=>g.stream.endsWith('.att')))ids.add(p.user_id);else complete=false;}}
+    if(r)complete=false;continue;
+   }for(const c of r.connections)if(c.lines.some(s=>s.endsWith('.att')))ids.add(c.userId);}
+   connectedUsers=complete?ids.size:null;
+  }
+  return{at:h?.at??null,upload:h?.up??null,download:h?.down??null,connectedUsers,bandwidth:cfg,utilizationPercent:h&&cfg.bandwidthMbps?Math.max(h.up,h.down)*8/1e4/cfg.bandwidthMbps:null};
+ }
+ function save(id,input){
+  if(!model.nodes().some(n=>n.id===id))throw new HttpError(404,'服务器不存在');
+  if(!input||Object.keys(input).some(k=>!['enabled','bandwidthMbps','thresholdPercent','durationMinutes'].includes(k))||typeof input.enabled!=='boolean'||typeof input.bandwidthMbps!=='number'||!Number.isFinite(input.bandwidthMbps)||input.bandwidthMbps<0.1||input.bandwidthMbps>1e6||!Number.isFinite(input.thresholdPercent)||input.thresholdPercent<1||input.thresholdPercent>100||!Number.isInteger(input.durationMinutes)||input.durationMinutes<1||input.durationMinutes>1440)throw new HttpError(400,'请填写有效带宽、1–100%阈值及1–1440分钟持续时间');
+  store.set('next-bandwidth-'+id,input);store.set('next-bandwidth-window-'+id,null);store.audit('设置服务器带宽告警',{nodeId:id,...input});return input;
+ }
+ function tick(){for(const n of model.nodes()){
+  const m=view(n.id),cfg=m.bandwidth,key='server-bandwidth:'+n.id,windowKey='next-bandwidth-window-'+n.id,old=store.get(windowKey),now=store.clock();
+  if(!cfg.enabled){store.set(windowKey,null);observeIncident(store,key,{failed:false,recoveryType:'monitor.closed',line:n.name,recoveryBody:`“${n.name}”带宽提醒已关闭。`});continue;}
+  if(m.at===null||!n.online){store.set(windowKey,null);continue;}
+  if(old?.at===m.at)continue;
+  const over=m.utilizationPercent>=cfg.thresholdPercent;
+  const since=over&&old?.over&&m.at-old.at<=FRESH?old.since:m.at;
+  store.set(windowKey,{at:m.at,since,over});
+  if(now-(store.get('next-joined-'+n.id)||0)<300000)continue;
+  if(!over)observeIncident(store,key,{failed:false,line:n.name,recoveryBody:`“${n.name}”带宽占用已恢复正常。`});
+  else if(m.at-since>=cfg.durationMinutes*60000)observeIncident(store,key,{failed:true,type:'host.bandwidth',line:n.name,body:`“${n.name}”带宽占用达到${m.utilizationPercent.toFixed(1)}%，已连续至少${cfg.durationMinutes}分钟不低于${cfg.thresholdPercent}%（服务器带宽${cfg.bandwidthMbps} Mbps），请检查。`});
+ }}
+ return{accept,view,save,tick};
+}

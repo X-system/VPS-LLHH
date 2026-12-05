@@ -69,3 +69,11 @@ test('检测服务短暂失败五分钟后重试，不缓存一小时；成功�
  f.advance(299999);await monitor.tick();assert.equal(calls,1);f.advance(1);await monitor.tick();assert.equal(calls,2);assert.equal(f.store.get('port-monitor')['vmess.direct'].state,'normal');assert.deepEqual(f.events(),[]);
  f.advance(300000);await monitor.tick();assert.equal(calls,2);
 });
+
+test('节点检测分批发起且不阻塞停用处理，不在同一分钟集中请求所有端口',async t=>{
+ const f=await fixture(t);let calls=0;const registry=createProbeRegistry([{id:'fixture',protocols:['tcp','udp'],probe:async()=>{calls++;return{state:'normal'};}}]);
+ const monitor=createPortMonitor({store:f.store,request:async()=>f.info,registry,intervalMs:1e9,maxPerTick:1,notify:false});t.after(()=>monitor.close());
+ await monitor.tick();assert.equal(calls,1);assert.equal(Object.keys(f.store.get('port-monitor')).length,1);
+ f.advance(60000);await monitor.tick();assert.equal(calls,2);assert.equal(Object.keys(f.store.get('port-monitor')).length,2);
+ f.info.profiles['hy2.direct'].active=false;await monitor.tick();assert.equal(f.store.get('port-monitor')['hy2.direct'].state,'stopped');assert.equal(calls,2);assert.deepEqual(f.events(),[]);
+});

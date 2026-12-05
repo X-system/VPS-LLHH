@@ -1,0 +1,51 @@
+import test from'node:test';import assert from'node:assert/strict';
+import{mkdtempSync,rmSync}from'node:fs';import{tmpdir}from'node:os';import{join}from'node:path';
+import{openStore}from'../src/store.mjs';import{createControllerModel}from'../apps/controller/src/model.mjs';
+import{serverMetrics}from'../apps/control-next/src/server-metrics.mjs';
+import{enableUserPerspective}from'../apps/control-next/src/traffic-perspective.mjs';
+import{acceptPortReport,nodePortRows,observePortReports}from'../apps/control-next/src/port-reports.mjs';
+
+async function fixture(t){const directory=mkdtempSync(join(tmpdir(),'next-metrics-'));let now=1800000000000;const store=await openStore({directory,clock:()=>now}),model=createControllerModel(store);store.set('notification-ready-at',0);enableUserPerspective(store);t.after(()=>{store.close();rmSync(directory,{recursive:true,force:true});});
+ const lines=[{id:'hy2.att',name:'1号线路',host:'relay.example.test',port:443,state:'available'},{id:'hy2.direct',name:'直出线路',host:'relay.example.test',port:8443,state:'available'},{id:'vmess.direct',name:'TCP线路',host:'relay.example.test',port:18002,state:'available'}];
+ const nodes=[];function add(id,role='relay'){const n={id,role,lines:role==='exit'?[]:structuredClone(lines),seq:0};model.addNode({snapshot:{nodeId:id,serverName:id,role,lines:n.lines},reportToken:'x'.repeat(43),pull:true});nodes.push(n);return n;}
+ const metrics=serverMetrics({store,model});
+ function report(n,{online=[],up=1e6,down=2e6,connections=online.map(userId=>({userId,lines:['hy2.att','hy2.direct']})),counters=[],ports}={}){const input={sequence:++n.seq,sampledAt:now,appliedRevision:model.command(n.id).revision,snapshot:{nodeId:n.id,serverName:n.id,role:n.role,lines:n.lines},presence:online.map(userId=>({userId,online:true,up:10,down:100,perspective:'user'})),counters,next:{measurements:{at:now,host:{at:now,up,down},connections},...(ports?{ports}:{})}};model.report(n.id,'x'.repeat(43),input);metrics.accept(n.id,input);acceptPortReport(store,n.id,input);return input;}
+ return{store,model,metrics,add,report,advance:ms=>now+=ms,now:()=>now,events:()=>store.db.prepare('SELECT type FROM events ORDER BY rowid').all().map(r=>r.type)};
+}
+test('真实网卡方向不反转；连接用户跨线路和中转去重，出口只统计经该出口的用户',async t=>{
+ const f=await fixture(t),a=f.add('relay-a'),b=f.add('relay-b'),exit=f.add('exit','exit');f.store.set('next-exit-attachments',{[a.id]:exit.id,[b.id]:exit.id});
+ const u=f.model.saveUser({name:'用户A',grants:[{nodeId:a.id,stream:'hy2.att'},{nodeId:a.id,stream:'hy2.direct'},{nodeId:b.id,stream:'hy2.att'}]}),v=f.model.saveUser({name:'用户B',grants:[{nodeId:a.id,stream:'hy2.direct'}]});
+ f.report(a,{online:[u.id,v.id],connections:[{userId:u.id,lines:['hy2.att','hy2.direct']},{userId:v.id,lines:['hy2.direct']},{userId:'forged',lines:['hy2.att']}]});f.report(b,{online:[u.id]});f.report(exit);
+ assert.equal(f.metrics.view(a.id).connectedUsers,2);assert.equal(f.metrics.view(exit.id).connectedUsers,1);assert.equal(f.metrics.view(a.id).upload,1e6);assert.equal(f.metrics.view(a.id).download,2e6);
+ f.advance(20001);assert.equal(f.metrics.view(a.id).upload,null);assert.equal(f.metrics.view(exit.id).connectedUsers,null);
+ f.report(a,{online:[]});f.report(b,{online:[]});f.report(exit);assert.equal(f.metrics.view(exit.id).connectedUsers,0);
+});
+test('带宽按单方向峰值计算：持续达标后一次报警，恢复闭环，缺测不累计且不误报恢复',async t=>{
+ const f=await fixture(t),n=f.add('relay');f.report(n);f.metrics.save(n.id,{enabled:true,bandwidthMbps:100,thresholdPercent:80,durationMinutes:1});
+ assert.equal(f.metrics.view(n.id).utilizationPercent,16);
+ await assert.rejects(async()=>f.metrics.save(n.id,{enabled:true,bandwidthMbps:0,thresholdPercent:101,durationMinutes:0}),/有效带宽/);
+ for(let i=0;i<7;i++){f.report(n,{up:10e6,down:10e6});f.metrics.tick();f.advance(10000);}
+ assert.deepEqual(f.events(),['host.bandwidth']);f.report(n,{up:10e6,down:10e6});f.metrics.tick();assert.equal(f.events().length,1);
+ f.advance(25000);f.metrics.tick();assert.equal(f.events().length,1);f.report(n,{up:0,down:0});f.metrics.tick();assert.deepEqual(f.events(),['host.bandwidth','monitor.recovered']);
+ f.metrics.save(n.id,{enabled:true,bandwidthMbps:100,thresholdPercent:80,durationMinutes:1});
+ f.report(n,{up:10e6});f.metrics.tick();f.advance(40000);f.metrics.tick();f.report(n,{up:10e6});f.metrics.tick();f.advance(20000);f.report(n,{up:10e6});f.metrics.tick();assert.equal(f.events().length,2);
+ f.report(n,{up:0,down:0});f.metrics.tick();assert.equal(f.events().length,2);
+});
+test('用户视角仅转换Hy2，保持原始计数幂等、总用量及TCP方向；历史迁移只执行一次',async t=>{
+ const f=await fixture(t),n=f.add('relay'),u=f.model.saveUser({name:'用户',grants:[{nodeId:n.id,stream:'hy2.att'},{nodeId:n.id,stream:'vmess.direct'}]});
+ const counters=[{userId:u.id,stream:'hy2.att',epoch:'core',up:900,down:100},{userId:u.id,stream:'vmess.direct',epoch:'tcp',up:20,down:80}];
+ f.report(n,{counters});assert.deepEqual(f.model.users()[0].usage.month,{up:120,down:980,period:'2027-01'});
+ f.report(n,{counters});assert.equal(f.model.users()[0].usage.month.up+f.model.users()[0].usage.month.down,1100);
+ f.store.set('cc-user-perspective',false);f.store.db.prepare('UPDATE cc_days SET up=920,down=180 WHERE user_id=?').run(u.id);enableUserPerspective(f.store);enableUserPerspective(f.store);assert.equal(f.model.users()[0].usage.month.up,120);assert.equal(f.model.users()[0].usage.month.down,980);
+ f.advance(3000);counters[0].up+=90;counters[0].down+=10;const incoming=f.report(n,{counters});assert.equal(f.model.users()[0].usage.month.up,130);assert.equal(f.model.users()[0].usage.month.down,1070);
+ const replay={...incoming,sequence:++n.seq,sampledAt:f.now()+3000,presence:[{userId:u.id,online:true,up:999,down:1}],counters:counters.map(c=>({...c,up:c.up+30,down:c.down+3}))};f.advance(3000);f.model.report(n.id,'x'.repeat(43),replay);assert.equal(f.model.users()[0].speedUp,11);assert.equal(f.model.users()[0].speedDown,11);
+
+});
+test('节点端口上报：只接收当前端口，三轮异常才推送，来源失效不当恢复；改端口废弃旧结果',async t=>{
+ const f=await fixture(t),n=f.add('relay');const ports=[{id:'hy2.att',port:443,protocol:'udp',domain:'relay.example.test',state:'blocked',at:f.now(),rounds:2,lastResult:'suspect'},{id:'ssh:22',port:22,protocol:'tcp',state:'normal',at:f.now()}];
+ f.report(n,{ports});observePortReports(f.store,f.model.nodes());assert.deepEqual(f.events(),[]);
+ ports[0].rounds=3;f.advance(300000);ports.forEach(r=>r.at=f.now());f.report(n,{ports});observePortReports(f.store,f.model.nodes());assert.deepEqual(f.events(),['port.blocked']);
+ ports[0].state='unavailable';ports[0].lastResult='unavailable';f.report(n,{ports});observePortReports(f.store,f.model.nodes());assert.equal(f.events().length,1);
+ ports[0].state='normal';f.report(n,{ports});observePortReports(f.store,f.model.nodes());assert.deepEqual(f.events(),['port.blocked','monitor.recovered']);
+ n.lines[0].port=25443;f.report(n,{ports});assert.equal(nodePortRows(f.store,f.model.nodes()[0]).some(r=>r.port===443),false);
+});

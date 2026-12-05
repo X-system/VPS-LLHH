@@ -13,30 +13,31 @@ export function portProbeTargets(store, info) {
   for (const [protocol, ports] of Object.entries(config?.ports || {})) for (const [exit, port] of Object.entries(ports)) {
     const id = protocol + '.' + exit;
     if (config.enabledProtocols && !config.enabledProtocols.includes(protocol) || exit === 'att' && config.attEnabled === false) continue;
-    result.push({id, name: names[id], address, port, protocol: protocol === 'hy2' ? 'udp' : 'tcp', ...(protocol === 'hy2' ? {kind: 'hy2', domain: config.domain} : {}), active: info.listeners.some(l => l.port === port && l.protocol === (protocol === 'hy2' ? 'udp' : 'tcp')) && info.profiles?.[id]?.active === true});
+    result.push({id, name: names[id], address, port, protocol: protocol === 'hy2' ? 'udp' : 'tcp', ...(protocol === 'hy2' ? {kind: 'hy2', domain: config.domain} : {}), active: !store.get('next-service-paused') && info.listeners.some(l => l.port === port && l.protocol === (protocol === 'hy2' ? 'udp' : 'tcp')) && info.profiles?.[id]?.active === true});
   }
   for (const port of info.sshPorts || []) result.push({id: 'ssh:' + port, name: 'SSH', address, port, protocol: 'tcp', active: true});
   return result;
 }
 const identity = t => [t.address, t.port, t.protocol, ...(t.protocol === 'udp' ? [t.domain || ''] : [])].join(':');
-export function createPortMonitor({store, request, registry = createProbeRegistry([createBaotaTcp(), createBaota()]), enabled = true, intervalMs = 60000}) {
+export function createPortMonitor({store, request, registry = createProbeRegistry([createBaotaTcp(), createBaota()]), enabled = true, intervalMs = 60000, notify = true, maxPerTick = Infinity}) {
+  const incident=(...args)=>notify?observeIncident(...args):null;
   let busy, closed = false;const abort = new AbortController();
   async function targets() { return portProbeTargets(store, await request('probe-status', {}, {timeout: 8000})); }
   async function run() {
-    const list = await targets(), ids = new Set(list.map(t => t.id));
+    const list = await targets(), ids = new Set(list.map(t => t.id));let started=0;
     let states = store.get('port-monitor') || {};
     for (const id of Object.keys(states)) if (!ids.has(id)) {
-      observeIncident(store, 'port:' + id, {failed: false, recoveryType: 'monitor.closed', recoveryBody: '端口配置已更换，旧端口的检测已结束。'});delete states[id];
+      incident(store, 'port:' + id, {failed: false, recoveryType: 'monitor.closed', recoveryBody: '端口配置已更换，旧端口的检测已结束。'});delete states[id];
     }
     store.set('port-monitor', states);
     for (const target of list) {
       if (closed) return;
       const key = identity(target), now = store.clock();states = store.get('port-monitor') || {};let previous = states[target.id];
       if (previous?.target !== key) {
-        observeIncident(store, 'port:' + target.id, {failed: false, recoveryType: 'monitor.closed', recoveryBody: target.name + '端口已更换，旧端口的检测已结束。'});previous = null;
+        incident(store, 'port:' + target.id, {failed: false, recoveryType: 'monitor.closed', recoveryBody: target.name + '端口已更换，旧端口的检测已结束。'});previous = null;
       }
       if (!target.active) {
-        observeIncident(store, 'port:' + target.id, {failed: false, recoveryType: 'monitor.closed', recoveryBody: target.name + '已停止监听，端口阻断监控已结束。'});
+        incident(store, 'port:' + target.id, {failed: false, recoveryType: 'monitor.closed', recoveryBody: target.name + '已停止监听，端口阻断监控已结束。'});
         states[target.id] = {...target, target: key, state: 'stopped', nextAt: now + HOUR};store.set('port-monitor', states);continue;
       }
       if (previous && ['stopped','unsupported'].includes(previous.state)) previous = null;
@@ -46,6 +47,7 @@ export function createPortMonitor({store, request, registry = createProbeRegistr
       if (!registry.capabilities().some(p => p.protocols.includes(target.protocol))) {
         states[target.id] = {...target, target: key, state: 'unsupported', at: now, nextAt: now + HOUR};store.set('port-monitor', states);continue;
       }
+      if(started>=maxPerTick)continue;started++;
       const result = await registry.probe(target, {signal: abort.signal});
       if (closed) return;
       // Configuration or manual stop may have changed while the website was running.
@@ -57,8 +59,8 @@ export function createPortMonitor({store, request, registry = createProbeRegistr
       const state = result.state === 'normal' ? 'normal' : alerted ? 'blocked' : result.state === 'suspect' ? 'checking' : 'unavailable';
       const record = {...latest, target: key, state, rounds, at: store.clock(), provider: result.provider || null, evidence: result.evidence || null, certificateWarnings: result.certificateWarnings || 0, nextAt: store.clock() + (result.state==='unavailable'||rounds > 0 && rounds < 3 ? RETRY : HOUR), lastResult: result.state, reason: safeProbeReason(result.reason)};
       record.checks=result.checks||[];states[target.id] = record;store.set('port-monitor', states);
-      if (state === 'blocked' && result.state === 'suspect') observeIncident(store, 'port:' + target.id, {failed: true, type: 'port.blocked', line: latest.name, port: latest.port, body: latest.name + '，端口号' + latest.port + '，连续三轮检测海外可达、大陆节点均不可达，疑似被阻断，请立即查看。'});
-      else if (state === 'normal') observeIncident(store, 'port:' + target.id, {failed: false, line: latest.name, port: latest.port, recoveryBody: latest.name + '，端口号' + latest.port + '，大陆节点已恢复可达，本次端口阻断警报已解除。'});
+      if (state === 'blocked' && result.state === 'suspect') incident(store, 'port:' + target.id, {failed: true, type: 'port.blocked', line: latest.name, port: latest.port, body: latest.name + '，端口号' + latest.port + '，连续三轮检测海外可达、大陆节点均不可达，疑似被阻断，请立即查看。'});
+      else if (state === 'normal') incident(store, 'port:' + target.id, {failed: false, line: latest.name, port: latest.port, recoveryBody: latest.name + '，端口号' + latest.port + '，大陆节点已恢复可达，本次端口阻断警报已解除。'});
     }
     store.set('port-monitor-health', {at: store.clock(), ok: true});
   }

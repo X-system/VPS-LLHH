@@ -85,7 +85,7 @@ export function createBaota({fetchImpl = fetch, socketFactory = (url, options) =
       const retry = response.headers.get('retry-after'), seconds = Number(retry), date = Date.parse(retry || '');
       backoffUntil = Math.max(clock() + 3600000, Number.isFinite(seconds) ? clock() + seconds * 1000 : Number.isFinite(date) ? date : 0);
     }
-    if (!response.ok) {await response.body?.cancel();throw new Error('检测网站暂不可用');}
+    if (!response.ok) {await response.body?.cancel();throw new Error(response.status===429?'检测网站限流，稍后再试':[401,403].includes(response.status)?'检测网站拒绝自动请求，需要人工检查':'检测服务暂不可用');}
     const reader = response.body.getReader(), parts = [];let size = 0;
     for (;;) {const {done, value} = await reader.read();if (done) break;size += value.length;if (size > 65536) {await reader.cancel();throw new Error('检测任务响应过大');}parts.push(Buffer.from(value));}
     const start = JSON.parse(Buffer.concat(parts).toString('utf8'));

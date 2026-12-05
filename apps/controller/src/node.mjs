@@ -87,7 +87,7 @@ export function createControllerNode({store,origin,tls,endpoint,transport=contro
 
  function payload(){const b=store.get('controller-binding'),live=store.get('live-traffic')||{},status=store.get('service-status'),at=store.clock(),cursor=store.get('controller-report-cursor')||'';
   const counters=store.db.prepare(`SELECT c.user_id userId,c.stream,c.day,c.up,c.down FROM controller_usage_days c LEFT JOIN controller_sent_usage s ON s.user_id=c.user_id AND s.stream=c.stream AND s.day=c.day WHERE s.up IS NULL OR c.up>s.up OR c.down>s.down ORDER BY CASE WHEN c.day||'/'||c.user_id||'/'||c.stream>? THEN 0 ELSE 1 END,c.day,c.user_id,c.stream LIMIT 1500`).all(cursor).map(x=>({...x,epoch:b.generation}));
-  const presence=store.db.prepare('SELECT id FROM users WHERE enabled=1').all().map(u=>{const samples=Object.entries(live[u.id]||{}).filter(([id,x])=>status?.profiles[id]?.active&&at-x.at<=15000&&at>=x.at).map(([,x])=>x);return{userId:u.id,online:samples.some(x=>x.connections>0),up:samples.reduce((s,x)=>s+(x.up||0),0),down:samples.reduce((s,x)=>s+(x.down||0),0)};});
+  const presence=store.db.prepare('SELECT id FROM users WHERE enabled=1').all().map(u=>{const userPerspective=!!store.get('agent-binding'),samples=Object.entries(live[u.id]||{}).filter(([id,x])=>status?.profiles[id]?.active&&at-x.at<=15000&&at>=x.at).map(([id,x])=>userPerspective&&id.startsWith('hy2.')?{...x,up:x.down,down:x.up}:x);return{userId:u.id,online:samples.some(x=>x.connections>0),up:samples.reduce((s,x)=>s+(x.up||0),0),down:samples.reduce((s,x)=>s+(x.down||0),0),...(userPerspective?{perspective:'user'}:{})};});
   return{sequence:(store.get('controller-report-sequence')||0)+1,sampledAt:at,appliedRevision:b.appliedRevision,snapshot:snapshot(),counters,presence};
  }
 

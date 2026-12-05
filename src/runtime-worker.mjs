@@ -39,7 +39,7 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
     try{await request('reload-panel-certificate');store.set('panel-certificate-applied',certificate.fingerprint);observeIncident(store,'panel-certificate',{failed:false,recoveryBody:'面板网页已加载更新后的证书，本次证书应用异常已解除。'});}catch{store.set('panel-certificate-health',{at:store.clock(),ok:false});observeIncident(store,'panel-certificate',{failed:true,type:'certificate.failed',line:'面板证书应用',body:'新证书未能应用到面板网页，程序会继续重试，请检查证书及网页服务日志。'});}
    }
    const network=store.get('network-config');
-   const hostConfig=network?JSON.parse(store.unseal(network)):{};
+   const hostConfig=network?JSON.parse(store.unseal(network)):{physicalInterface:store.get('next-physical-interface')||undefined};
    try{await collectHost(store,{...hostConfig,directory:store.directory});}catch{store.set('telemetry-health',{at:store.clock(),ok:false});}
    if(store.get('settings').role==='exit'){controller.applyPending();controller.acknowledge([]);}
    const runtime=store.get('runtime');

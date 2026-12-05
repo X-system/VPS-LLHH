@@ -10,10 +10,13 @@ printf '\n  LLHH · 统一总控安装\n  › 验证环境\n'
 apt-get -qq -o DPkg::Lock::Timeout=180 update
 apt-get -qq -y -o DPkg::Lock::Timeout=180 install curl ca-certificates python3 tar
 version=0.1.0-test1
-url="https://github.com/X-system/VPS-LLHH/releases/download/control-v$version"
+build=''
+channel=''
+url="https://github.com/X-system/VPS-LLHH/releases/download/${channel:-control-v$version}"
+package="llhh-control-v$version${build:+-$build}.tar.gz"
 step=下载并校验安装包
-curl -fsSL --retry 3 "$url/llhh-control-v$version.tar.gz" -o "$stage/package.tar.gz"
-curl -fsSL --retry 3 "$url/llhh-control-v$version.tar.gz.sha256" -o "$stage/checksum"
+curl -fsSL --retry 3 "$url/$package" -o "$stage/package.tar.gz"
+curl -fsSL --retry 3 "$url/$package.sha256" -o "$stage/checksum"
 python3 - "$stage" <<'PY'
 import sys,pathlib,tarfile,hashlib,re
 p=pathlib.Path(sys.argv[1]);expected=(p/'checksum').read_text().split()[0]

@@ -1,4 +1,5 @@
 import{portMonitorRows}from'../../../src/port-monitor-view.mjs';
+import{nodePortRows}from'../../control-next/src/port-reports.mjs';
 // Controller health is based on actual worker and enrolled-server reports.
 export function controllerHealth(store,nodes){
  const now=store.clock(),rows=[],fresh=v=>v&&Number.isFinite(v.at)&&v.at<=now&&now-v.at<40000;
@@ -13,6 +14,7 @@ export function controllerHealth(store,nodes){
  if(!nodes.length)add('nodes','服务器通信','grey','尚未接入','接入中转端或出口端后，自动检查上报与配置同步状态。');
  for(const node of nodes)add('node-'+node.id,node.name,node.awaitingEnrollment?'grey':!node.lastContact?'yellow':!node.online?'red':node.syncing?'yellow':'green',node.awaitingEnrollment?'等待重新接入':!node.lastContact?'等待首次上报':!node.online?'通信中断':node.syncing?'正在同步':'正常','按服务器最近上报及配置确认判断；断线时已下发的授权继续执行。',!node.awaitingEnrollment);
  rows.push(...portMonitorRows(store));
+ for(const node of nodes)rows.push(...nodePortRows(store,node));
  const state=rows.some(r=>r.state==='red'&&r.critical)?'red':rows.some(r=>r.state==='yellow'||r.state==='grey'&&r.critical)?'yellow':'green';
  return{at:now,observedAt:store.get('worker-health')?.at||null,state,label:state==='green'?'服务正常':state==='red'?'关键项目异常':'部分项目需关注',reason:state==='green'?'总控任务与已接入服务器的通信正常。':rows.filter(r=>r.state!=='green'&&r.state!=='grey'||r.state==='grey'&&r.critical).map(r=>r.name+'：'+r.status).join('；'),rows,readOnly:true};
 }
