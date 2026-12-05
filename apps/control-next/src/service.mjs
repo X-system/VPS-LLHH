@@ -10,13 +10,14 @@ import {createHash} from 'node:crypto';
 import {enqueueEvent} from '../../../src/bark.mjs';
 import {observeIncident} from '../../../src/incidents.mjs';
 import {isIP} from 'node:net';
+import{serverControls}from'./server-controls.mjs';
 
 // Mounted only in the new controller, behind the existing admin session and CSRF gate.
 export function createControlNextService({store, origin, tls, fetch,model,request}) {
   let origins=origin?.startsWith('https://')?[origin]:[],lastAddressCheck=0,checkingAddress=null;
   const coordinator = createCoordinator(store,{
     onEnroll(node){if(!model)return;const secret=token();store.set('next-report-'+node.id,store.seal(secret));store.set('next-joined-'+node.id,store.clock());model.addNode({snapshot:{nodeId:node.id,serverName:node.name,role:node.role,lines:[]},reportToken:secret,pull:true});store.db.prepare('UPDATE cc_nodes SET contact=? WHERE id=?').run(store.clock(),node.id);},
-    onReport(id,input){if(!model)return null;const encoded=store.get('next-report-'+id);if(!encoded)throw new HttpError(401,'服务器报告身份缺失');const result=model.report(id,store.unseal(encoded),input);if(input.next&&typeof input.next==='object')store.set('next-info-'+id,input.next);return{...result,origins};},
+    onReport(id,input){if(!model)return null;const encoded=store.get('next-report-'+id);if(!encoded)throw new HttpError(401,'服务器报告身份缺失');const result=model.report(id,store.unseal(encoded),input);if(input.next&&typeof input.next==='object')store.set('next-info-'+id,input.next);controls?.reconcile();return{...result,origins,serverName:coordinator.nodes().find(n=>n.id===id)?.name};},
     onResult(task,receipt){
       if(!model||!task.operation.startsWith('line.')||store.clock()-(store.get('next-joined-'+task.node_id)||0)<300000)return;
       const node=model.nodes().find(n=>n.id===task.node_id),line=node?.lines.find(l=>l.id===task.args.line)?.name||node?.name||'线路';
@@ -24,6 +25,7 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
       if(receipt.status==='succeeded'&&task.operation==='line.set-enabled')enqueueEvent(store,task.args.enabled?'service.started':'service.stopped',{line,body:`“${line}”已${task.args.enabled?'启动':'停止'}。`},{key:'next-task:'+task.id,cooldown:0});
     }
   });
+  const controls=model?serverControls({store,model,coordinator}):null;
   const paths = new Set([machinePath, enrollmentPath]);
   const jobs=configurationJobs({store,coordinator,fetch});
   function download(req,res,path){
@@ -50,15 +52,17 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
       return{domains:await cloudflareDomains({token:store.unseal(secret),fetch}).matching(info.publicIPv4),currentDomain:cert.certificateDomain||cert.domain||null};
     }
     if (path === 'nodes' && method === 'GET') return {nodes: coordinator.nodes()};
-    if(path==='state'&&method==='GET')return{nodes:coordinator.nodes().map(n=>({...n,info:store.get('next-info-'+n.id)||null,job:store.get('next-job-'+n.id)||null})),cloudflare:!!store.get('next-cf-token'),communication:{preferred:origins[0]||null,origins}};
-    if(path==='configure'&&method==='POST')return jobs.start(input);
+    if(path==='state'&&method==='GET')return{nodes:coordinator.nodes().map(n=>({...n,info:store.get('next-info-'+n.id)||null,job:store.get('next-job-'+n.id)||null,service:controls?.view(n.id)})),cloudflare:!!store.get('next-cf-token'),communication:{preferred:origins[0]||null,origins}};
+    const server=/^nodes\/([A-Za-z0-9_-]{1,80})(?:\/(service))?$/.exec(path);
+    if(server&&controls&&method==='PUT'){if(server[2])return controls.pause(server[1],input.paused);return controls.rename(server[1],input.name);}
+    if(path==='configure'&&method==='POST'){if(controls?.view(input.nodeId).paused||model?.nodes().find(n=>n.id===input.nodeId)?.lines.some(l=>l.paused)||input.exitNodeId&&controls?.view(input.exitNodeId).paused)throw new HttpError(409,'请先恢复相关服务器服务');return jobs.start(input);}
     if (path === 'invites' && method === 'POST') {
       if (!tls?.cert || !origin?.startsWith('https://')) throw new HttpError(409, '请先为总控启用有效 HTTPS，再生成服务器安装接入信息');
       const invite=coordinator.createInvite(input),auth=invite.id+'.'+invite.secret;
       const command=`apt-get -qq update && apt-get -qq -y -o DPkg::Lock::Timeout=180 install curl ca-certificates && f=$(mktemp) && curl -fsSL --retry 2 -H 'Authorization: Bearer ${auth}' '${origin}/machine/v2/install' -o "$f" && bash "$f"`;
       return {...invite,command};
     }
-    if (path === 'tasks' && method === 'POST') return coordinator.queue(input.nodeId, input.operation, input.args);
+    if(path==='tasks'&&method==='POST'){if(model?.nodes().find(n=>n.id===input.nodeId)?.lines.some(l=>l.id===input.args?.line&&l.paused))throw new HttpError(409,'请先恢复服务器服务');return coordinator.queue(input.nodeId,input.operation,input.args);}
     const task = /^tasks\/([a-f0-9-]{36})$/.exec(path);
     if (task && method === 'GET') return coordinator.taskView(task[1]);
     if (path === 'cloudflare' && method === 'GET') return {configured: !!store.get('next-cf-token')};
@@ -86,11 +90,11 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
     return{...data,token:store.unseal(secret),zoneId:record.zoneId,email:'admin@'+record.domain};
   }
   function tick(){
-    jobs.tick();
+    controls?.reconcile();jobs.tick();
     if(request&&!checkingAddress&&store.clock()-lastAddressCheck>60000){lastAddressCheck=store.clock();checkingAddress=request('pairing-ip-certificate').then(value=>{const candidates=[];if(value?.ip&&isIP(value.ip)===4&&value.notAfter>store.clock()){const url=new URL(origin);url.hostname=value.ip;url.protocol='https:';candidates.push(url.origin);}if(origin?.startsWith('https://'))candidates.push(origin);origins=[...new Set(candidates)];}).catch(()=>{}).finally(()=>{checkingAddress=null;});}
     for(const node of model?.nodes()||[]){
       if(!node.online||store.clock()-(store.get('next-joined-'+node.id)||0)<300000||store.get('next-job-'+node.id)?.state==='running')continue;
-      for(const line of node.lines)observeIncident(store,'next-line:'+node.id+':'+line.id,{failed:line.state==='unavailable',type:'service.failed',line:line.name,body:`“${line.name}”运行异常，请检查线路。`,recoveryType:line.state==='stopped'?'monitor.closed':'monitor.recovered',recoveryBody:line.state==='stopped'?`“${line.name}”已主动停止，本次异常监控结束。`:`“${line.name}”已恢复正常。`,graceMs:15000});
+      for(const line of node.lines)observeIncident(store,'next-line:'+node.id+':'+line.id,{failed:line.state==='unavailable'&&!line.paused,type:'service.failed',line:line.name,body:`“${line.name}”运行异常，请检查线路。`,recoveryType:line.state==='stopped'||line.paused?'monitor.closed':'monitor.recovered',recoveryBody:line.paused?`“${line.name}”服务已暂停，本次异常监控结束。`:line.state==='stopped'?`“${line.name}”已主动停止，本次异常监控结束。`:`“${line.name}”已恢复正常。`,graceMs:15000});
     }
   }
   return {coordinator, paths, machine, api,download,certificateSettings,tick,async close(){await jobs.close();await checkingAddress;}};

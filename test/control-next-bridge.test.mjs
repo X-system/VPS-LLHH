@@ -45,6 +45,12 @@ test('无网页节点完整授权闭环：配置下发、真实旧核心配置�
  assert.equal(model.nodes()[0].syncing,false);
  const subscription=model.resolveSubscription(model.subscription(user.id).token);
  assert.match(Buffer.from(subscription.body,'base64').toString(),/^vmess:\/\//);
+ const id=agent.get('identity'),before=model.users()[0].grants;
+ await service.api('nodes/'+id+'/service','PUT',{paused:true});assert.equal(model.command(id).users[0].enabled,false);
+ assert.match(JSON.parse(Buffer.from(Buffer.from(model.resolveSubscription(model.subscription(user.id).token).body,'base64').toString().slice(8),'base64').toString()).ps,/当前不可用/);
+ for(let i=0;i<3;i++)await node.tick();assert.equal(accessUsers(agent).find(u=>u.id===user.id).enabled,false);assert.equal((await service.api('state','GET')).nodes[0].service.pending,false);assert.deepEqual(model.users()[0].grants,before);
+ await service.api('nodes/'+id,'PUT',{name:'已重命名的节点'});await node.tick();assert.equal(agent.get('settings').serverName,'已重命名的节点');assert.equal(model.nodes()[0].name,'已重命名的节点');
+ await service.api('nodes/'+id+'/service','PUT',{paused:false});for(let i=0;i<3;i++)await node.tick();assert.equal(accessUsers(agent).find(u=>u.id===user.id).enabled,true);assert.equal((await service.api('state','GET')).nodes[0].service.paused,false);assert.deepEqual(model.users()[0].grants,before);
  offline=true;await node.tick();
  assert.equal(accessUsers(agent).find(u=>u.id===user.id).enabled,true);
  model.deleteUser(user.id);offline=false;

@@ -16,8 +16,9 @@ test('新总控五部分真实浏览器：无备份恢复高级维护，表单�
  const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('http://127.0.0.1:'+app.server.address().port+'/'+app.store.get('entrance').value+'/');
  await page.locator('[name=username]').fill('admin');await page.locator('[name=password]').fill('fixture-only');await page.getByRole('button',{name:'登录',exact:true}).click();
- await page.locator('[data-next-cf]').waitFor();
- assert.deepEqual(await page.locator('.sidebar .nav [data-page]').allTextContents(),['向导','用户管理','线路管理','Bark','面板设置']);
+ await page.locator('[data-controller-monitor]').waitFor();
+ await page.locator('.sidebar [data-page=settings]').click();await page.locator('[data-next-cf]').waitFor();
+ assert.deepEqual(await page.locator('.sidebar .nav [data-page]').allTextContents(),['首页','用户管理','线路管理','Bark消息通知','面板设置']);
  await page.locator('[data-next-cf] input').fill('draft-not-submitted');
  await page.waitForTimeout(3300);assert.equal(await page.locator('[data-next-cf] input').inputValue(),'draft-not-submitted');
  await page.locator('.sidebar [data-page=settings]').click();await page.locator('#cc-settings').waitFor();

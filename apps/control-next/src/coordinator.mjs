@@ -96,6 +96,7 @@ export function createCoordinator(store, {onEnroll = () => {}, onReport = () => 
     });
   }
   function nodes() { return db.prepare('SELECT id,name,role,ipv4,contact FROM next_nodes WHERE revoked=0 ORDER BY rowid').all().map(row => ({...row, online: clock() - row.contact <= 120000})); }
+  function rename(id,name){node(id);name=text(name,'服务器名称',{max:48});if(db.prepare('SELECT id FROM next_nodes WHERE name=? AND id<>?').get(name,id))throw new HttpError(409,'已有同名服务器，请更换名称');db.prepare('UPDATE next_nodes SET name=? WHERE id=?').run(name,id);return{name};}
   function revoke(id) { node(id); db.prepare('UPDATE next_nodes SET revoked=1 WHERE id=?').run(id); }
-  return {createInvite, enroll, queue, exchange, taskView, nodes, revoke, publicIdentity: {id: controller.id, publicKey: controller.publicKey}};
+  return {createInvite, enroll, queue, exchange, taskView, nodes, rename,revoke, publicIdentity: {id: controller.id, publicKey: controller.publicKey}};
 }

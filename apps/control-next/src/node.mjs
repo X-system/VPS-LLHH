@@ -31,6 +31,7 @@ export async function createHeadlessNode({store,origin,request=agentRequest,tran
     const response=await (transport||controlTransport(target))(machinePath,envelope);
     await worker.acceptResponse(response);
     if(!response.value.report)throw new Error('总控尚未确认用户权限报告');
+    const name=response.value.report.serverName;if(typeof name==='string'&&name.trim()&&name.length<=48)store.set('settings',{...store.get('settings'),serverName:name});
     const origins=(response.value.report.origins||[]).filter(value=>{try{const url=new URL(value);return url.protocol==='https:'&&url.origin===value&&!url.username&&!url.password;}catch{return false;}});
     if(origins.length)store.set('next-origins',origins);
     store.set('next-current-origin',target);return response.value.report;
