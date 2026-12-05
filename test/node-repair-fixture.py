@@ -8,6 +8,7 @@ with tempfile.TemporaryDirectory(prefix='node-repair-') as temporary:
  (app/'node_modules/fixture-dependency/package.json').write_text('{"type":"module","exports":"./index.js"}')
  (app/'node_modules/fixture-dependency/index.js').write_text('export const ok=true;')
  (app/'package-lock.json').write_text('{}');(app/'old-marker').write_text('unchanged')
+ id_command=binary/'id';id_command.write_text('#!/bin/sh\necho 0\n');id_command.chmod(0o755)
  log=p/'calls';log.write_text('');controller=p/'controller';controller.mkdir();(controller/'sentinel').write_text('keep')
  systemctl=binary/'systemctl';systemctl.write_text('#!/bin/bash\necho "$@" >>"'+str(log)+'"\nexit 0\n');systemctl.chmod(0o755)
  repair=(root/'apps/control-next/repair-node.sh').read_text().replace('base=/usr/local/lib/vps-panel','base='+str(base)).replace('/usr/local/bin/llhh',str(p/'llhh'))

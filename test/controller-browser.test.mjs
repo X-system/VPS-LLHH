@@ -63,7 +63,7 @@ test('总控用户列表每页20位，搜索返回第一页，自动刷新保留
 });
 
 test('总控使用相同登录、侧栏、真实状态灯、图表与设置页，自动刷新保留未保存内容',async t=>{
- const{app,page,url}=await fixture(t);await page.goto(url);
+ const{app,page,url}=await fixture(t);await page.goto(url);await page.locator('[name=username]').waitFor();
  assert.equal(await page.locator('.brand-mark svg').count(),0);assert.equal(await page.locator('[name=remember]').count(),1);assert.equal(await page.locator('[name=username]').getAttribute('placeholder'),'请输入用户名');
  mkdirSync('data/controller-review',{recursive:true});await page.screenshot({path:'data/controller-review/aligned-login.png'});
  await page.locator('[name=username]').fill('admin');await page.locator('[name=password]').fill('wrong-password');await page.getByRole('button',{name:'登录',exact:true}).click();await page.locator('.login-error:not([hidden])').waitFor();await page.locator('[name=password]').fill('fixture-only');await page.getByRole('button',{name:'登录',exact:true}).click();

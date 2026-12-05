@@ -23,7 +23,7 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run check
-      - run: npm test
+      - run: node --test --test-concurrency=4 test/*.test.mjs
       - run: for script in install.sh apps/control-next/bootstrap-node.sh apps/control-next/bootstrap-control.sh apps/control-next/install-node.sh apps/control-next/install-control.sh apps/control-next/repair-node.sh apps/control-next/ssh-menu.sh; do bash -n "$script"; done
       - run: python scripts/build_next_release.py
       - name: Publish independent preview
