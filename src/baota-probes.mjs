@@ -71,21 +71,22 @@ export function mergeBaotaFrame(previous, message, id, probeType=1) {
 
 export function createBaota({fetchImpl = fetch, socketFactory = (url, options) => new WebSocket(url, options), clock = Date.now, timeoutMs = 90000, protocol='udp'} = {}) {
   const tcp=protocol==='tcp';if(!['tcp','udp'].includes(protocol))throw new Error('不支持的检测协议');
-  let backoffUntil = 0;
+  let backoffUntil = 0, backoffReason = '检测网站限流，稍后再试';
   return {id: tcp?'baota-tcp':'baota-http3', protocols: [protocol], supports: target => tcp?target.protocol==='tcp':target.kind === 'hy2', async probe(target, {signal} = {}) {
     if(tcp&&(!publicProbeIPv4(target.address)||!Number.isInteger(target.port)||target.port<1||target.port>65535))throw new Error('TCP检测目标不正确');
     const url = tcp?null:baotaTarget(target);
-    if (clock() < backoffUntil) return {state: 'unavailable', reason: '检测网站限流，稍后再试'};
+    if (clock() < backoffUntil) return {state: 'unavailable', reason: backoffReason};
     const scope = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]);
     // This is the website's anonymous task flow. Never send panel/session/proxy credentials.
     const response = await fetchImpl(ORIGIN + '/api/v2/probe-runs', {method: 'POST', redirect: 'error', signal: scope,
       headers: {'Content-Type': 'application/json', Origin: ORIGIN, Referer: ORIGIN + '/', 'User-Agent': AGENT, 'X-Idempotency-Key': randomUUID()},
       body: JSON.stringify(tcp?{probe_type:2,target:{host:target.address,port:target.port},probe_config:{timeout_ms:10000,node_types:['all'],ip_family:'ipv4'}}:{probe_type: 1, target: {url}, probe_config: {timeout_ms: 10000, node_types: ['all'], ip_family: 'ipv4', follow_redirect: false, max_redirects: 0, http_version: 'http3', force_resolve: target.address, method: 'GET'}})});
-    if ([401, 403, 429, 503].includes(response.status)) {
+    if ([401, 403, 428, 429, 503].includes(response.status)) {
       const retry = response.headers.get('retry-after'), seconds = Number(retry), date = Date.parse(retry || '');
       backoffUntil = Math.max(clock() + 3600000, Number.isFinite(seconds) ? clock() + seconds * 1000 : Number.isFinite(date) ? date : 0);
+      backoffReason=response.status===428?'检测网站要求人工验证，未取得检测结果':response.status===429?'检测网站限流，稍后再试':[401,403].includes(response.status)?'检测网站拒绝自动请求，需要人工检查':'检测服务暂不可用';
     }
-    if (!response.ok) {await response.body?.cancel();throw new Error(response.status===429?'检测网站限流，稍后再试':[401,403].includes(response.status)?'检测网站拒绝自动请求，需要人工检查':'检测服务暂不可用');}
+    if (!response.ok) {await response.body?.cancel();throw new Error([401,403,428,429,503].includes(response.status)?backoffReason:'检测服务暂不可用');}
     const reader = response.body.getReader(), parts = [];let size = 0;
     for (;;) {const {done, value} = await reader.read();if (done) break;size += value.length;if (size > 65536) {await reader.cancel();throw new Error('检测任务响应过大');}parts.push(Buffer.from(value));}
     const start = JSON.parse(Buffer.concat(parts).toString('utf8'));

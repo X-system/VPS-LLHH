@@ -18,6 +18,11 @@ const classify = run => baotaResult(run, target, {started: NOW, now: NOW});
 function timeoutNode(node) {return {...node, status: 'failed', http: null, response_ip: null, error: {code: 'HTTP_TIMEOUT', message_v1: 'deadline exceeded'}};}
 function certificateNode(node, crypto = true) {return {...node, status: 'failed', http: null, response_ip: null, error: {code: 'HTTP_TLS_CERT_UNTRUSTED', message_v1: `Get "${baotaTarget(target)}": ${crypto ? 'CRYPTO_ERROR 0x12a (local): ' : ''}tls: certificate signed by unknown authority`}};}
 const startResponse = () => Response.json({run_id: ID, created_at: NOW / 1000, wss_url: '/probe-runs/' + ID + '/ws', ticket: 'f'.repeat(64)}, {status: 202});
+test('HTTP428人机验证明确显示真实原因，后续一小时不重复提交，不泄露响应原文',async()=>{
+ let now=NOW,calls=0;const registry=createProbeRegistry([createBaota({clock:()=>now,fetchImpl:async()=>{calls++;return Response.json({error:{code:'HUMAN_VERIFICATION_REQUIRED',request_id:'private-response'}},{status:428});}})]);
+ const first=await registry.probe(target);assert.equal(first.state,'unavailable');assert.equal(first.reason,'检测网站要求人工验证，未取得检测结果');assert.ok(!JSON.stringify(first).includes('private-response'));
+ now+=300000;assert.equal((await registry.probe(target)).reason,first.reason);assert.equal(calls,1);now+=3300000;await registry.probe(target);assert.equal(calls,2);
+});
 class FixtureSocket extends EventTarget {
   readyState = 0;closed = false;
   constructor(frames = [], {disconnect = false} = {}) {

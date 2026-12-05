@@ -19,7 +19,7 @@ export function nodePortRows(store,node){
  return(report?.rows||[]).flatMap(r=>{
   const ssh=r.id.startsWith('ssh:'),line=node.lines.find(l=>l.id===r.id);if(!ssh&&(!line||line.port!==r.port))return[];
   const stopped=!ssh&&(line.state==='stopped'||line.paused),fresh=node.online&&now>=r.at&&now-r.at<=80*60000,state=stopped?'stopped':fresh?r.state:'unavailable';
-  return[{id:'remote-port:'+node.id+':'+r.id,name:(ssh?node.name+' · SSH':line.name)+' · '+r.protocol.toUpperCase()+' '+r.port,state:({normal:'green',blocked:'red',checking:'yellow',stopped:'black'})[state]||'grey',status:({normal:'正常',blocked:'疑似被阻断',checking:'正在复测',stopped:'未启用',unsupported:'检测待接入'})[state]||'检测暂不可用',detail:state==='unavailable'&&r.reason?r.reason:'每小时检测一次；异常后每隔5分钟复测，连续三轮确认后提醒。',critical:state==='blocked',port:r.port,probeState:state,sampledAt:r.at,rounds:r.rounds,lastResult:r.lastResult}];
+  return[{id:'remote-port:'+node.id+':'+r.id,name:(ssh?node.name+' · SSH':line.name)+' · '+r.protocol.toUpperCase()+' '+r.port,state:({normal:'green',blocked:'red',checking:'yellow',stopped:'black'})[state]||'grey',status:state==='unavailable'&&r.reason==='检测网站要求人工验证，未取得检测结果'?'需人工验证':({normal:'正常',blocked:'疑似被阻断',checking:'正在复测',stopped:'未启用',unsupported:'检测待接入'})[state]||'检测暂不可用',detail:state==='unavailable'&&r.reason?r.reason:'每小时检测一次；异常后每隔5分钟复测，连续三轮确认后提醒。',critical:state==='blocked',port:r.port,probeState:state,sampledAt:r.at,rounds:r.rounds,lastResult:r.lastResult}];
  });
 }
 export function observePortReports(store,nodes){for(const node of nodes){
