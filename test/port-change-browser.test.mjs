@@ -19,7 +19,7 @@ test('线路原布局新增端口重置：随机不生效、确认时显示同�
     }
     return driver.request(action, data);
   };
-  const app = await createApp({directory, password: 'local-ui-only', systemRequest: request, healthEnabled: false, portMonitorEnabled: false});
+  const app = await createApp({directory, password: 'local-ui-only', systemRequest: request, healthEnabled: false});
   const config = {domain: 'relay.example.test', publicIPv4: '11.0.0.2', enabledProtocols: ['vmess'], attEnabled: false, ports: {vmess: {att: 18001, direct: 18002}, hy2: {att: 443, direct: 8443}}};
   await driver.request('configure-relay', {config});await driver.request('start', {stream: 'vmess.direct'});
   app.store.set('relay-config', app.store.seal(JSON.stringify(config)));app.store.set('settings', {...app.store.get('settings'), uiVersion: 2});app.store.set('onboarded', true);app.store.set('first-user-mode', {mode: 'independent'});

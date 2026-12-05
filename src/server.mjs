@@ -1,7 +1,6 @@
 import{recordDiagnostic,diagnosticEntries}from'./diagnostic-log.mjs';
 import{randomUUID as diagnosticId}from'node:crypto';
 import{sendStaticAsset}from'./static-assets.mjs';
-import{createPortMonitor}from'./port-monitor.mjs';
 import{createPortChanges}from'./port-change.mjs';
 import{createAttCommunication,attIdentityPath}from'./att-communication.mjs';
 import{saveLineOrder}from'./line-catalog.mjs';
@@ -103,7 +102,7 @@ export async function createApp(options = {}) {
   let pendingLogins = 0;
   const tls = options.tls;
   const systemRequest=options.systemRequest;
-  const lineActions=createLineActionQueue({store,request:systemRequest,onComplete:()=>{void health.sample(true);void portMonitor.tick();}});
+  const lineActions=createLineActionQueue({store,request:systemRequest,onComplete:()=>{void health.sample(true);}});
   const controller=options.controller?createControllerService({store,origin:options.origin,tls,transport:options.controllerTransport,allowLocal:!!options.allowLocalController,startupGrace:options.controlNext?120000:0}):null;
   const controlOrigin=options.controlNext&&options.origin&&options.communicationPort?(()=>{const url=new URL(options.origin);url.port=String(options.communicationPort);return url.origin;})():options.origin;
   const controlNext=options.controlNext?createControlNextService({store,origin:controlOrigin,tls,fetch:options.fetchImpl,model:controller.model,request:systemRequest}):null;
@@ -210,7 +209,7 @@ export async function createApp(options = {}) {
         if(options.origin&&!requestOrigin(req))return res.destroy();
         const result=controller?controller.model.resolveSubscription(subscriptionMatch[1]):controllerManaged(store)?null:subscription(store,subscriptionMatch[1]);if(!result)return res.destroy();
         if(!subscriptionLimiter.allow(req.socket.remoteAddress))return json(res,429,{error:'请求过于频繁'});
-        res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','subscription-userinfo':result.userinfo,'profile-title':'base64:'+Buffer.from(result.title).toString('base64'),'Content-Disposition':"attachment; filename=subscription.txt; filename*=UTF-8''"+encodeURIComponent(result.title+'.txt').replace(/[!'()*]/g,char=>'%'+char.charCodeAt(0).toString(16).toUpperCase())});return res.end(result.body);
+        res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','subscription-userinfo':result.userinfo,'profile-title':'base64:'+Buffer.from(result.title).toString('base64'),'Content-Disposition':'inline','Cache-Control':'no-store'});return res.end(result.body);
       }
       // Deliberately do not normalize or redirect malformed/escaped paths.
       if (!pathname.startsWith(prefix) || /%|\\|\/\//.test(pathname) || pathname.split('/').some(part => part === '.' || part === '..')) return res.destroy();
@@ -620,8 +619,8 @@ export async function createApp(options = {}) {
   },30000);
   const controllerHost=controller?createControllerHost({store,request:systemRequest,enabled:options.production===true&&process.platform==='linux'&&!!systemRequest}):null;void controllerHost?.tick();
   const controllerTick=()=>{if(!controller)return;try{void controller.repair().catch(()=>{});controlNext?.tick();}catch{store.set('worker-health',{at:store.clock(),ok:false});}};const controllerTimer=controller?setInterval(controllerTick,options.controlNext?3000:5000):null;controllerTimer?.unref();controllerTick();
-  timer.unref();const portMonitor=createPortMonitor({store,request:systemRequest,enabled:!options.controlNext&&(options.portMonitorEnabled??(options.production===true&&!!systemRequest)),...options.portMonitorOptions});void portChanges.tick().catch(()=>{});const history=createHistorySampler(store);const health=createNodeHealth({store,request:systemRequest,enabled:options.healthEnabled??(options.production===true&&!!systemRequest),...options.healthOptions});
-  return { server,store,maintenance,history,health,onboarding,pairing,communication,controller,controllerNode, async close() { await lineActions.close();clearInterval(timer);if(controllerTimer)clearInterval(controllerTimer);history.close();await controllerHost?.close();await health.close();await portMonitor.close();await portChanges.close(); await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve())); await pairingChannel.wait();await communication.close();while(dispatching)await new Promise(resolve=>setTimeout(resolve,20));await onboarding.wait();await controller?.wait();await controlNext?.close();if(communicationServer)await new Promise((done,reject)=>communicationServer.close(e=>e?reject(e):done()));store.close(); } };
+  timer.unref();void portChanges.tick().catch(()=>{});const history=createHistorySampler(store);const health=createNodeHealth({store,request:systemRequest,enabled:options.healthEnabled??(options.production===true&&!!systemRequest),...options.healthOptions});
+  return { server,store,maintenance,history,health,onboarding,pairing,communication,controller,controllerNode, async close() { await lineActions.close();clearInterval(timer);if(controllerTimer)clearInterval(controllerTimer);history.close();await controllerHost?.close();await health.close();await portChanges.close(); await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve())); await pairingChannel.wait();await communication.close();while(dispatching)await new Promise(resolve=>setTimeout(resolve,20));await onboarding.wait();await controller?.wait();await controlNext?.close();if(communicationServer)await new Promise((done,reject)=>communicationServer.close(e=>e?reject(e):done()));store.close(); } };
 }
 
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {

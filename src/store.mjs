@@ -1,4 +1,5 @@
 import{diagnosticSchema}from'./diagnostic-log.mjs';
+import{removeRetiredPortChecks}from'./retired-port-checks.mjs';
 import{controllerManaged}from'./controller-mode.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync } from 'node:fs';
@@ -100,6 +101,7 @@ export async function openStore({ directory, password, clock = Date.now }) {
     });
   }
   db.prepare("DELETE FROM config WHERE key IN ('health-settings','health-probes')").run();
+  removeRetiredPortChecks({db,get,set,transaction,seal:value=>encrypt(value,key),unseal:value=>decrypt(value,key)});
   return { directory,db, get, set, audit, transaction, rotateEntrance, applyTraffic, clock, bootstrapPassword,
     seal: value => encrypt(value, key), unseal: value => decrypt(value, key),
     session(raw) { return raw ? db.prepare('SELECT * FROM sessions WHERE token=? AND expires>?').get(digest(raw), clock()) : undefined; },

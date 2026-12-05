@@ -7,6 +7,7 @@ test('服务器卡片真实交互：重命名、暂停确认、后台回执、�
  const names=()=>Buffer.from(app.controller.model.resolveSubscription(app.controller.model.subscription(user.id).token).body,'base64').toString().trim().split('\n').map(s=>JSON.parse(Buffer.from(s.slice(8),'base64').toString()).ps);
  await new Promise(r=>app.server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({headless:true,executablePath}),page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));t.after(async()=>{await browser.close();await app.close();rmSync(dir,{recursive:true,force:true});});
  await page.goto('http://127.0.0.1:'+app.server.address().port+'/'+app.store.get('entrance').value+'/');await page.locator('[name=username]').fill('admin');await page.locator('[name=password]').fill('fixture-only');await page.getByRole('button',{name:'登录',exact:true}).click();await page.locator('.sidebar [data-page=lines]').click();
+ await page.locator('.next-server-stats .connected').waitFor();
  const positions=await page.locator('.sidebar .nav-icon').evaluateAll(es=>es.map(e=>e.getBoundingClientRect().left));assert.ok(Math.max(...positions)-Math.min(...positions)<1);
  const labels=await page.locator('.sidebar .nav-label').evaluateAll(es=>es.map(e=>e.getBoundingClientRect().left));assert.ok(Math.max(...labels)-Math.min(...labels)<1);
  assert.equal(await page.locator('.next-server-stats .connected').count(),1);
@@ -15,4 +16,15 @@ test('服务器卡片真实交互：重命名、暂停确认、后台回执、�
  await page.locator('[data-server-service]').click();await page.locator('dialog [data-cancel]').click();assert.equal(!!app.store.get('next-service-controls'),false);
  await page.locator('[data-server-service]').click();await page.locator('dialog [data-confirm]').click();await page.locator('[data-server-service][aria-busy=true]').waitFor();assert.match(names()[0],/当前不可用/);assert.equal(app.controller.model.command(id).users[0].enabled,false);report();await page.locator('[data-server-service]:not([disabled])').waitFor();assert.match(await page.locator('[data-server-service]').innerText(),/恢复服务/);assert.equal(app.controller.model.users()[0].grants.length,1);
  await page.locator('[data-server-service]').click();await page.locator('dialog [data-confirm]').click();await page.locator('[data-server-service][aria-busy=true]').waitFor();report();await page.locator('[data-server-service]').filter({hasText:'暂停服务'}).waitFor();assert.equal(names()[0].includes('当前不可用'),false);assert.equal(app.controller.model.command(id).users[0].enabled,true);assert.deepEqual(errors,[]);
+ const toggle=page.locator('[data-line-toggle]');let enabled=false;
+ await page.route('**/api/control-next/tasks',async route=>{enabled=route.request().postDataJSON().args.enabled;snapshot.lines[0].state=enabled?'available':'stopped';report();await route.fulfill({json:{id:'local-task'}});});
+ await page.route('**/api/control-next/tasks/local-task',route=>route.fulfill({json:{status:'succeeded'}}));
+ for(let i=0;i<3;i++){
+  await toggle.filter({hasText:'停止'}).click();await toggle.filter({hasText:'启动'}).waitFor();await page.waitForFunction(()=>!document.querySelector('[data-line-toggle]').hasAttribute('data-busy'));assert.equal(await toggle.isEnabled(),true);assert.equal(await toggle.evaluate(e=>getComputedStyle(e).color),'rgb(255, 255, 255)');
+  await toggle.click();await toggle.filter({hasText:'停止'}).waitFor();await page.waitForFunction(()=>!document.querySelector('[data-line-toggle]').hasAttribute('data-busy'));assert.equal(await toggle.isEnabled(),true);
+ }
+ const gap=await page.locator('.cc-line-status').evaluate(e=>{const a=e.querySelector('.badge').getBoundingClientRect(),b=e.querySelector('button').getBoundingClientRect();return b.left-a.right;});assert.ok(gap>=12);
+ await page.locator('.sidebar [data-page=users]').click();await page.locator('[data-sub]').click();const qr=page.locator('dialog .cc-subscription-qr img');await qr.waitFor();assert.equal(await qr.getAttribute('alt'),'订阅二维码');assert.ok((await qr.getAttribute('src')).startsWith('data:image/png;base64,'));assert.equal(await page.locator('dialog .cc-subscription-qr small').count(),0);
+ const link=await page.locator('dialog input[readonly]').inputValue(),response=await page.request.get(link);assert.equal(response.status(),200);assert.equal(response.headers()['content-disposition'],'inline');assert.match(response.headers()['content-type'],/^text\/plain/);assert.ok(response.headers()['subscription-userinfo']);assert.deepEqual(errors,[]);
+
 });

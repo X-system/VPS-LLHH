@@ -17,7 +17,7 @@ export function notificationSettingsView(store){
  const profiles=notificationProfiles(store),encoded=store.get('bark'),bark=encoded?JSON.parse(store.unseal(encoded)):null,worker=store.get('worker-health'),now=store.clock(),host=store.get('settings').role==='controller'?store.get('controller-host-health'):null;
  const state=profiles.enabled===false?'off':!bark?'unconfigured':!profiles[profiles.active].events.length?'disabled':!worker?'waiting':worker.ok&&Number.isFinite(worker.at)&&worker.at<=now&&now-worker.at<=25000&&(!host||host.ok&&Number.isFinite(host.at)&&host.at<=now&&now-host.at<=25000)?'running':'unavailable';
  const controller=store.get('settings').role==='controller';
- const controllerEvents=new Set(['port.blocked','service.failed','service.recovered','service.started','service.stopped','entrance.rotated','panel.changed','login.failures','user.quota','certificate.failed','maintenance.failed','update.status','monitor.recovered','monitor.unresolved','monitor.closed','bark.test']);
+ const controllerEvents=new Set(['service.failed','service.recovered','service.started','service.stopped','entrance.rotated','panel.changed','login.failures','user.quota','certificate.failed','maintenance.failed','update.status','monitor.recovered','monitor.unresolved','monitor.closed','bark.test']);
  const availableEvents=Object.fromEntries(Object.entries(eventTypes).filter(([type])=>controller?controllerEvents.has(type)||type.startsWith('host.'):(store.get('settings').role==='exit'||controllerManaged(store))?!type.startsWith('user.'):!type.startsWith('upstream.')));
  return{initializationUntil:store.get('notification-ready-at')||0,...profiles,enabled:profiles.enabled!==false,availableEvents,variables:templateVariables,monitoring:{state,configured:!!encoded||!!store.get('notification-profiles'),label:({off:'报警已关闭',unconfigured:'待配置Bark',disabled:'未选择报警事件',waiting:'等待监控数据',running:'监控中',unavailable:'监控异常'})[state]}};
 }
@@ -56,7 +56,7 @@ export function setNotificationEnabled(store,input){
 export function notificationTestMessage(store,input){
  const type=input?.type;if(!Object.hasOwn(eventTypes,type)||type==='bark.test'||!['system','custom'].includes(input.mode))throw new HttpError(400,'请选择有效的通知项目和模板');
  const details={
-  'port.blocked':'示例线路，端口号18001，连续三轮检测海外可达、大陆节点均不可达，疑似被阻断，请立即查看。','monitor.recovered':'示例监控项目已恢复正常，本次异常已解除。','monitor.unresolved':'示例监控项目自首次发现异常已超过1小时，当前仍未恢复，请立即处理。','monitor.closed':'该项目已主动停止监控，本次异常提醒已结束。',
+  'monitor.recovered':'示例监控项目已恢复正常，本次异常已解除。','monitor.unresolved':'示例监控项目自首次发现异常已超过1小时，当前仍未恢复，请立即处理。','monitor.closed':'该项目已主动停止监控，本次异常提醒已结束。',
   'entrance.rotated':'安全入口已更新。测试不会更换入口，也不会发送真实入口地址。','panel.changed':'面板管理连接已变更。测试不会修改地址或端口。','login.failures':'登录面板正在被多轮尝试登录，已禁止该来源5分钟登录。如非本人操作，可能入口已泄露，请立即重置入口；解封后再次异常尝试将自动更换入口。','user.quota':'用户“示例用户”已使用流量额度的90%。',
   'user.spike':'用户“示例用户”持续占用较高带宽，当前约320Mbps，请立即检查。','user.bandwidth':'用户“示例用户”持续占用带宽10分钟，当前约320Mbps，请立即检查。','host.bandwidth':'当前带宽持续占用300Mbps，且已满10分钟，请立即检查。',
   'host.cpu':'CPU占用持续达到90%，且已满5分钟，请立即检查。','host.memory':'内存占用持续达到90%，且已满5分钟，请立即检查。','host.disk':'磁盘占用持续达到90%，请及时清理空间。',

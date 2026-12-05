@@ -1,4 +1,5 @@
 import{createControllerBackup}from'./backup.mjs';
+import QRCode from'qrcode';
 import{observeIncident}from'../../../src/incidents.mjs';
 import {token,digest} from '../../../src/security.mjs';
 import {HttpError,text} from '../../../src/validation.mjs';
@@ -41,7 +42,7 @@ export function createControllerService({store,origin,tls,transport=controllerRe
   const user=/^users\/([a-f0-9-]{36})$/.exec(path),subscription=/^users\/([a-f0-9-]{36})\/subscription$/.exec(path);
   if(user&&method==='PUT')return{user:model.saveUser(input,user[1])};
   if(user&&method==='DELETE'){if(input.confirmed!==true)throw new HttpError(409,'删除后订阅立即失效，请确认');const result=model.deleteUser(user[1]);observeIncident(store,'controller-quota:'+user[1],{failed:false,recoveryType:'monitor.closed',recoveryBody:'用户已删除，已结束该用户的流量额度监控。'});return result;}
-  if(subscription&&method==='GET'){const sub=model.subscription(subscription[1]);return{url:new URL('/sub/'+sub.token,requestOrigin).href};}
+  if(subscription&&method==='GET'){const sub=model.subscription(subscription[1]),url=new URL('/sub/'+sub.token,requestOrigin).href;return{url,qr:await QRCode.toDataURL(url,{width:280,margin:4,errorCorrectionLevel:'M'})};}
   if(path==='settings'&&method==='GET')return{subscriptionTitle:store.get('cc-settings')?.subscriptionTitle||store.get('settings').serverName};
   if(path==='settings'&&method==='PUT'){const subscriptionTitle=text(input.subscriptionTitle,'订阅名称',{max:64});store.set('cc-settings',{subscriptionTitle});store.audit('修改总控订阅名称');return{subscriptionTitle};}
   throw new HttpError(404,'该总控功能不存在');

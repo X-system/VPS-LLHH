@@ -34,3 +34,5 @@
 .cc-grants .line-disabled{opacity:.56;background:#f3f5f8;cursor:not-allowed}.batch-line-names fieldset{border:1px solid #dce5f2;border-radius:12px;padding:16px;margin:0 0 16px}.batch-line-names legend{font-weight:600;padding:0 8px}.batch-line-names .actions{position:sticky;bottom:0;background:var(--surface,#fff);padding:16px 0;margin-bottom:0;justify-content:flex-end}
 
 .cc-access:not([open])>.cc-backup-grid{display:none}
+
+.cc-subscription-qr{margin-bottom:22px}.cc-subscription-qr h3{font-size:14px;margin:0 0 14px}.cc-subscription-qr>div{display:flex;justify-content:center;padding:12px;border:1px solid #e5ebf5;border-radius:14px;background:#f7faff}.cc-subscription-qr img{display:block;width:240px;max-width:100%;height:auto;background:#fff;border-radius:8px}

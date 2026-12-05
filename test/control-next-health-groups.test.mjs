@@ -6,7 +6,7 @@ test('每台服务器折叠汇总，未启用不计数，全正常绿、部分�
  node.lines[0].state='unavailable';g=serverHealthGroup(store,node);assert.equal(g.state,'yellow');assert.equal(g.counts.abnormal,1);
  node.lines.forEach(l=>l.state='unavailable');assert.equal(serverHealthGroup(store,node).state,'red');
  node.lines[0].state='stopped';g=serverHealthGroup(store,node);assert.equal(g.counts.abnormal,3);assert.equal(g.children.some(c=>c.name.includes('线路0')),false);
- node.lines.forEach(l=>l.state='available');values.set('next-ports-relay',{rows:[{id:node.lines[0].id,port:18000,protocol:'udp',state:'unavailable',reason:'检测网站要求人工验证，未取得检测结果',at:now}]});g=serverHealthGroup(store,node);assert.equal(g.state,'grey');assert.equal(g.counts.normal,3);assert.equal(g.counts.unknown,1);assert.equal(g.children[0].status,'需人工验证');
+ node.lines.forEach(l=>l.state='available');node.lines[0].state='unknown';g=serverHealthGroup(store,node);assert.equal(g.state,'grey');assert.equal(g.counts.normal,3);assert.equal(g.counts.unknown,1);
  node.lines.forEach(l=>l.state='stopped');g=serverHealthGroup(store,node);assert.equal(g.state,'black');assert.equal(g.status,'未启用线路');assert.equal(g.counts.normal,0);
 });
 test('监控服务器默认折叠，展开后显示线路与端口，定时刷新保留展开，手机不溢出',async t=>{

@@ -6,7 +6,7 @@ import{installIssuedCertificate}from'../apps/control-next/src/issued-certificate
 import{execFile}from'node:child_process';
 import{promisify}from'node:util';
 import{mkdir,readFile,writeFile,rename,lstat,unlink}from'node:fs/promises';
-import{randomBytes}from'node:crypto';
+import{randomBytes,randomInt}from'node:crypto';
 import{join}from'node:path';
 import{networkInterfaces}from'node:os';
 import{isIP}from'node:net';
@@ -294,14 +294,6 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
    return{uids,controlUid:accounts[componentValue('vps-panel')].uid,panelPort:Number(env.VPS_PORT),panelPorts:[Number(env.VPS_PORT),Number((await otherPanelEnvironment())?.VPS_PORT)].filter(Number.isInteger),publicIPv4,physicalInterface:iface||null,systemChangesEnabled:true,stopTokens:Object.fromEntries(['emergency','network','automation',...streams].map(name=>[name,readFuse(directory,name)]))};
  }
  const portChanges=createLinePortDriver({directory,coreDirectory,state,save,atomicWrite,call,runner,unitFor,firewall,inspect:actionInspect,status,validate:validateRelay,verifyListener:async(stream,port)=>{for(let attempt=0;attempt<8;attempt++){const profile=await status(stream),rows=listenPorts((await runner('/usr/bin/ss',['-H','-lntup'],{timeout:8000,maxBuffer:1024*1024,windowsHide:true})).stdout);if(profile.active&&rows.some(row=>row.port===port&&row.protocol===(stream.startsWith('hy2')?'udp':'tcp')&&row.pids.includes(profile.pid)))return true;await portWait(250);}return false;},guard:async config=>applyRules('guard',await guardRules(config),[['inet',componentValue('vps_panel_guard')]])});
- async function probeStatus(){
-  const current=await state(),info=await actionInspect();
-  const output=(await runner('/usr/bin/ss',['-H','-lntup'],{timeout:8000,maxBuffer:1024*1024,windowsHide:true})).stdout;
-  const sockets=listenPorts(output),listeners=sockets.map(({port,protocol})=>({port,protocol})),sshPorts=sockets.filter(row=>row.ssh).map(row=>row.port);
-  const profiles={};for(const stream of streams)profiles[stream]=await status(stream);
-  const fallback=new URL(current.initialOrigin||'http://0.0.0.0').hostname;
-  return{publicIPv4:info.publicIPv4||current.relay?.publicIPv4||(publicProbeIPv4(fallback)?fallback:null),sshPorts:[...new Set(sshPorts)],listeners,profiles};
- }
  async function action(action,data={}){
   if(action==='sync-panel-guard'){await assertMaintenanceIdle();await syncPanelGuard();return{updated:true};}
   if(action==='tcp-acceleration-status')return tcpAcceleration.status();
@@ -311,7 +303,6 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
   if(Object.hasOwn(data,'expectedAutomationToken')&&readFuse(directory,'automation')!==data.expectedAutomationToken)throw new Error('已收到新的手动停止操作，自动配置已取消');
   if(['start','restart','configure-relay','configure-network','switch-role','release-emergency','policy','certificate-configure','certificate-issue','update-source','update-start','update-reserve','update-cancel','update-rollback','network-up','panel-configure','reload-panel-certificate','reload-hy2-certificate','repair-profile','repair-network','repair-guard','forget-network'].includes(action))await assertMaintenanceIdle();
   if(action==='certificate-install')return installIssuedCertificate(data,{directory:join(directory,'certs'),atomicWrite});
-  if(action==='probe-status')return probeStatus();
   if(action==='line-port-plan'){await assertMaintenanceIdle();return portChanges.plan(data.stream);}
   if(action==='line-port-change'){await assertMaintenanceIdle();return portChanges.action(data);}
   if(['start','restart','configure-relay','configure-network','switch-role','network-up','repair-profile'].includes(action)&&await portChanges.pending())throw new Error('线路端口正在同步，请稍后再进行配置操作');
@@ -319,11 +310,11 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
   if(action==='plan-relay'){
    const current=await state(),info=await actionInspect();
    if(current.relay)return{...info,ports:current.relay.ports};
-   const ports={vmess:{att:18001,direct:18002},hy2:{att:443,direct:8443}},used=new Set([info.panelPort,...info.panelPorts,18444,19001,19002,19003,19004,current.network?.listenPort].filter(Boolean));
+   const ports={vmess:{},hy2:{}},used=new Set([info.panelPort,...info.panelPorts,18444,19001,19002,19003,19004,current.network?.listenPort].filter(Boolean));
    for(const protocol of['vmess','hy2'])for(const exit of['att','direct']){
     let selected=null;
     for(let attempt=0;attempt<16;attempt++){
-     const candidate=attempt?49152+randomBytes(2).readUInt16BE()%16384:ports[protocol][exit];if(used.has(candidate))continue;
+     const candidate=randomInt(1025,65531);if(used.has(candidate))continue;
      try{await probeBindings([{host:'0.0.0.0',port:candidate,protocol:protocol==='hy2'?'udp':'tcp'}]);selected=candidate;break;}catch{}
     }
     if(selected===null)throw new Error('无法自动分配线路端口，请检查服务器是否有其他服务占用');

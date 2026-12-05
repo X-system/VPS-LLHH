@@ -25,3 +25,9 @@ test("自动检测优先采用当前网卡公网地址，不使用旧面板地�
  const f=await fixture(t,18443,()=>({eth0:[{family:"IPv4",address:"10.0.0.2"},{family:"IPv4",address:"11.0.0.3"}]}));
  assert.equal((await f.driver.action("plan-relay")).publicIPv4,"11.0.0.3");
 });
+
+test('新线路每次规划均随机1025–65530，四端口互异，已有配置保留端口',async t=>{
+ const f=await fixture(t),first=await f.driver.action('plan-relay'),second=await f.driver.action('plan-relay');
+ const values=Object.values(first.ports).flatMap(p=>Object.values(p));assert.ok(values.every(p=>p>=1025&&p<=65530));assert.equal(new Set(values).size,4);assert.notDeepEqual(first.ports,second.ports);
+ writeFileSync(join(f.directory,'system.json'),JSON.stringify({role:'relay',relay:{ports:first.ports}}));assert.deepEqual((await f.driver.action('plan-relay')).ports,first.ports);
+});
