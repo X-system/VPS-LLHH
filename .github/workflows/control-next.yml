@@ -67,6 +67,7 @@ jobs:
           if ! gh release view "node-v$node_version" >/dev/null 2>&1; then
             gh release create "node-v$node_version" --target "$GITHUB_SHA" --prerelease --latest=false --title "【中转／出口节点】$node_version" --notes-file "apps/control-next/releases/node-$node_version.md" "dist/llhh-node-v$node_version.tar.gz" "dist/llhh-node-v$node_version.tar.gz.sha256"
           fi
+          gh release edit "node-v$node_version" --notes-file "apps/control-next/releases/node-$node_version.md"
           tag="control-v$version"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo 'This preview version already exists; kept its published files unchanged.'

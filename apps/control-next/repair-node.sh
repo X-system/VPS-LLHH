@@ -10,7 +10,7 @@ checksum=${2:-$base/node-package.sha256}
 printf '\n  › 校验本机安装包\n'
 printf '%s  %s\n' "$(cat "$checksum")" "$package" | sha256sum -c -
 stage=$(mktemp -d /var/tmp/llhh-repair.XXXXXXXX)
-trap 'rm -rf -- "$stage"' EXIT
+trap 'rm -rf -- "$stage"; if [[ ${prepared:-} == "$base"/app-next.* && -d ${prepared:-} ]];then rm -rf -- "$prepared";fi' EXIT
 python3 - "$package" "$stage" <<'PY'
 import sys,tarfile,pathlib,json,hashlib
 with tarfile.open(sys.argv[1]) as archive:
@@ -31,6 +31,17 @@ chmod -R a+rX "$stage"
 printf '  ✓ 安装包已验证\n  › 准备更新程序\n'
 prepared=$(mktemp -d "$base/app-next.XXXXXXXX")
 cp -a "$stage/." "$prepared/"
+printf '  › 准备并验证运行依赖\n'
+if [[ -d $base/app/node_modules ]] && cmp -s "$base/app/package-lock.json" "$prepared/package-lock.json";then
+ cp -a "$base/app/node_modules" "$prepared/node_modules"
+else
+ "$base/runtime/bin/node" "$base/runtime/lib/node_modules/npm/bin/npm-cli.js" ci --omit=dev --ignore-scripts --no-audit --no-fund --prefix "$prepared"
+fi
+"$base/runtime/bin/node" --input-type=module - "$prepared" <<'JS'
+import{pathToFileURL}from'node:url';
+await import(pathToFileURL(process.argv[2]+'/apps/control-next/src/node.mjs'));
+await import(pathToFileURL(process.argv[2]+'/apps/control-next/src/maintenance.mjs'));
+JS
 previous="$base/app-previous.${prepared##*.}"
 was_running=0
 systemctl is-active --quiet vps-panel-worker.service && was_running=1
