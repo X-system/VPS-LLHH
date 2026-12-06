@@ -55,6 +55,7 @@ import{pairingPath}from'./pairing-transport.mjs';
 import{connectionStates}from'./line-state.mjs';
 import{createLineActionQueue}from'./line-action-queue.mjs';
 import{notificationSettingsView,saveNotificationProfile,setNotificationEnabled,notificationTestMessage}from'./alert-settings.mjs';
+import{createPanelCertificateFlow}from'../apps/control-next/src/panel-certificate-flow.mjs';
 
 const controllerAssets=new Set(['next-ui.js','next-ui.css','controller.js','controller.css','backup-ui.js','maintenance-ui.js','access-ui.js','alerts-ui.js','updates-ui.js']);
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
@@ -106,6 +107,7 @@ export async function createApp(options = {}) {
   const controller=options.controller?createControllerService({store,origin:options.origin,tls,transport:options.controllerTransport,allowLocal:!!options.allowLocalController,startupGrace:options.controlNext?120000:0}):null;
   const controlOrigin=options.controlNext&&options.origin&&options.communicationPort?(()=>{const url=new URL(options.origin);url.port=String(options.communicationPort);return url.origin;})():options.origin;
   const controlNext=options.controlNext?createControlNextService({store,origin:controlOrigin,tls,fetch:options.fetchImpl,model:controller.model,request:systemRequest}):null;
+  const certificateFlow=controlNext&&systemRequest?createPanelCertificateFlow({store,request:systemRequest}):null;
   const controllerNode=controller?null:createControllerNode({stop:systemRequest?()=>serviceAction(store,{action:'stop-all'},systemRequest):undefined,store,origin:options.origin,tls,endpoint:()=>pairingChannel.endpoint(),transport:options.controllerTransport,allowLocal:!!options.allowLocalController});
   const portChanges=createPortChanges({store,request:systemRequest,controllerNode,nodeTransport:options.controllerTransport,attTransport:options.pairingTransport,allowLocal:!!options.allowLocalController||!!options.allowLocalPairing});
   if(options.onboarding===true&&!store.get('onboarded')&&!store.get('onboarding')){store.set('onboarding',{version:2,step:'account',completed:[],draft:{}});store.set('settings',{...store.get('settings'),uiVersion:2});}
@@ -230,7 +232,7 @@ export async function createApp(options = {}) {
         }
         if(![probe.previousOrigin,probe.targetOrigin].includes(origin)||req.headers.origin&&![probe.previousOrigin,probe.targetOrigin].includes(req.headers.origin))return json(res,404,{error:'Not found'});
         if(req.headers.origin)res.setHeader('Access-Control-Allow-Origin',req.headers.origin);res.setHeader('Vary','Origin');
-        const status=await systemRequest('panel-status'),change=status.change;return json(res,200,{state:change?.id===probe.changeId?change.state:'pending'});
+        const status=await systemRequest('panel-status'),change=status.change;return json(res,200,{state:probe.state|| (change?.id===probe.changeId?change.state:'pending')});
       }
       if (req.headers.origin && req.headers.origin !== origin) throw new HttpError(403,'请求来源错误');
       if(suffix==='api/client-diagnostics'&&req.method==='POST'){
@@ -470,6 +472,7 @@ export async function createApp(options = {}) {
         if(!systemRequest)throw new HttpError(501,'管理连接设置需要Linux系统管理器');
         if(req.method==='GET')return json(res,200,await systemRequest('panel-status'));
         if(req.method==='PUT'){
+          if(certificateFlow?.active())throw new HttpError(409,'证书正在申请或应用，请稍后修改访问设置');
           const result=await systemRequest('panel-configure',await body(req));
           const probeToken=token(),targetOrigin=result.origin;store.set('panel-access-probe',{hash:digest(probeToken),previousOrigin:origin,targetOrigin,changeId:result.changeId,expires:store.clock()+300000});
           const destination=targetOrigin+prefix+'api/panel-network/ready?token='+encodeURIComponent(probeToken);
@@ -491,7 +494,8 @@ export async function createApp(options = {}) {
         if(!systemRequest)throw new HttpError(501,'证书功能需要Linux系统管理器');
         if(req.method==='GET'){
           const status=await systemRequest('certificate-status'),saved=readSecret(store,'certificate-settings');
-          return json(res,200,saved&&!status.configured?{...status,configured:true,importPending:true,domain:saved.domain,email:saved.email,zoneId:saved.zoneId,staging:saved.staging}:status);
+          const result=saved&&!status.configured?{...status,configured:true,importPending:true,domain:saved.domain,email:saved.email,zoneId:saved.zoneId,staging:saved.staging}:status;
+          return json(res,200,certificateFlow?{...result,panelApplication:certificateFlow.view()}:result);
         }
         if(req.method==='PUT'){
           let data=await body(req);const saved=readSecret(store,'certificate-settings');
@@ -504,7 +508,11 @@ export async function createApp(options = {}) {
           store.set('certificate-settings',store.seal(JSON.stringify({...previous,...data,token:data.token||previous.token})));
           store.audit('保存自动证书设置');return json(res,200,result);
         }
-        if(req.method==='POST'){store.audit('请求签发证书');return json(res,202,await systemRequest('certificate-issue'));}
+        if(req.method==='POST'){
+          const input=String(req.headers['content-type']).startsWith('application/json')?await body(req):{};store.audit('请求签发证书');
+          if(certificateFlow&&input.autoApply===true){const saved=readSecret(store,'certificate-settings');if(!saved?.domain)throw new HttpError(409,'请先保存证书配置');const job=await certificateFlow.start({domain:saved.domain,ipAccess:input.ipAccess,previousOrigin:origin,prefix});void certificateFlow.tick();return json(res,202,{...job.result,application:job});}
+          return json(res,202,await systemRequest('certificate-issue'));
+        }
       }
       if(suffix==='api/tcp-acceleration'){
         if(!systemRequest)throw new HttpError(501,'此实例未连接Linux系统管理器');
@@ -618,9 +626,9 @@ export async function createApp(options = {}) {
     flushEvents();
   },30000);
   const controllerHost=controller?createControllerHost({store,request:systemRequest,enabled:options.production===true&&process.platform==='linux'&&!!systemRequest}):null;void controllerHost?.tick();
-  const controllerTick=()=>{if(!controller)return;try{void controller.repair().catch(()=>{});controlNext?.tick();}catch{store.set('worker-health',{at:store.clock(),ok:false});}};const controllerTimer=controller?setInterval(controllerTick,options.controlNext?3000:5000):null;controllerTimer?.unref();controllerTick();
+  const controllerTick=()=>{if(!controller)return;try{void controller.repair().catch(()=>{});controlNext?.tick();void certificateFlow?.tick();}catch{store.set('worker-health',{at:store.clock(),ok:false});}};const controllerTimer=controller?setInterval(controllerTick,options.controlNext?3000:5000):null;controllerTimer?.unref();controllerTick();
   timer.unref();void portChanges.tick().catch(()=>{});const history=createHistorySampler(store);const health=createNodeHealth({store,request:systemRequest,enabled:options.healthEnabled??(options.production===true&&!!systemRequest),...options.healthOptions});
-  return { server,store,maintenance,history,health,onboarding,pairing,communication,controller,controllerNode, async close() { await lineActions.close();clearInterval(timer);if(controllerTimer)clearInterval(controllerTimer);history.close();await controllerHost?.close();await health.close();await portChanges.close(); await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve())); await pairingChannel.wait();await communication.close();while(dispatching)await new Promise(resolve=>setTimeout(resolve,20));await onboarding.wait();await controller?.wait();await controlNext?.close();if(communicationServer)await new Promise((done,reject)=>communicationServer.close(e=>e?reject(e):done()));store.close(); } };
+  return { server,store,maintenance,history,health,onboarding,pairing,communication,controller,controllerNode, async close() { await lineActions.close();clearInterval(timer);if(controllerTimer)clearInterval(controllerTimer);history.close();await controllerHost?.close();await health.close();await portChanges.close(); await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve())); await pairingChannel.wait();await communication.close();while(dispatching)await new Promise(resolve=>setTimeout(resolve,20));await onboarding.wait();await controller?.wait();await controlNext?.close();await certificateFlow?.close();if(communicationServer)await new Promise((done,reject)=>communicationServer.close(e=>e?reject(e):done()));store.close(); } };
 }
 
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {

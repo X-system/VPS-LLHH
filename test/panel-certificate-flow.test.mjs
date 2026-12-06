@@ -1,0 +1,23 @@
+import test from'node:test';import assert from'node:assert/strict';import{mkdtempSync,rmSync}from'node:fs';import{tmpdir}from'node:os';import{join}from'node:path';import{openStore}from'../src/store.mjs';import{createPanelCertificateFlow}from'../apps/control-next/src/panel-certificate-flow.mjs';
+async function fixture(t){
+ const directory=mkdtempSync(join(tmpdir(),'panel-cert-flow-')),store=await openStore({directory}),calls=[];let issuance=0,cert={},network={port:18445,origin:'http://11.0.0.2:18445',ipAccess:true,useDomainCertificate:false},error=null,intercept=null;
+ const request=async(action,data)=>{calls.push({action,data});if(action==='certificate-status')return{...cert};if(action==='panel-status')return structuredClone(network);if(action==='certificate-issue'){cert.job={running:true};return{accepted:true};}if(action==='panel-configure'){if(error)throw Error(error);network={...network,...data,origin:'https://panel.example.test:18445',change:{id:'change-'+calls.length,state:'pending'}};if(intercept)await intercept();return{origin:network.origin,changeId:network.change.id,...data};}throw Error('Unexpected '+action);};
+ let flow=createPanelCertificateFlow({store,request});t.after(async()=>{await flow.close();store.close();rmSync(directory,{recursive:true,force:true});});
+ return{store,calls,request,get flow(){return flow;},async restart(){await flow.close();flow=createPanelCertificateFlow({store,request});return flow;},issued(){cert={configured:true,issued:++issuance,certificateDomain:'panel.example.test',certificateStaging:false,notAfter:Date.now()+86400000};},interruptIssuance(){delete cert.job;},failCertificate(){cert={...cert,job:null,error:'证书签发失败'};},complete(){network.change.state='complete';},setError(value){error=value;},setIntercept(fn){intercept=fn;},get network(){return network;}};
+}
+const input={domain:'panel.example.test',previousOrigin:'http://11.0.0.2:18445',prefix:'/AaBbCcDdEe1234567_~-/'};
+test('签发、自动应用、最终检查为持久任务；重建总控后继续且保留IP选择',async t=>{
+ const f=await fixture(t);await f.flow.start({...input,ipAccess:false});await assert.rejects(f.flow.start(input),/正在申请或应用/);await f.flow.tick();assert.equal(f.calls.filter(c=>c.action==='panel-configure').length,0);f.issued();await f.flow.tick();assert.equal(f.flow.view().state,'applying');assert.equal(f.network.ipAccess,false);assert.ok(f.flow.view().result.probeFrame.includes('destination='));await f.restart();f.complete();await f.flow.tick();assert.equal(f.flow.view().state,'succeeded');assert.equal(f.store.get('panel-access-probe').state,'complete');assert.equal(f.calls.filter(c=>c.action==='panel-configure').length,1);
+});
+test('证书签发或应用失败明确失败，保留原入口且不自动反复重试',async t=>{
+ const f=await fixture(t);const before=structuredClone(f.network);await f.flow.start(input);f.failCertificate();await f.flow.tick();assert.equal(f.flow.view().state,'failed');assert.deepEqual(f.network,before);assert.equal(f.calls.filter(c=>c.action==='panel-configure').length,0);f.issued();await f.flow.start(input);f.issued();f.setError('应用检查未通过');await f.flow.tick();assert.equal(f.flow.view().error,'应用检查未通过');assert.equal(f.store.get('panel-access-probe').state,'failed');const count=f.calls.length;await f.flow.tick();assert.equal(f.calls.length,count);
+});
+test('已有有效证书自动补应用，不重新签发；续期重新应用新证书',async t=>{
+ const f=await fixture(t);f.issued();await f.flow.tick();assert.equal(f.flow.view().state,'applying');assert.equal(f.calls.filter(c=>c.action==='certificate-issue').length,0);f.complete();await f.flow.tick();assert.equal(f.flow.view().state,'succeeded');await f.flow.start(input);f.issued();await f.flow.tick();assert.equal(f.calls.filter(c=>c.action==='panel-configure').length,2);f.complete();await f.flow.tick();assert.equal(f.flow.view().state,'succeeded');
+});
+test('应用触发网页重启导致回执丢失，重建后识别已提交的实际变更',async t=>{
+ const f=await fixture(t);let reached,release;const started=new Promise(r=>reached=r),gate=new Promise(r=>release=r);f.setIntercept(async()=>{reached();await gate;throw Error('web process stopped');});await f.flow.start(input);f.issued();const tick=f.flow.tick();await started;const closing=f.flow.close();release();await tick;await closing;await f.restart();f.complete();await f.flow.tick();assert.equal(f.flow.view().state,'succeeded');assert.equal(f.calls.filter(c=>c.action==='panel-configure').length,1);
+});
+test('续期中断后仍有旧证书，也不能把旧证书误报为新签发成功',async t=>{
+ const f=await fixture(t);f.issued();const before=structuredClone(f.network);await f.flow.start(input);f.interruptIssuance();await f.restart();await f.flow.tick();assert.equal(f.flow.view().state,'failed');assert.match(f.flow.view().error,/尚未确认新的签发结果/);assert.deepEqual(f.network,before);
+});
