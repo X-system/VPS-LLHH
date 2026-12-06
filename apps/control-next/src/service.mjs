@@ -118,7 +118,9 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
     const secret=store.get('next-cf-token');if(!secret)throw new HttpError(409,'请先在域名授权中保存 CF 令牌');
     const info=await request('inspect'),records=await cloudflareDomains({token:store.unseal(secret),fetch}).matching(info.publicIPv4),record=records.find(r=>r.domain===data.domain);
     if(!record||record.proxied)throw new HttpError(409,'请选择指向本机且未开启代理的域名');
-    return{...data,token:store.unseal(secret),zoneId:record.zoneId,email:'admin@'+record.domain};
+    let email=store.get('next-certificate-email');
+    if(typeof email!=='string'||!email){email='llhh-'+token().slice(0,12)+'@'+record.domain;store.set('next-certificate-email',email);}
+    return{...data,token:store.unseal(secret),zoneId:record.zoneId,email};
   }
   function tick(){
     controls?.reconcile();tcp.tick();jobs.tick();metrics?.tick();
