@@ -47,7 +47,7 @@ case "$PART" in node|relay|exit)PART=node;;controller);;install)PART='';ACTION=i
 if [[ $ACTION == install ]];then
  if headless_node || { [[ -f /etc/systemd/system/llhh-controller-web.service.d/next.conf ]] && grep -Fq 'LLHH_NEXT_CONTROL=1' /etc/systemd/system/llhh-controller-web.service.d/next.conf; };then
   printf '\n中转／出口：请在总控网页的线路管理中生成专属接入命令。\n总控：请使用统一总控安装命令。\n'
-  printf 'apt-get update && apt-get --no-remove install -y curl ca-certificates && f=$(mktemp) && curl -fsSL --retry 3 https://github.com/X-system/VPS-LLHH/releases/download/control-preview/bootstrap-control.sh -o "$f" && bash "$f"\n'
+  printf 'apt-get -qq -oDPkg::Lock::Timeout=600 update && DEBIAN_FRONTEND=noninteractive apt-get -qqy -oDPkg::Lock::Timeout=600 --no-remove install curl ca-certificates && s=$(curl -fsSL --retry 3 https://x-system.github.io/VPS-LLHH/) && bash -c "$s"\n'
   exit 0
  fi
  if [[ $PART == node ]] && ! installed node;then PART='';fi

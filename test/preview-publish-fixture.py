@@ -2,7 +2,7 @@
 import json, os, pathlib, subprocess, tempfile, textwrap, sys
 root=pathlib.Path(__file__).resolve().parents[1]
 workflow=(root/'.github/workflows/control-next.yml').read_text()
-block=workflow.split('      - name: Publish independent preview',1)[1].split('        run: |\n',1)[1]
+block=workflow.split('      - name: Publish independent preview',1)[1].split('        run: |\n',1)[1].split('\n  publish-short-entry:',1)[0]
 script=textwrap.dedent(block)
 results=[]
 for fail in (False,True):

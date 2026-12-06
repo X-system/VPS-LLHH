@@ -3,6 +3,10 @@ import assert from'node:assert/strict';
 import{execFile}from'node:child_process';
 import{promisify}from'node:util';
 const run=promisify(execFile);
+
+test('文档中的短安装命令保留自动补依赖，部分下载或依赖失败不执行脚本',{skip:process.platform!=='linux'},async()=>{
+ const result=await run('python3',['test/short-install-fixture.py'],{timeout:20000,windowsHide:true});assert.deepEqual(JSON.parse(result.stdout),{completeDownloadBeforeExecution:true,automaticDependencies:true});
+});
 test('持续预览必须上传全部程序包后才切换入口；节点上传失败保留原安装入口',{skip:process.platform!=='linux'},async()=>{
  const result=await run('python3',['test/preview-publish-fixture.py'],{timeout:20000,windowsHide:true});assert.deepEqual(JSON.parse(result.stdout),{successInstallerLast:true,failedNodeUploadKeepsPreviousInstaller:true});
 });

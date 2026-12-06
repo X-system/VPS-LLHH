@@ -77,3 +77,31 @@ jobs:
           # Switch the installer only after both component archives and notes exist.
           # A failed upload leaves the previous installation command usable.
           gh release upload "$preview" dist/bootstrap-control.sh --clobber
+
+  publish-short-entry:
+    needs: verify-and-package
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Prepare verified installation entry
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir site
+          curl -fsSL --retry 3 https://github.com/X-system/VPS-LLHH/releases/download/control-preview/bootstrap-control.sh -o site/index.html
+          grep -Fq "build='${GITHUB_SHA:0:12}'" site/index.html
+          bash -n site/index.html
+          cp site/index.html site/install.sh
+          touch site/.nojekyll
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - name: Publish short installation entry
+        id: deploy
+        uses: actions/deploy-pages@v4

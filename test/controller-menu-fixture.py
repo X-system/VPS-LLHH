@@ -42,7 +42,7 @@ path.write_text(json.dumps(state));sys.exit(code)
  result=subprocess.run(['/bin/bash',str(menu)],env=env,capture_output=True,text=True,timeout=10)
  assert result.returncode==0 and result.stdout.strip()=='HEADLESS_NODE_MENU',(result.stderr,result.stdout)
  result=subprocess.run(['/bin/bash',str(menu),'node','install'],env=env,capture_output=True,text=True,timeout=10)
- assert result.returncode==0 and 'control-preview/bootstrap-control.sh' in result.stdout
+ assert result.returncode==0 and 'https://x-system.github.io/VPS-LLHH/' in result.stdout
  assert 'v0.2.0/bootstrap.sh' not in result.stdout
  for path in ['apps/control-next/install-node.sh','apps/control-next/repair-node.sh']:
   text=(root/path).read_text();assert 'install -m 755 "$base/app/config/llhh" /usr/local/bin/llhh' in text

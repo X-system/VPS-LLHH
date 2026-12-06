@@ -29,10 +29,16 @@ CF 令牌使用指定区域的“区域读取”和“DNS 编辑”权限。网�
 ### 总控安装
 
 ```bash
-apt-get -qq -o DPkg::Lock::Timeout=180 update && apt-get -qq -y -o DPkg::Lock::Timeout=180 install curl ca-certificates && f=$(mktemp) && curl -fsSL --retry 3 https://github.com/X-system/VPS-LLHH/releases/download/control-preview/bootstrap-control.sh -o "$f" && bash "$f"
+apt-get -qq -oDPkg::Lock::Timeout=600 update && DEBIAN_FRONTEND=noninteractive apt-get -qqy -oDPkg::Lock::Timeout=600 --no-remove install curl ca-certificates && s=$(curl -fsSL --retry 3 https://x-system.github.io/VPS-LLHH/) && bash -c "$s"
 ```
 
 以上命令使用持续预览的最新构建，面板版本仍为 **0.1.0-test1**；历史固定版本安装包保留。
+
+短入口与 Release 安装脚本内容一致，仅在完整测试、程序包上传及入口语法验证成功后发布；原有 Release 安装地址继续可用。已经具备 curl 和 CA 证书的系统，也可使用：
+
+```bash
+s=$(curl -fsSL --retry 3 https://x-system.github.io/VPS-LLHH/) && bash -c "$s"
+```
 
 初版支持 Debian 12、Linux amd64。中转和出口的安装命令在总控网页中生成，不使用旧三面板的安装入口。每条接入命令限时15分钟、仅可接入一台服务器；已接入的机器请使用 `llhh` 更新或保留配置重装，重新接入需先卸载。
 
