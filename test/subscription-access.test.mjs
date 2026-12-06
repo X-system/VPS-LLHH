@@ -21,11 +21,11 @@ async function fixture(t){
 test('订阅关闭、限时、次数限制只限制拉取，不更换令牌或撤销用户授权',async t=>{
  const f=await fixture(t),{model:m,user:u,token}=f,before=m.command('node-a');
  m.setSubscriptionAccess(u.id,policy({mode:'closed'}));assert.equal(m.resolveSubscription(token,{consume:true}),null);assert.deepEqual(m.command('node-a'),before);
- m.setSubscriptionAccess(u.id,policy({mode:'until',until:f.store.clock()+60000}));assert.ok(m.resolveSubscription(token,{consume:true}));f.advance(60000);assert.equal(m.resolveSubscription(token),null);assert.equal(m.users()[0].subscriptionAccess.status,'已到期');
+ m.setSubscriptionAccess(u.id,policy({mode:'until',until:f.store.clock()+60000}));assert.ok(m.resolveSubscription(token,{consume:true}));f.advance(60000);assert.equal(m.resolveSubscription(token),null);assert.equal(m.users()[0].subscriptionAccess.status,'订阅关闭');
  m.setSubscriptionAccess(u.id,policy());assert.ok(m.resolveSubscription(token));assert.equal(m.subscription(u.id).token,token);assert.deepEqual(m.command('node-a'),before);
  m.saveUser({name:'更名',grants:u.grants},u.id);assert.equal(m.users()[0].subscriptionAccess.mode,'always');
 });
-test('滚动天数按成功次数执行，管理员预览、限流和未知令牌不计数，边界到期释放额度',async t=>{
+test('固定周期按成功次数执行，管理员预览、限流和未知令牌不计数，边界到期释放额度',async t=>{
  const f=await fixture(t),{model:m,user:u,token}=f;
  m.setSubscriptionAccess(u.id,policy({limitEnabled:true,windowDays:2,maxPulls:2}));
  for(let i=0;i<5;i++)assert.ok(m.resolveSubscription(token));assert.equal(m.users()[0].subscriptionAccess.used,0);
@@ -33,8 +33,8 @@ test('滚动天数按成功次数执行，管理员预览、限流和未知令�
  assert.equal(m.resolveSubscription('invalid',{consume:true}),null);
  assert.ok(m.resolveSubscription(token,{consume:true}));const first=f.store.clock();f.advance(day);
  assert.ok(m.resolveSubscription(token,{consume:true}));assert.equal(m.resolveSubscription(token,{consume:true}),null);
- assert.equal(m.users()[0].subscriptionAccess.nextAvailableAt,first+2*day);assert.equal(m.users()[0].subscriptionAccess.status,'额度已用完');
- f.advance(day-1);assert.equal(m.resolveSubscription(token),null);f.advance(1);assert.ok(m.resolveSubscription(token,{consume:true}));assert.equal(m.resolveSubscription(token),null);
+ assert.equal(m.users()[0].subscriptionAccess.nextAvailableAt,first+2*day);assert.equal(m.users()[0].subscriptionAccess.status,'订阅关闭');
+ f.advance(day-1);assert.equal(m.resolveSubscription(token),null);f.advance(1);assert.ok(m.resolveSubscription(token,{consume:true}));assert.ok(m.resolveSubscription(token,{consume:true}));assert.equal(m.resolveSubscription(token),null);
  m.setSubscriptionAccess(u.id,policy({mode:'closed',limitEnabled:true,maxPulls:2}));f.advance(3*day);assert.equal(m.resolveSubscription(token),null);
 });
 test('访问设置和次数跨模型重建保留；无效设置不覆盖现值；用户之间互不影响',async t=>{
@@ -59,4 +59,22 @@ test('实际HTTP并发拉取只放行额度次数，关闭时断连接；管理�
  assert.equal((await request(access,raw,{Cookie:cookie})).status,403);assert.equal((await request(access,raw,{Cookie:cookie,'X-CSRF-Token':session.csrf})).status,200);
  const codes=await Promise.all(Array.from({length:12},get));assert.equal(codes.filter(x=>x===200).length,3);assert.equal(codes.filter(x=>x===0).length,9);assert.equal(m.users()[0].subscriptionAccess.used,3);
  m.setSubscriptionAccess(u.id,policy({mode:'closed'}));assert.equal(await get(),0);
+});
+
+
+test('一次性次数跨长期、重启及重复保存保留；切换计算方式不抹掉历史次数',async t=>{
+ const f=await fixture(t),{model:m,user:u,token}=f;
+ const total=policy({limitEnabled:true,limitMode:'total',maxPulls:2});m.setSubscriptionAccess(u.id,total);
+ assert.ok(m.resolveSubscription(token,{consume:true}));f.advance(500*day);assert.ok(m.resolveSubscription(token,{consume:true}));assert.equal(m.resolveSubscription(token),null);assert.equal(m.users()[0].subscriptionAccess.nextAvailableAt,null);
+ m.setSubscriptionAccess(u.id,total);assert.equal(createControllerModel(f.store).resolveSubscription(token),null);
+ m.setSubscriptionAccess(u.id,{...total,limitMode:'days'});m.setSubscriptionAccess(u.id,total);assert.equal(m.users()[0].subscriptionAccess.used,2);assert.equal(m.resolveSubscription(token),null);
+ m.setSubscriptionAccess(u.id,{...total,maxPulls:3});assert.ok(m.resolveSubscription(token,{consume:true}));assert.equal(m.users()[0].subscriptionAccess.used,3);assert.equal(m.resolveSubscription(token),null);
+});
+test('旧访问配置升级保留次数，默认按天计算；新计算方式格式严格校验',async t=>{
+ const f=await fixture(t),{model:m,user:u,token,store}=f;
+ store.db.exec('DROP TABLE cc_subscription_access;CREATE TABLE cc_subscription_access(user_id TEXT PRIMARY KEY,policy TEXT NOT NULL)');
+ const old=policy({limitEnabled:true,maxPulls:3});store.db.prepare('INSERT INTO cc_subscription_access VALUES(?,?)').run(u.id,JSON.stringify(old));
+ store.db.prepare('INSERT INTO cc_subscription_pulls(user_id,at) VALUES(?,?)').run(u.id,store.clock()-1000);
+ const again=createControllerModel(store);assert.equal(again.users()[0].subscriptionAccess.used,1);again.setSubscriptionAccess(u.id,{...old,limitMode:'total'});assert.equal(again.users()[0].subscriptionAccess.used,1);
+ assert.throws(()=>m.setSubscriptionAccess(u.id,{...old,limitMode:'unknown'}));assert.ok(again.resolveSubscription(token,{consume:true}));assert.equal(again.users()[0].subscriptionAccess.used,2);
 });
