@@ -20,7 +20,7 @@ export function mountControllerAccess(element,{api,action,dialog,feedback,next=f
   const holder=element.querySelector('[data-access-status]');accessProgress(holder,'已提交队列，正在后台处理，请稍后…','pending');actionFeedback(owner,'已提交队列，正在后台处理，请稍后…',{kind:'pending',duration:0});
   try{const url=await waitAccessChange(result),origin=new URL(url).origin,port=new URL(url).port;
    const origins=(networkState?.allowedOrigins||[]).map(value=>{const u=new URL(value);u.port=port;return u.origin;}).filter(value=>result.ipAccess!==false||!/^\d+\.\d+\.\d+\.\d+$/.test(new URL(value).hostname));
-   addresses({...networkState,origin,port:Number(port),allowedOrigins:origins});accessProgress(holder,'访问设置已生效，请从下方选择可用地址。','good');actionFeedback(owner,'访问设置已生效',{duration:3500});
+   addresses({...networkState,origin,port:Number(port),allowedOrigins:origins});accessProgress(holder,'访问设置已生效，请从下方选择可用地址。','good');actionFeedback(owner,'访问设置已生效',{duration:5000});
   }catch(error){accessProgress(holder,error.message,'error');actionFeedback(owner,error.message,{kind:'error'});throw error;}
  }
  async function load(){

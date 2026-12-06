@@ -16,7 +16,7 @@ export function validateAlertRules(input){
  const hostRules=input.hostRules.map(value=>{
   const base=defaultRules.find(rule=>rule.id===value.id);if(!base||seen.has(value.id)||typeof value.enabled!=='boolean')throw new Error('告警规则标识错误');seen.add(value.id);
   const unit=base.capacity&&value.unit==='mbps'?'mbps':'percent';
-  for(const[key,min,max]of[['threshold',1,unit==='mbps'?1000000:100],['windowSeconds',10,3600],['cooldownSeconds',60,86400]])if(!Number.isInteger(value[key])||value[key]<min||value[key]>max)throw new Error('告警阈值或时间范围错误');
+  for(const[key,min,max]of[['threshold',unit==='mbps'?0.001:1,unit==='mbps'?1000000:100],['windowSeconds',10,3600],['cooldownSeconds',60,86400]])if(!(key==='threshold'&&unit==='mbps'?Number.isFinite(value[key]):Number.isInteger(value[key]))||value[key]<min||value[key]>max)throw new Error('告警阈值或时间范围错误');
   return{...base,enabled:value.enabled,...(base.capacity?{unit}:{}),threshold:value.threshold,windowSeconds:value.windowSeconds,cooldownSeconds:value.cooldownSeconds};
  });
  const userRules={};for(const[key,min,max]of[['spikePercent',1,100],['spikeSeconds',5,3600],['bandwidthPercent',1,100],['bandwidthSeconds',5,3600],['cooldownSeconds',60,86400]]){
@@ -51,9 +51,9 @@ export function evaluateRules(store,sample,rules=alertRules(store).hostRules){
     const exceeded=history.every(item=>item[rule.metric]>=threshold);
     const old=states[rule.id];
     if(exceeded){
-      const names={cpuPercent:'CPU占用',memoryPercent:'内存占用',diskPercent:'磁盘占用',uploadMbps:'上传带宽',downloadMbps:'下载带宽'},unit=rule.capacity?'Mbps':'%',minutes=Number((rule.windowSeconds/60).toFixed(2));
-      const body=`当前${names[rule.metric]}持续达到${threshold.toFixed(1)}${unit}，且已满${minutes}分钟，当前约${sample[rule.metric].toFixed(1)}${unit}，请立即检查。`;
-      const id=observeIncident(store,'metric:'+rule.id,{failed:true,type:rule.type||rule.id,line:names[rule.metric],body,threshold:threshold.toFixed(1)+unit,minutes,current:sample[rule.metric].toFixed(1)+unit});
+      const names={cpuPercent:'CPU占用',memoryPercent:'内存占用',diskPercent:'磁盘占用',uploadMbps:'上传带宽',downloadMbps:'下载带宽'},unit=rule.capacity?'MB/s':'%',scale=rule.capacity?8:1,minutes=Number((rule.windowSeconds/60).toFixed(2));
+      const body=`当前${names[rule.metric]}持续达到${Number((threshold/scale).toFixed(3))}${unit}，且已满${minutes}分钟，当前约${Number((sample[rule.metric]/scale).toFixed(3))}${unit}，请立即检查。`;
+      const id=observeIncident(store,'metric:'+rule.id,{failed:true,type:rule.type||rule.id,line:names[rule.metric],body,threshold:Number((threshold/scale).toFixed(3))+unit,minutes,current:Number((sample[rule.metric]/scale).toFixed(3))+unit});
       if(id)alerts.push(id);
       states[rule.id]={active:true,last:now};
     }else if(old?.active||store.get('notification-incidents')?.['metric:'+rule.id]){
@@ -78,7 +78,7 @@ export function evaluateUserAlerts(store){
   const rate=Math.max(values.reduce((sum,value)=>sum+value.up,0),values.reduce((sum,value)=>sum+value.down,0))*8/1e6,capacity=store.get('settings').bandwidthMbps;
   const state=states[user.id]||{};if(!state.at||now-state.at>20000){delete state.spikeSince;delete state.bandwidthSince;}
   for(const[metric,type,percent,seconds]of[['spike','user.spike',rules.spikePercent,rules.spikeSeconds],['bandwidth','user.bandwidth',rules.bandwidthPercent,rules.bandwidthSeconds]]){
-   const key=metric+'Since';if(rate>=capacity*percent/100){state[key]??=now;if(now-state[key]>=seconds*1000)observeIncident(store,'user:'+user.id+':'+metric,{failed:true,type,line:`用户“${user.name}”的${metric==='spike'?'短时带宽占用':'持续带宽占用'}`,body:`用户“${user.name}”持续占用带宽${Number((seconds/60).toFixed(2))}分钟，当前约${rate.toFixed(1)}Mbps，请检查使用情况。`,user:user.name,threshold:(capacity*percent/100).toFixed(1)+'Mbps',minutes:Number((seconds/60).toFixed(2)),current:rate.toFixed(1)+'Mbps'});}else{delete state[key];observeIncident(store,'user:'+user.id+':'+metric,{failed:false,type,user:user.name,recoveryBody:`用户“${user.name}”的${metric==='spike'?'短时':'持续'}带宽占用已降至阈值以下。`});}
+   const key=metric+'Since';if(rate>=capacity*percent/100){state[key]??=now;if(now-state[key]>=seconds*1000)observeIncident(store,'user:'+user.id+':'+metric,{failed:true,type,line:`用户“${user.name}”的${metric==='spike'?'短时带宽占用':'持续带宽占用'}`,body:`用户“${user.name}”持续占用带宽${Number((seconds/60).toFixed(2))}分钟，当前约${Number((rate/8).toFixed(3))} MB/s，请检查使用情况。`,user:user.name,threshold:Number((capacity*percent/800).toFixed(3))+' MB/s',minutes:Number((seconds/60).toFixed(2)),current:Number((rate/8).toFixed(3))+' MB/s'});}else{delete state[key];observeIncident(store,'user:'+user.id+':'+metric,{failed:false,type,user:user.name,recoveryBody:`用户“${user.name}”的${metric==='spike'?'短时':'持续'}带宽占用已降至阈值以下。`});}
   }
   state.at=now;states[user.id]=state;
  }

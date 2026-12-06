@@ -34,6 +34,7 @@ test('新总控五部分真实浏览器：无备份恢复高级维护，表单�
  await page.locator('[data-next-bark-test]').click();await page.locator('.next-validation.ok').waitFor();
  await page.waitForTimeout(3200);assert.equal(await page.locator('.next-validation.ok').isVisible(),true);
  mkdirSync('data/next-preview',{recursive:true});await page.screenshot({path:'data/next-preview/bark.png',fullPage:true});
+ await page.locator('.next-alert-settings>summary').click();const up=page.locator('[data-rule="host.bandwidth.up"]');await up.locator('[name=threshold]').waitFor();assert.equal(await up.locator('[name=unit] option:checked').innerText(),'MB/s');assert.equal(await up.locator('[name=threshold]').inputValue(),'56.25');await up.locator('[name=threshold]').fill('40.1');await page.locator('.alarm-save [type=submit]').click();await page.waitForFunction(()=>!document.querySelector('.alarm-save [type=submit]')?.hasAttribute('data-busy'));assert.equal(app.store.get('alert-rules').hostRules.find(r=>r.id==='host.bandwidth.up').threshold,320.8);
  await page.setViewportSize({width:390,height:844});await page.waitForTimeout(500);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
  assert.deepEqual(errors,[]);

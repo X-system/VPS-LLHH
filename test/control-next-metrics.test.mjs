@@ -24,7 +24,7 @@ test('带宽按单方向峰值计算：持续达标后一次报警，恢复闭�
  assert.equal(f.metrics.view(n.id).utilizationPercent,16);
  await assert.rejects(async()=>f.metrics.save(n.id,{enabled:true,bandwidthMbps:0,thresholdPercent:101,durationMinutes:0}),/有效带宽/);
  for(let i=0;i<7;i++){f.report(n,{up:10e6,down:10e6});f.metrics.tick();f.advance(10000);}
- assert.deepEqual(f.events(),['host.bandwidth']);f.report(n,{up:10e6,down:10e6});f.metrics.tick();assert.equal(f.events().length,1);
+ assert.deepEqual(f.events(),['host.bandwidth']);const alert=f.store.db.prepare('SELECT payload FROM events LIMIT 1').get();assert.match(f.store.unseal(alert.payload),/12.5 MB\/s/);assert.doesNotMatch(f.store.unseal(alert.payload),/Mbps/);f.report(n,{up:10e6,down:10e6});f.metrics.tick();assert.equal(f.events().length,1);
  f.advance(25000);f.metrics.tick();assert.equal(f.events().length,1);f.report(n,{up:0,down:0});f.metrics.tick();assert.deepEqual(f.events(),['host.bandwidth','monitor.recovered']);
  f.metrics.save(n.id,{enabled:true,bandwidthMbps:100,thresholdPercent:80,durationMinutes:1});
  f.report(n,{up:10e6});f.metrics.tick();f.advance(40000);f.metrics.tick();f.report(n,{up:10e6});f.metrics.tick();f.advance(20000);f.report(n,{up:10e6});f.metrics.tick();assert.equal(f.events().length,2);

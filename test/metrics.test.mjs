@@ -15,7 +15,7 @@ test('500Mbps线路按上下行分别判断，10分钟近满载才告警；支�
   const ids=evaluateRules(store,{uploadMbps:460,downloadMbps:100});
   assert.equal(ids.length,1);
   const event=store.db.prepare('SELECT * FROM events').get();assert.equal(event.type,'host.bandwidth');
-  assert.ok(store.unseal(event.payload).includes('450.0'));
+  assert.ok(store.unseal(event.payload).includes('56.25MB/s'));
   now+=30137;assert.equal(evaluateRules(store,{uploadMbps:470,downloadMbps:100}).length,0);
   now+=120000;assert.equal(evaluateRules(store,{uploadMbps:470,downloadMbps:100}).length,0,'缺失采样后不能视为连续高负载');
 });

@@ -13,23 +13,24 @@ export function setControlBusy(owner,busy){
 }
 function descriptor(owner){return{ownerId:owner.id,formId:owner.closest('form')?.id,text:owner.textContent.trim(),dialog:!!owner.closest('dialog'),transient:!!owner.closest('[popover],.health-popup')};}
 function replacement(key){if(key.dialog||key.transient)return null;if(key.ownerId)return document.getElementById(key.ownerId);const scope=key.formId?document.getElementById(key.formId):document;return [...(scope?.querySelectorAll('button')||[])].find(n=>n.textContent.trim()===key.text);}
-function discard(entry){clearTimeout(entry.timer);hideOverlay(entry.node);entry.node.remove();visibleMessages.delete(entry);messages.delete(entry.owner);}
-function place(entry,owner){showOverlay(entry.node,{owner:entry.key.dialog||entry.key.transient?owner:undefined});entry.owner=owner;messages.set(owner,entry);entry.node.style.left=Math.max(12,innerWidth-entry.node.offsetWidth-20)+'px';entry.node.style.top=Math.max(12,innerHeight-entry.node.offsetHeight-20)+'px';}
+function discard(entry){if(entry.closing)return;entry.closing=true;cancelAnimationFrame(entry.timer);visibleMessages.delete(entry);if(messages.get(entry.owner)===entry)messages.delete(entry.owner);entry.node.dataset.leaving='';placeAll();const remove=()=>{hideOverlay(entry.node);entry.node.remove();};if(matchMedia('(prefers-reduced-motion: reduce)').matches)remove();else setTimeout(remove,320);}
+function placeAll(){let bottom=20;for(const entry of [...visibleMessages].reverse()){if(entry.closing||!entry.node.isConnected)continue;const old=parseFloat(entry.node.style.top),top=Math.max(12,innerHeight-bottom-entry.node.offsetHeight);entry.node.style.left=Math.max(12,innerWidth-entry.node.offsetWidth-20)+'px';entry.node.style.top=top+'px';if(Number.isFinite(old)&&old!==top&&!matchMedia('(prefers-reduced-motion: reduce)').matches)entry.node.animate([{translate:'0 '+(old-top)+'px'},{translate:'0 0'}],{duration:220,easing:'ease-out'});bottom+=entry.node.offsetHeight+12;}}
+function place(entry,owner){showOverlay(entry.node,{owner:entry.key.dialog||entry.key.transient?owner:undefined});entry.owner=owner;messages.set(owner,entry);placeAll();}
 export function feedbackAnchor(){return lastControl?.isConnected?lastControl:lastControl?replacement(descriptor(lastControl)):null;}
 
-export function actionFeedback(owner,message,{kind='success',duration=6000}={}){
+export function actionFeedback(owner,message,{kind='success',duration}={}){
  if(owner&&!owner.isConnected){owner=replacement(descriptor(owner));if(!owner)return;}
- owner=owner||feedbackAnchor();
- if(!owner){owner=document.querySelector('dialog[open] button,#page .primary,#page button:not([data-page]),.onboarding-main button');}
- if(!owner)return;
- let entry=messages.get(owner);
- if(!entry||!entry.node.isConnected){
-  for(const old of [...visibleMessages])discard(old);
-  const node=document.createElement('div');node.className='action-feedback';node.setAttribute('aria-live','polite');node.setAttribute('role','status');
-  const message=document.createElement('span'),close=document.createElement('button');message.className='action-feedback-message';close.type='button';close.className='action-feedback-close';close.setAttribute('aria-label','关闭操作提示');close.textContent='×';node.append(message,close);entry={node,message,key:descriptor(owner)};close.onclick=()=>discard(entry);visibleMessages.add(entry);place(entry,owner);
- }
- clearTimeout(entry.timer);entry.kind=kind;entry.node.dataset.kind=kind;entry.message.textContent=message;place(entry,owner);
- if(duration&&kind!=='pending')entry.timer=setTimeout(()=>discard(entry),duration);
+ owner=owner||feedbackAnchor();if(!owner)owner=document.querySelector('dialog[open] button,#page .primary,#page button:not([data-page]),.onboarding-main button');if(!owner)return;
+ // A pending operation is replaced by its own result; independent notices stack.
+ const pendingEntry=messages.get(owner);if(pendingEntry?.kind==='pending')discard(pendingEntry);
+ const node=document.createElement('div');node.className='action-feedback';node.dataset.kind=kind;node.setAttribute('aria-live',kind==='error'?'assertive':'polite');node.setAttribute('role',kind==='error'?'alert':'status');
+ const text=document.createElement('span'),close=document.createElement('button');text.className='action-feedback-message';text.textContent=message;close.type='button';close.className='action-feedback-close';close.setAttribute('aria-label','关闭操作提示');close.innerHTML='<svg class="action-feedback-countdown" viewBox="0 0 32 32" aria-hidden="true"><circle class="countdown-track" cx="16" cy="16" r="13"/><circle class="countdown-progress" cx="16" cy="16" r="13" pathLength="1"/></svg><span aria-hidden="true">×</span>';node.append(text,close);
+ const total=duration??(kind==='error'?10000:5000),entry={node,message:text,key:descriptor(owner),kind,total,remaining:total,paused:false,last:performance.now(),progress:close.querySelector('.countdown-progress')};visibleMessages.add(entry);place(entry,owner);node.dataset.duration=String(total);close.onclick=()=>discard(entry);
+ const paint=()=>entry.progress.style.strokeDashoffset=entry.total?String(1-entry.remaining/entry.total):'0';
+ function tick(now){if(entry.closing)return;if(!entry.paused)entry.remaining=Math.max(0,entry.remaining-(now-entry.last));entry.last=now;paint();if(entry.remaining<=0){discard(entry);return;}entry.timer=requestAnimationFrame(tick);}
+ const pause=()=>{if(!entry.paused){entry.remaining=Math.max(0,entry.remaining-(performance.now()-entry.last));entry.paused=true;node.dataset.paused='';paint();}};
+ const resume=()=>{if(node.matches(':hover')||node.contains(document.activeElement))return;entry.paused=false;entry.last=performance.now();delete node.dataset.paused;};node.addEventListener('mouseenter',pause);node.addEventListener('mouseleave',resume);node.addEventListener('focusin',pause);node.addEventListener('focusout',()=>queueMicrotask(resume));
+ if(total&&kind!=='pending'){paint();entry.timer=requestAnimationFrame(tick);}else close.querySelector('svg').hidden=true;
  return entry;
 }
 export function loadingMarkup(){return '<div class="connection-loader" role="status" aria-live="polite"><div class="spectrum" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><strong>正在获取面板数据</strong></div>';}

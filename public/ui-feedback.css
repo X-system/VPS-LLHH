@@ -53,3 +53,15 @@ button{font-weight:500}button.danger{border-color:#efb8be;color:#b52b40}button.p
 [data-access-status]{min-height:44px;margin-top:14px}.access-progress{display:flex;align-items:flex-start;gap:10px;padding:12px 14px;background:#f4f7fc;border:1px solid #e2e9f4;border-radius:10px;font-size:13px;line-height:1.6;color:#6b7f9d}.access-progress-icon{flex:none;display:grid;place-items:center;width:20px;height:20px;color:inherit;font-weight:700}.access-progress.good{background:#eef9f4;color:#168366;border-color:#d1ebdf}.access-progress.pending{background:#edf4ff;color:#316fcd;border-color:#d2e1fa}.access-progress.error{background:#fff1f4;color:#bd3c59;border-color:#f1d2db}.certificate-progress{padding:13px 15px;margin:18px 0;border-radius:11px;background:#f5f9ff;border:1px solid #dce6f5;line-height:1.7}.certificate-progress p{margin:8px 0 0;font-size:13px;color:#6a809c}.cc-access .cc-backup-grid>section{min-width:0}.cc-access .cc-actions{gap:10px}.cc-access .available-address-row a:focus-visible{outline:2px solid #6d9eed;outline-offset:3px}
 
 .access-spinner{display:block;width:14px;height:14px;border:2px solid #c8d9f5;border-top-color:#3478f6;border-radius:50%;animation:button-spin .8s linear infinite}@media(max-width:850px){.available-addresses{padding:14px}.available-address-row{gap:9px}.address-type{width:34px}.available-address-row .address-open{padding:7px 9px}}
+
+/* Independent notices keep their own deadline and exit animation. */
+.action-feedback,.action-feedback[popover]{--notice-accent:#14a67e;border-left:0;position:fixed;overflow:hidden;padding-left:20px;animation:operation-notice-in .32s cubic-bezier(.2,.75,.25,1) both;transition:none}
+.action-feedback::after{content:"";position:absolute;inset:0 auto 0 0;width:4px;border-radius:14px 0 0 14px;background:var(--notice-accent);animation:operation-notice-led .8s ease-in-out 1}
+.action-feedback[data-kind=error]{--notice-accent:#d64e68}.action-feedback[data-kind=pending]{--notice-accent:#3a77e9}
+.action-feedback[data-leaving]{animation:operation-notice-out .3s cubic-bezier(.4,0,.8,.3) both;pointer-events:none}
+.action-feedback .action-feedback-close{position:relative;width:32px;height:32px;min-width:32px;min-height:32px;margin:-3px -4px -3px 0;border-radius:50%;font-size:20px}
+.action-feedback-close>span{pointer-events:none}.action-feedback-countdown{position:absolute;inset:0;width:32px;height:32px;transform:rotate(-90deg);pointer-events:none;fill:none;stroke-width:1.8}.action-feedback-countdown[hidden]{display:none}.countdown-track{stroke:#dfe7ed}.countdown-progress{stroke:var(--notice-accent);stroke-dasharray:1;stroke-dashoffset:0;stroke-linecap:round}
+@keyframes operation-notice-in{from{opacity:0;transform:translateX(calc(100% + 32px))}to{opacity:1;transform:translateX(0)}}
+@keyframes operation-notice-out{from{opacity:1;transform:translateX(0)}to{opacity:0;transform:translateX(calc(100% + 32px))}}
+@keyframes operation-notice-led{0%,45%,100%{opacity:1}20%,70%{opacity:.15}}
+@media(prefers-reduced-motion:reduce){.action-feedback,.action-feedback[popover],.action-feedback::after,.action-feedback[data-leaving]{animation:none!important}}

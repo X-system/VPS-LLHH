@@ -53,7 +53,7 @@ export function serverMetrics({store,model}){
   store.set(windowKey,{at:m.at,since,over});
   if(now-(store.get('next-joined-'+n.id)||0)<300000)continue;
   if(!over)observeIncident(store,key,{failed:false,line:n.name,recoveryBody:`“${n.name}”带宽占用已恢复正常。`});
-  else if(m.at-since>=cfg.durationMinutes*60000)observeIncident(store,key,{failed:true,type:'host.bandwidth',line:n.name,body:`“${n.name}”带宽占用达到${m.utilizationPercent.toFixed(1)}%，已连续至少${cfg.durationMinutes}分钟不低于${cfg.thresholdPercent}%（服务器带宽${cfg.bandwidthMbps} Mbps），请检查。`});
+  else if(m.at-since>=cfg.durationMinutes*60000)observeIncident(store,key,{failed:true,type:'host.bandwidth',line:n.name,body:`“${n.name}”带宽占用达到${m.utilizationPercent.toFixed(1)}%，当前${Number((Math.max(m.upload,m.download)/1e6).toFixed(3))} MB/s，已连续至少${cfg.durationMinutes}分钟不低于${cfg.thresholdPercent}%（服务器带宽${cfg.bandwidthMbps/8} MB/s），请检查。`});
  }}
  return{accept,view,save,tick};
 }
