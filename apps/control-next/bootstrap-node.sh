@@ -6,6 +6,19 @@ step=验证环境
 [[ $(id -u) == 0 ]] || { echo '请使用 root 执行。';exit 1; }
 JOIN_B64='@@JOIN@@'
 EXPECTED='@@CHECKSUM@@'
+if [[ -x /usr/local/lib/vps-panel/runtime/bin/node && -f /var/lib/vps-panel/panel.sqlite ]];then
+ /usr/local/lib/vps-panel/runtime/bin/node --input-type=module - <<'CHECK_BINDING'
+import{DatabaseSync}from'node:sqlite';
+const db=new DatabaseSync('/var/lib/vps-panel/panel.sqlite',{readOnly:true});
+try{
+ const get=key=>{const row=db.prepare('SELECT value FROM config WHERE key=?').get(key);return row?JSON.parse(row.value):null;};
+ if(get('agent-binding')||get('next-disconnected')){
+  console.error('本机已接入总控或已断开。更新、保留配置重装请运行 llhh；重新接入请先卸载，再使用新命令。');
+  process.exitCode=1;
+ }
+}finally{db.close();}
+CHECK_BINDING
+fi
 printf '\n  LLHH · 后台服务器接入  0.1.0-test2\n\n  › 验证环境\n'
 apt-get -qq -o DPkg::Lock::Timeout=180 update
 apt-get -qq -y -o DPkg::Lock::Timeout=180 install python3 curl ca-certificates tar

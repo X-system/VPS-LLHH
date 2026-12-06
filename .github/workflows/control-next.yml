@@ -53,10 +53,6 @@ jobs:
           if ! gh release view "$preview" --json assets --jq '.assets[].name' | grep -Fxq "$package"; then
             gh release upload "$preview" "dist/$package" "dist/$package.sha256"
           fi
-          # Upload the pinned installer last: existing installers keep working
-          # while a new build is being uploaded, and no old program is overwritten.
-          gh release upload "$preview" dist/bootstrap-control.sh --clobber
-          gh release edit "$preview" --title "【统一总控】$version · 持续预览" --notes-file "apps/control-next/releases/$version.md"
           node_version=$(node -p "require('./apps/control-next/node-package.json').version")
           node_package="llhh-node-v$node_version-$build.tar.gz"
           cp "dist/llhh-node-v$node_version.tar.gz" "dist/$node_package"
@@ -71,9 +67,13 @@ jobs:
           tag="control-v$version"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo 'This preview version already exists; kept its published files unchanged.'
-            exit 0
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false --title "【统一总控】$version" --notes-file "apps/control-next/releases/$version.md" "dist/llhh-control-v$version.tar.gz" "dist/llhh-control-v$version.tar.gz.sha256" apps/control-next/bootstrap-control.sh
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false --title "【统一总控】$version" --notes-file "apps/control-next/releases/$version.md" "dist/llhh-control-v$version.tar.gz" "dist/llhh-control-v$version.tar.gz.sha256" apps/control-next/bootstrap-control.sh
           if [[ "$tag" == control-v0.1.0-test1 ]] && gh release view control-v0.2.0-test1 >/dev/null 2>&1; then
             gh release edit control-v0.2.0-test1 --title "【版本号误标·已停用】统一总控 0.2.0-test1" --notes "初版版本号应为 0.1.0-test1。请使用 https://github.com/X-system/VPS-LLHH/releases/tag/control-v0.1.0-test1 。本记录仅保留历史源码和安装包，不再作为安装入口。"
           fi
+          gh release edit "$preview" --title "【统一总控】$version · 持续预览" --notes-file "apps/control-next/releases/$version.md"
+          # Switch the installer only after both component archives and notes exist.
+          # A failed upload leaves the previous installation command usable.
+          gh release upload "$preview" dist/bootstrap-control.sh --clobber
