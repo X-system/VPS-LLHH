@@ -9,6 +9,12 @@ export function nodeExecutor({store,request}){
  const execute=async(operation,input,context={})=>{
   const args=checkedOperation(operation,input);
   try{
+   if(operation==='tcp.configure'){
+    store.set('next-tcp-observation',{at:0});
+    const status=await request('tcp-acceleration-set',{mode:args.mode,requestId:context.taskId});
+    if(!status?.job?.id)throw new Error('系统执行器未返回配置任务，请更新节点程序后重试');
+    store.set('next-tcp-observation',{at:0});return{ok:true,data:{jobId:status.job.id,status}};
+   }
    if(operation==='node.disconnect'){
     store.set('next-disconnect-pending',context.taskId);
     await serviceAction(store,{action:'stop-all'},request);

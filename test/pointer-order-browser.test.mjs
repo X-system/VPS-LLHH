@@ -13,6 +13,7 @@ window.events=[];window.editing=true;window.busy=false;window.clicks=0;
 for(let i=1;i<=35;i++){let row=document.createElement('div');row.className='row';row.dataset.id=i;row.innerHTML='<span>Row '+i+'</span><a href="/unexpected" target="_blank">Open</a><button type="button">Action</button>';list.append(row);}
 list.addEventListener('click',event=>{if(event.target.closest('button'))window.clicks++;});
 window.install=()=>window.cleanup=installPointerSorting(list,{rowSelector:'.row',active:()=>window.editing,busy:()=>window.busy,onStart:()=>events.push('start'),onEnd:result=>events.push(result)});
+window.installPointerSortingForTest=()=>installPointerSorting(list,{rowSelector:'.row',block:row=>[...list.children].filter(r=>Number(r.dataset.id)<=4),onEnd:result=>events.push(result)});
 window.install();
 window.ready=true;
 </script></body></html>`;
@@ -45,6 +46,15 @@ test('pointer sorting: preview, insertion, cancellation, safe controls, scrollin
   });
   await t.test('less than six pixels leaves the list untouched',async()=>{
     await reset();const p=await down(1);await page.mouse.move(p.x+3,p.y+2);assert.equal(await page.locator('.order-drag-ghost').count(),0);await page.mouse.up();assert.deepEqual(await page.evaluate(()=>events),[]);await clean();
+  });
+  await t.test('four tall group rows remain complete in the preview and reserve their full space',async()=>{
+    await reset();await page.evaluate(()=>{window.cleanup();for(const row of list.children)row.style.height='110px';window.cleanup=installPointerSortingForTest();});
+    await down(1);await page.mouse.move(150,70,{steps:4});const ghost=page.locator('.order-drag-ghost');await ghost.waitFor();
+    assert.equal(await ghost.locator('.row').count(),4);assert.ok((await ghost.boundingBox()).height>=440);
+    const last=await ghost.locator('.row').last().boundingBox(),bounds=await ghost.boundingBox();assert.ok(last.y+last.height<=bounds.y+bounds.height+1);
+    assert.ok((await page.locator('.order-drop-placeholder').boundingBox()).height>=440);
+    await page.keyboard.press('Escape');await page.mouse.up();await clean();assert.deepEqual((await order()).slice(0,4),[1,2,3,4]);
+    await down(1);await page.mouse.move(150,650,{steps:5});await page.mouse.up();await clean();assert.equal((await order()).length,35);
   });
   await t.test('translucent preview follows the mouse and placeholder crosses both halves',async()=>{
     await reset();const p=await down(1);await page.mouse.move(p.x+15,p.y+10);

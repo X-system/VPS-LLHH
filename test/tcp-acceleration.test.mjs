@@ -21,6 +21,11 @@ test('不兼容的BBRX不执行安装；拒绝非法模式，任务不可并行'
  const bad=fixture({kernel:'6.12.0'});await assert.rejects(bad.manager.configure('bbrx'),/仅支持/);assert.equal(bad.calls.length,0);await assert.rejects(bad.manager.configure('bbr;reboot'),/请选择/);
  const f=fixture();const status=await f.manager.configure('bbrx');assert.equal(status.job.state,'running');await assert.rejects(f.manager.configure('off'),/等待/);assert.ok(f.calls.some(([b,a])=>b.endsWith('/systemd-run')&&a.includes('bbrx')));
 });
+test('异步任务保留请求身份并报告真实阶段和验证结果',async()=>{
+ const f=fixture(),id='11223344-1122-3344-5566-112233445566';const queued=await f.manager.configure('bbrx',{requestId:id});assert.equal(queued.job.id,id);assert.equal(queued.job.phase,'checking');
+ await f.manager.execute('bbrx');const done=await f.manager.status();assert.equal(done.job.id,id);assert.equal(done.job.state,'done');assert.deepEqual(done.job.completed,['checking','module','applying','boot','verifying']);
+ const bad=fixture({fail:true});await bad.manager.configure('bbrx',{requestId:id});await assert.rejects(bad.manager.execute('bbrx'));const failed=await bad.manager.status();assert.equal(failed.job.id,id);assert.equal(failed.job.state,'failed');assert.deepEqual(failed.job.completed,['checking','module']);assert.equal(failed.effective,'cubic');
+});
 test('切换失败恢复上次算法，第三方配置不覆盖',async()=>{
  const f=fixture({fail:true});await f.manager.execute('bbr');await assert.rejects(f.manager.execute('bbrx'));const s=await f.manager.status();assert.equal(s.mode,'bbr');assert.equal(s.effective,'bbr');assert.equal(s.job.state,'failed');
  const external=fixture();external.files.set('/etc/sysctl.d/99-llhh-host-tcp.conf','another tool');await assert.rejects(external.manager.execute('bbr'),/同名/);assert.equal(external.files.get('/etc/sysctl.d/99-llhh-host-tcp.conf'),'another tool');

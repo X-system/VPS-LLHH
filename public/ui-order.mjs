@@ -14,15 +14,16 @@ export function installPointerSorting(container,{rowSelector,active=()=>true,bus
  }try{container.releasePointerCapture(d.id);}catch{}}
  function scroller(row){for(let parent=row.parentElement;parent;parent=parent.parentElement)if(/auto|scroll/.test(getComputedStyle(parent).overflowY)&&parent.scrollHeight>parent.clientHeight+2)return parent;return document.scrollingElement;}
  function preview(d){
-  const rect=d.items[0].getBoundingClientRect(),height=d.items.reduce((sum,row)=>sum+row.getBoundingClientRect().height,0);d.offsetX=Math.max(0,Math.min(rect.width,d.startX-rect.left));d.offsetY=Math.max(0,Math.min(rect.height,d.startY-rect.top));
+  const rect=d.items[0].getBoundingClientRect(),height=d.items.at(-1).getBoundingClientRect().bottom-rect.top;d.offsetX=Math.max(0,Math.min(rect.width,d.startX-rect.left));d.offsetY=Math.max(0,Math.min(rect.height,d.startY-rect.top));
   const ghost=document.createElement('div');ghost.className='order-drag-ghost';ghost.setAttribute('aria-hidden','true');ghost.inert=true;ghost.style.width=rect.width+'px';
   let holder=ghost;if(d.row.tagName==='TR'){const table=document.createElement('table');table.className=d.row.closest('table').className;holder=document.createElement('tbody');table.append(holder);ghost.append(table);}
-  for(const row of d.items.slice(0,4)){const clone=row.cloneNode(true);clone.removeAttribute('id');clone.removeAttribute('draggable');clone.querySelectorAll('[id]').forEach(el=>el.removeAttribute('id'));holder.append(clone);}if(d.items.length>4){const more=document.createElement('div');more.className='order-drag-more';more.textContent='共 '+d.items.length+' 项';ghost.append(more);}document.body.append(ghost);
-  const marker=document.createElement(d.row.tagName==='TR'?'tr':'div');marker.className='order-drop-placeholder';let slot=marker;if(marker.tagName==='TR'){slot=document.createElement('td');slot.colSpan=d.row.cells.length;marker.append(slot);}const label=document.createElement('div');label.className='order-placeholder-label';label.style.height=Math.max(44,Math.min(220,height))+'px';label.textContent=d.items.length>1?'松开后放置这组线路':'松开后放在这里';slot.append(label);d.items[0].before(marker);
+  for(const row of d.items){const clone=row.cloneNode(true);clone.removeAttribute('id');clone.removeAttribute('draggable');clone.querySelectorAll('[id]').forEach(el=>el.removeAttribute('id'));holder.append(clone);}document.body.append(ghost);
+  const marker=document.createElement(d.row.tagName==='TR'?'tr':'div');marker.className='order-drop-placeholder';let slot=marker;if(marker.tagName==='TR'){slot=document.createElement('td');slot.colSpan=d.row.cells.length;marker.append(slot);}const label=document.createElement('div');label.className='order-placeholder-label';label.style.height=Math.max(44,height)+'px';label.textContent=d.items.length>1?'松开后放置这组线路':'松开后放在这里';slot.append(label);d.items[0].before(marker);
   d.marker=marker;d.ghost=ghost;d.started=true;for(const row of d.items)row.classList.add('order-drag-source');document.documentElement.classList.add('order-drag-active');onStart();
  }
  function position(d){
-  d.ghost.style.transform=`translate3d(${d.x-d.offsetX}px,${d.y-d.offsetY}px,0)`;
+  const h=d.ghost.getBoundingClientRect().height,y=Math.min(Math.max(8,d.y-d.offsetY),Math.max(8,innerHeight-h-8));
+  d.ghost.style.transform=`translate3d(${d.x-d.offsetX}px,${y}px,0)`;
   const bounds=container.getBoundingClientRect();d.valid=d.x>=bounds.left&&d.x<=bounds.right&&d.y>=bounds.top&&d.y<=bounds.bottom;
   let target=document.elementFromPoint(d.x,d.y)?.closest(rowSelector);if(!target||!container.contains(target)||d.items.includes(target))target=null;
   if(!target&&d.valid){const remaining=rows().filter(row=>!d.items.includes(row));if(remaining.length&&d.y<remaining[0].getBoundingClientRect().top)target=remaining[0];else if(remaining.length&&d.y>remaining.at(-1).getBoundingClientRect().bottom)target=remaining.at(-1);}

@@ -25,6 +25,11 @@ export async function createHeadlessNode({store,origin,request=agentRequest,tran
   store.set('next-physical-interface',info.physicalInterface||null);
   const network=store.get('network-status'),config=readSecret(store,'network-config');
   const next={version:'0.1.0-test2',publicIPv4:info.publicIPv4,physicalInterface:info.physicalInterface,publicKey:networkIdentity(store).publicKey,managementOrigin:store.get('next-current-origin')||origin,tunnel:{address:config?.address||null,up:network?.up===true,protected:network?.protected===true},certificate:cert.notAfter?{domain:cert.certificateDomain||cert.domain,notAfter:cert.notAfter,fingerprint:cert.fingerprint}:null};
+  let tcp=store.get('next-tcp-observation');
+  if(!tcp||store.clock()-tcp.at>=(tcp.status?.job?.state==='running'?2500:15000)){
+   try{const status=await request('tcp-acceleration-status',{}, {timeout:5000});tcp={at:store.clock(),status};store.set('next-tcp-observation',tcp);}catch{tcp={at:store.clock(),status:null};store.set('next-tcp-observation',tcp);}
+  }
+  next.tcp=tcp.status;next.tcpObservedAt=tcp.at;
   next.measurements=nodeMeasurements(store);
   const envelope=worker.request({...report,next}),cooldowns=store.get('next-address-cooldowns')||{};
   const candidates=[...new Set([...(store.get('next-origins')||[]),origin])],targets=candidates.filter(target=>!(cooldowns[target]>store.clock()));

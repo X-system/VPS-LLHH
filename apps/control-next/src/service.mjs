@@ -1,3 +1,5 @@
+import{tcpJobs}from'./tcp-jobs.mjs';
+import{notificationProfiles}from'../../../src/alert-settings.mjs';
 import {createCoordinator} from './coordinator.mjs';
 import {cloudflareDomains} from './cloudflare.mjs';
 import {machinePath, enrollmentPath} from './protocol.mjs';
@@ -32,7 +34,8 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
   const controls=model?serverControls({store,model,coordinator}):null;
   const metrics=model?serverMetrics({store,model}):null;
   const paths = new Set([machinePath, enrollmentPath,'/machine/v2/update']);
-  const jobs=configurationJobs({store,coordinator,fetch});
+  const tcp=tcpJobs({store,coordinator});
+  const jobs=configurationJobs({store,coordinator,fetch,tcp});
   function download(req,res,path){
     if(!['/machine/v2/install','/machine/v2/package'].includes(path))return false;
     if(req.method!=='GET'||!req.socket.encrypted){res.destroy();return true;}
@@ -68,15 +71,17 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
       return{domains:await cloudflareDomains({token:store.unseal(secret),fetch}).matching(info.publicIPv4),currentDomain:cert.certificateDomain||cert.domain||null};
     }
     if (path === 'nodes' && method === 'GET') return {nodes: coordinator.nodes()};
-    if(path==='state'&&method==='GET')return{nodes:coordinator.nodes().map(n=>({...n,info:store.get('next-info-'+n.id)||null,disconnect:disconnectView(n.id),job:store.get('next-job-'+n.id)||null,service:controls?.view(n.id),metrics:metrics?.view(n.id)})),cloudflare:!!store.get('next-cf-token'),communication:{preferred:origins[0]||null,origins}};
+    if(path==='state'&&method==='GET')return{nodes:coordinator.nodes().map(n=>({...n,info:store.get('next-info-'+n.id)||null,disconnect:disconnectView(n.id),job:store.get('next-job-'+n.id)||null,tcpJob:tcp.view(n.id),service:controls?.view(n.id),metrics:metrics?.view(n.id)})),cloudflare:!!store.get('next-cf-token'),bandwidthNotifications:{configured:!!store.get('bark'),enabled:notificationProfiles(store).enabled!==false&&notificationProfiles(store)[notificationProfiles(store).active].events.includes('host.bandwidth')},communication:{preferred:origins[0]||null,origins}};
     const disconnect=/^nodes\/([A-Za-z0-9_-]{1,80})\/disconnect$/.exec(path);
     if(disconnect&&method==='POST'){
       if(input.confirmed!==true)throw new HttpError(400,'请确认断开服务器');
       const id=disconnect[1],n=coordinator.nodes().find(n=>n.id===id);if(!n)throw new HttpError(404,'服务器不存在');
-      if(store.get('next-job-'+id)?.state==='running')throw new HttpError(409,'请等待线路配置完成后再断开');
+      if(store.get('next-job-'+id)?.state==='running'||['queued','running'].includes(tcp.view(id)?.state))throw new HttpError(409,'请等待当前配置完成后再断开');
       const pending=store.db.prepare("SELECT id FROM next_tasks WHERE node_id=? AND operation='node.disconnect' AND status IN ('queued','running')").get(id);
       return pending?coordinator.taskView(pending.id):coordinator.queue(id,'node.disconnect',{}, {ttl:3600000});
     }
+    const tcpRoute=/^nodes\/([A-Za-z0-9_-]{1,80})\/tcp$/.exec(path);
+    if(tcpRoute&&method==='POST'){const id=tcpRoute[1];if(['queued','running'].includes(disconnectView(id)?.status))throw new HttpError(409,'服务器正在断开');if(store.get('next-job-'+id)?.state==='running')throw new HttpError(409,'请等待线路配置完成');return tcp.start(id,input.mode);}
     const bandwidth=/^nodes\/([A-Za-z0-9_-]{1,80})\/bandwidth$/.exec(path);
     if(bandwidth&&metrics&&method==='PUT')return metrics.save(bandwidth[1],input);
     const server=/^nodes\/([A-Za-z0-9_-]{1,80})(?:\/(service))?$/.exec(path);
@@ -88,7 +93,7 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
       const command=`apt-get -qq -o DPkg::Lock::Timeout=180 update && apt-get -qq -y -o DPkg::Lock::Timeout=180 install curl ca-certificates && f=$(mktemp) && curl -fsSL --retry 2 -H 'Authorization: Bearer ${auth}' '${origin}/machine/v2/install' -o "$f" && bash "$f"`;
       return {...invite,command};
     }
-    if(path==='tasks'&&method==='POST'){if(input.operation==='node.disconnect')throw new HttpError(400,'请使用确认断开的操作入口');if(['queued','running'].includes(disconnectView(input.nodeId)?.status))throw new HttpError(409,'服务器正在断开');if(model?.nodes().find(n=>n.id===input.nodeId)?.lines.some(l=>l.id===input.args?.line&&l.paused))throw new HttpError(409,'请先恢复服务器服务');return coordinator.queue(input.nodeId,input.operation,input.args);}
+    if(path==='tasks'&&method==='POST'){if(input.operation==='node.disconnect')throw new HttpError(400,'请使用确认断开的操作入口');if(input.operation==='tcp.configure')throw new HttpError(400,'请使用服务器TCP加速配置入口');if(['queued','running'].includes(disconnectView(input.nodeId)?.status))throw new HttpError(409,'服务器正在断开');if(model?.nodes().find(n=>n.id===input.nodeId)?.lines.some(l=>l.id===input.args?.line&&l.paused))throw new HttpError(409,'请先恢复服务器服务');return coordinator.queue(input.nodeId,input.operation,input.args);}
     const task = /^tasks\/([a-f0-9-]{36})$/.exec(path);
     if (task && method === 'GET') return coordinator.taskView(task[1]);
     if (path === 'cloudflare' && method === 'GET') return {configured: !!store.get('next-cf-token')};
@@ -116,7 +121,7 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
     return{...data,token:store.unseal(secret),zoneId:record.zoneId,email:'admin@'+record.domain};
   }
   function tick(){
-    controls?.reconcile();jobs.tick();metrics?.tick();
+    controls?.reconcile();tcp.tick();jobs.tick();metrics?.tick();
     if(request&&!checkingAddress&&store.clock()-lastAddressCheck>60000){lastAddressCheck=store.clock();checkingAddress=request('pairing-ip-certificate').then(value=>{const candidates=[];if(value?.ip&&isIP(value.ip)===4&&value.notAfter>store.clock()){const url=new URL(origin);url.hostname=value.ip;url.protocol='https:';candidates.push(url.origin);}if(origin?.startsWith('https://'))candidates.push(origin);origins=[...new Set(candidates)];}).catch(()=>{}).finally(()=>{checkingAddress=null;});}
     for(const node of model?.nodes()||[]){
       if(!node.online||store.clock()-(store.get('next-joined-'+node.id)||0)<300000||store.get('next-job-'+node.id)?.state==='running')continue;

@@ -5,7 +5,7 @@ import {centralIssuer,cleanupChallenges} from './issuer.mjs';
 import {HttpError} from '../../../src/validation.mjs';
 import {observeIncident} from '../../../src/incidents.mjs';
 
-export function configurationJobs({store,coordinator,fetch,issue=centralIssuer(store,{fetchImpl:fetch})}){
+export function configurationJobs({store,coordinator,fetch,tcp,issue=centralIssuer(store,{fetchImpl:fetch})}){
  const pending=new Map();let cleaned=false,closed=false;
  const get=id=>store.get('next-job-'+id);
  const write=job=>{store.set('next-job-'+job.nodeId,job);return job;};
@@ -15,14 +15,18 @@ export function configurationJobs({store,coordinator,fetch,issue=centralIssuer(s
   if(!target.online||!store.get('next-info-'+target.id))throw new HttpError(409,'请等待服务器完成首次上报');
   if(['running','queued'].includes(get(target.id)?.state))throw new HttpError(409,'此服务器正在配置，请等待完成');
   if(!Array.isArray(input.protocols)||!input.protocols.length||input.protocols.some(p=>!['hy2','vmess'].includes(p))||new Set(input.protocols).size!==input.protocols.length)throw new HttpError(400,'请选择有效的线路协议');
+  const tcpMode=input.renewOnly?'keep':input.tcpMode||'keep';if(!['keep','off','bbr','bbrx'].includes(tcpMode))throw new HttpError(400,'请选择有效的TCP加速设置');
+  const old=get(target.id);if(tcpMode!=='keep'&&old?.state==='succeeded'&&old.domain===input.domain&&(old.exitNodeId||null)===(input.exitNodeId||null)&&[...old.protocols].sort().join()=== [...input.protocols].sort().join())return tcp.start(target.id,tcpMode);
+  if(['queued','running'].includes(tcp?.view(target.id)?.state))throw new HttpError(409,'请等待此服务器TCP加速配置完成');
   const secret=store.get('next-cf-token');if(!secret)throw new HttpError(409,'请先配置 CF 令牌');
   const records=await cloudflareDomains({token:store.unseal(secret),fetch}).matching(target.ipv4),record=records.find(r=>r.domain===input.domain);
   if(!record)throw new HttpError(409,'所选域名没有指向这台服务器，请刷新列表');
   if(record.proxied)throw new HttpError(409,'此域名开启了代理，请在 DNS 中改为仅 DNS 后重试');
   if(input.exitNodeId){const exit=node(input.exitNodeId);if(exit.role!=='exit'||!exit.online||!store.get('next-info-'+exit.id))throw new HttpError(409,'所选出口尚未准备好');}
-  const job={id:randomUUID(),nodeId:target.id,domain:record.domain,zoneId:record.zoneId,protocols:input.protocols,exitNodeId:input.exitNodeId||null,state:'running',phase:'prepare',label:'准备证书请求',created:store.clock(),renewOnly:input.renewOnly===true};
+  const job={id:randomUUID(),nodeId:target.id,domain:record.domain,zoneId:record.zoneId,protocols:input.protocols,exitNodeId:input.exitNodeId||null,state:'running',phase:'prepare',label:'准备证书请求',created:store.clock(),renewOnly:input.renewOnly===true,tcpMode};
   const certificate=store.get('next-info-'+target.id)?.certificate;
   if(!job.renewOnly&&certificate?.domain===job.domain&&certificate.notAfter>store.clock()+86400000){job.phase='ready';job.label='复用已生效证书';}
+  if(tcpMode!=='keep'){if(!tcp)throw new HttpError(501,'当前实例尚未连接TCP加速管理器');job.afterTcp=job.phase;job.phase='tcp-start';job.label='准备TCP加速配置';}
   return write(job);
  }
  function task(job,nodeId,operation,args,phase,label){const queued=coordinator.queue(nodeId,operation,args,{ttl:3600000});write({...job,phase,label,taskId:queued.id});}
@@ -39,6 +43,8 @@ export function configurationJobs({store,coordinator,fetch,issue=centralIssuer(s
  }
  async function advance(job){
   try{
+   if(job.phase==='tcp-start'){const task=tcp.start(job.nodeId,job.tcpMode);write({...job,phase:'tcp-wait',tcpJobId:task.id,label:'配置TCP加速'});return;}
+   if(job.phase==='tcp-wait'){const task=tcp.view(job.nodeId);if(!task||task.id!==job.tcpJobId)throw new Error('TCP加速任务已变化，请确认服务器状态');if(task.state==='failed')throw new Error(task.message);if(task.state!=='succeeded'){write({...job,label:task.label});return;}write({...job,phase:job.afterTcp,label:'TCP加速已确认，继续配置线路'});return;}
    if(job.phase==='prepare'){task(job,job.nodeId,'certificate.prepare',{domain:job.domain},'csr','生成本机证书请求');return;}
    if(job.phase==='csr'){
     const data=result(job);if(!data)return;

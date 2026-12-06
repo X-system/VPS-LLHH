@@ -297,7 +297,7 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
  async function action(action,data={}){
   if(action==='sync-panel-guard'){await assertMaintenanceIdle();await syncPanelGuard();return{updated:true};}
   if(action==='tcp-acceleration-status')return tcpAcceleration.status();
-  if(action==='tcp-acceleration-set'){if(!data||Object.keys(data).some(key=>key!=='mode'))throw new Error('TCP加速参数错误');await assertMaintenanceIdle();return tcpAcceleration.configure(data.mode);}
+  if(action==='tcp-acceleration-set'){if(!data||Object.keys(data).some(key=>!['mode','requestId'].includes(key))||data.requestId!==undefined&&!/^[a-f0-9-]{36}$/.test(data.requestId))throw new Error('TCP加速参数错误');await assertMaintenanceIdle();return tcpAcceleration.configure(data.mode,{requestId:data.requestId});}
   const ticket=Object.fromEntries(['emergency','network','automation',...streams].map(name=>[name,readFuse(directory,name)]));
   if(['stop','stop-all','network-down','emergency-stop'].includes(action)&&!Object.hasOwn(data,'expectedAutomationToken'))tripFuse(directory,'automation');
   if(Object.hasOwn(data,'expectedAutomationToken')&&readFuse(directory,'automation')!==data.expectedAutomationToken)throw new Error('已收到新的手动停止操作，自动配置已取消');
