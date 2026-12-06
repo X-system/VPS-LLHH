@@ -10,7 +10,7 @@ import{token,digest}from'../src/security.mjs';
 
 test('新用户只跟随网页完成TCP直出；五项导航、精确线路授权、详情删除、手机布局',async t=>{
  const directory=mkdtempSync(join(tmpdir(),'vps-simple-browser-')),driver=setupDriver(),app=await createApp({directory,password:'bootstrap-test-password',onboarding:true,systemRequest:driver.request,healthEnabled:false});let browser;
- t.after(async()=>{await browser?.close();await app.close();rmSync(directory,{recursive:true,force:true});});await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+ t.after(async()=>{await Promise.all(browser?.contexts().flatMap(c=>c.pages().map(p=>p.unrouteAll({behavior:'wait'})))||[]);await browser?.close();await app.close();rmSync(directory,{recursive:true,force:true});});await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
  browser=await chromium.launch({args:process.platform==='win32'?['--disable-gpu','--disable-gpu-compositing']:[],headless:true,executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH||(process.platform==='win32'?'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe':undefined)});
  const context=await browser.newContext({viewport:{width:1440,height:1000}}),page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));
  const setupToken=token();app.store.set('bootstrap-access',{hash:digest(setupToken),expires:Date.now()+60000});
