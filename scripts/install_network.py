@@ -1,5 +1,5 @@
 """Resolve the management listener without changing the host's network."""
-import os,sys,json,pathlib,ipaddress,re,socket,subprocess,urllib.request,urllib.parse,errno
+import os,sys,json,pathlib,ipaddress,re,socket,subprocess,urllib.request,urllib.parse,errno,secrets
 
 def public_ip():
  routes=json.loads(subprocess.check_output(['ip','-j','-4','route','show','default'],text=True))
@@ -48,6 +48,8 @@ def listener_description(port,component):
   return '；'.join(identities)or'未取得监听进程信息，请用 ss -lntp 检查'
  except (OSError,subprocess.SubprocessError):return '未取得监听进程信息，请用 ss -lntp 检查'
 
+class PortInUse(ValueError):pass
+
 def check_listener(bind,port,component='node'):
  try:
   with socket.socket()as server:
@@ -57,13 +59,28 @@ def check_listener(bind,port,component='node'):
    server.bind((bind,port))
  except OSError as error:
   if error.errno!=errno.EADDRINUSE:raise
-  raise ValueError('管理端口 '+str(port)+' 已被占用：'+listener_description(port,component)+'。未停止占用服务；请先确认服务归属或通过 VPS_INSTALL_PORT 指定空闲端口。')from None
+  raise PortInUse('管理端口 '+str(port)+' 已被占用：'+listener_description(port,component)+'。未停止占用服务；请先确认服务归属或通过 VPS_INSTALL_PORT 指定空闲端口。')from None
+
+def available_settings(environment,prior,detect=public_ip):
+ values=resolve_settings(environment,prior,detect)
+ component=environment.get('LLHH_COMPONENT','node')
+ try:check_listener(values[0],values[2],component);return values
+ except PortInUse:
+  # Never silently change an existing or explicitly requested listener.
+  if environment.get('VPS_INSTALL_PORT')or prior.get('VPS_PORT'):raise
+ for _ in range(128):
+  port=1025+secrets.randbelow(65530-1025+1)
+  if 18446<=port<=18495:continue
+  try:check_listener(values[0],port,component)
+  except PortInUse:continue
+  print('默认管理端口已被占用，已自动选择 '+str(port)+'；保留原占用服务。',file=sys.stderr)
+  return values[0],values[1],port,values[3]
+ raise ValueError('未找到可用管理端口，请检查本机监听服务。')
 
 if __name__=='__main__':
  try:
   prior={};path=pathlib.Path('/etc/llhh-controller/web.env'if os.environ.get('LLHH_COMPONENT')=='controller'else'/etc/vps-panel/web.env')
   if sys.argv[1]=='1'and path.exists():prior=dict(line.split('=',1)for line in path.read_text().splitlines()if'='in line)
-  values=resolve_settings(os.environ,prior)
-  check_listener(values[0],values[2],os.environ.get('LLHH_COMPONENT','node'))
+  values=available_settings(os.environ,prior)
   for value in values:print(value)
  except Exception as error:print('面板地址或端口检查失败：'+str(error),file=sys.stderr);sys.exit(1)

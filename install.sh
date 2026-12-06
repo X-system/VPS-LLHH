@@ -38,10 +38,10 @@ if [[ $INSTALL_ROLE == controller && $LLHH_INSTALL_NAMESPACE != controller ]];th
  if bash "$dispatch" --source "$SOURCE" --role controller $([[ $RESTORE == 0 ]] || printf '%s ' --restore) $([[ $REINSTALL == 0 ]] || printf '%s ' --reinstall);then result=0;else result=$?;fi
  rm -f -- "$dispatch";trap - EXIT;exit "$result"
 fi
-exec 9>/run/llhh-maintenance.lock
-flock --exclusive 9
 source "$SOURCE/config/install-environment.sh"
 llhh_environment ca-certificates curl python3 xz-utils openssl nftables iproute2 util-linux kmod
+exec 9>/run/llhh-maintenance.lock
+flock --exclusive 9
 if [[ -z $INSTALL_ROLE && -f /etc/vps-panel/system.json ]];then INSTALL_ROLE=$(python3 -c 'import json;print(json.load(open("/etc/vps-panel/system.json"))["role"])');fi
 if [[ $INSTALL_ROLE == controller && ${VPS_CONTROLLER_SOURCE_INSTALL:-0} != 1 ]];then echo '总控尚未发布；源码开发安装需设置VPS_CONTROLLER_SOURCE_INSTALL=1。';exit 1;fi
 OTHER_BASE=/usr/local/lib/llhh-controller

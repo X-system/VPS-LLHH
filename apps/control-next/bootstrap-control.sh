@@ -7,8 +7,13 @@ trap 'printf "\n[LLHH] 安装未完成：%s。请保留上方错误信息，修�
 stage=$(mktemp -d /var/tmp/llhh-control.XXXXXXXX)
 trap 'rm -rf -- "$stage"' EXIT
 printf '\n  LLHH · 统一总控安装\n  › 验证环境\n'
-apt-get -qq -o DPkg::Lock::Timeout=180 update
-apt-get -qq -y -o DPkg::Lock::Timeout=180 install curl ca-certificates python3 tar
+[[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo '目前支持 Debian 12 amd64。';exit 1; }
+source /etc/os-release
+[[ $ID == debian && ( $VERSION_ID == 12 || ( $VERSION_ID == 13 && ${VPS_INSTALL_TEST_DEBIAN13:-0} == 1 ) ) ]] || { echo '目前支持 Debian 12 amd64，未修改系统软件源。';exit 1; }
+command -v systemctl >/dev/null && [[ -d /run/systemd/system ]] || { echo '系统未运行 systemd，无法安装后台服务。';exit 1; }
+export DEBIAN_FRONTEND=noninteractive
+apt-get -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o DPkg::Lock::Timeout=600 update --error-on=any
+apt-get -qq -y -o DPkg::Lock::Timeout=600 --no-remove install curl ca-certificates python3 tar
 version=0.1.0-test1
 build=''
 channel=''

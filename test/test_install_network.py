@@ -12,6 +12,32 @@ network = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(network)
 
 class InstallerNetworkTests(unittest.TestCase):
+    def test_fresh_install_chooses_another_port_without_stopping_existing_listener(self):
+        for component in ('controller','node'):
+            with socket.socket() as listener:
+                listener.bind(('127.0.0.1', 0));listener.listen()
+                occupied=listener.getsockname()[1]
+                with socket.socket() as spare:
+                    spare.bind(('127.0.0.1',0));free=spare.getsockname()[1]
+                with patch.object(network,'resolve_settings',side_effect=lambda env,prior,detect:('127.0.0.1','127.0.0.1',occupied,'IP:127.0.0.1')),patch.object(network.secrets,'randbelow',return_value=free-1025),patch.object(network,'listener_description',return_value='fixture listener'):
+                    values=network.available_settings({'LLHH_COMPONENT':component},{})
+                    self.assertEqual(values[2],free)
+                    with socket.create_connection(('127.0.0.1',occupied),timeout=1):pass
+
+    def test_explicit_and_restored_port_conflicts_are_not_silently_changed(self):
+        for environment,prior in [({'VPS_INSTALL_PORT':'18445'},{}),({}, {'VPS_PORT':'18445'})]:
+            with patch.object(network,'check_listener',side_effect=network.PortInUse('fixture busy')),patch.object(network.secrets,'randbelow') as random:
+                with self.assertRaises(network.PortInUse):network.available_settings(environment,prior,detect=lambda:'1.1.1.1')
+                random.assert_not_called()
+
+    def test_fallback_retries_busy_ports_and_does_not_mask_other_errors(self):
+        with patch.object(network,'check_listener',side_effect=[network.PortInUse('default'),network.PortInUse('busy'),None]) as check,patch.object(network.secrets,'randbelow',side_effect=[18446-1025,40000-1025,40001-1025]):
+            self.assertEqual(network.available_settings({}, {}, detect=lambda:'1.1.1.1')[2],40001)
+            self.assertEqual(check.call_count,3)
+        with patch.object(network,'check_listener',side_effect=OSError(errno.EACCES,'denied')),patch.object(network.secrets,'randbelow') as random:
+            with self.assertRaises(OSError):network.available_settings({}, {}, detect=lambda:'1.1.1.1')
+            random.assert_not_called()
+
     def test_active_listener_is_rejected_without_stopping_it(self):
         with socket.socket() as listener:
             listener.bind(('127.0.0.1', 0))
