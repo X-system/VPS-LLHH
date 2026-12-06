@@ -37,7 +37,8 @@ export function welcomeActivation(root, {activate, advance}) {
 // Loading lives in an absolute overlay, so it never participates in menu layout.
 export async function navigationFeedback(root, page, operation) {
   let owner;
-  const mark = () => {const next = [...root.querySelectorAll('.nav [data-page]')].find(b => b.dataset.page === page);if (next && next !== owner) {owner?.removeAttribute('data-nav-loading');owner = next;}if (owner) {owner.dataset.navLoading = '';owner.setAttribute('aria-busy', 'true');}};
-  const delay = setTimeout(mark, 140), watcher = new MutationObserver(() => {if (owner) mark();});watcher.observe(root, {childList: true, subtree: true});
-  try {return await operation();} finally {clearTimeout(delay);watcher.disconnect();owner?.removeAttribute('data-nav-loading');owner?.removeAttribute('aria-busy');}
+  const clear = button => {button?.removeAttribute('data-nav-loading');button?.removeAttribute('aria-busy');button?.style.removeProperty('--nav-loading-color');};
+  const mark = () => {const next = [...root.querySelectorAll('.nav [data-page]')].find(b => b.dataset.page === page);if (next && next !== owner) {clear(owner);owner = next;}if (owner) {if(!owner.hasAttribute('data-nav-loading'))owner.style.setProperty('--nav-loading-color',getComputedStyle(owner).color);owner.dataset.navLoading = '';owner.setAttribute('aria-busy', 'true');}};
+  mark();const watcher = new MutationObserver(mark);watcher.observe(root, {childList: true, subtree: true});
+  try {return await operation();} finally {watcher.disconnect();clear(owner);}
 }

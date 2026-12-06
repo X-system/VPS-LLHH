@@ -56,7 +56,8 @@ button{font-weight:500}button.danger{border-color:#efb8be;color:#b52b40}button.p
 
 /* Independent notices keep their own deadline and exit animation. */
 .action-feedback,.action-feedback[popover]{--notice-accent:#14a67e;border-left:0;position:fixed;overflow:hidden;padding-left:20px;animation:operation-notice-in .32s cubic-bezier(.2,.75,.25,1) both;transition:none}
-.action-feedback::after{content:"";position:absolute;inset:0 auto 0 0;width:4px;border-radius:14px 0 0 14px;background:var(--notice-accent);animation:operation-notice-led .8s ease-in-out 1}
+.action-feedback::after{content:"";position:absolute;inset:0 auto 0 0;width:4px;border-radius:14px 0 0 14px;background:var(--notice-accent)}
+.action-feedback[data-arrived]::after{animation:operation-notice-led .8s ease-in-out 1}
 .action-feedback[data-kind=error]{--notice-accent:#d64e68}.action-feedback[data-kind=pending]{--notice-accent:#3a77e9}
 .action-feedback[data-leaving]{animation:operation-notice-out .3s cubic-bezier(.4,0,.8,.3) both;pointer-events:none}
 .action-feedback .action-feedback-close{position:relative;width:32px;height:32px;min-width:32px;min-height:32px;margin:-3px -4px -3px 0;border-radius:50%;font-size:20px}

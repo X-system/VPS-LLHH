@@ -35,7 +35,7 @@ for (const role of ['relay', 'exit', 'controller']) test(role + '：慢切页显
   await page.route('**/api/**', async route => {if (hold && route.request().method() === 'GET') await gate;await route.continue();});
   await button.click();await page.locator('.nav [data-page=settings][data-nav-loading]').waitFor();
   const during = await geometry(page.locator('.nav [data-page=settings]'));
-  assert.deepEqual(during.icon, before.icon);assert.deepEqual(during.text, before.text);assert.ok(Math.abs(during.group - during.center) < 2);assert.equal(during.spinner, 'absolute');
+  assert.deepEqual(during.icon, before.icon);assert.deepEqual(during.text, before.text);assert.ok(Math.abs(during.group - during.center) < 2);assert.equal(during.spinner, 'absolute');const visible=await page.locator('.nav [data-page=settings]').evaluate(el=>({display:getComputedStyle(el,'::after').display,color:getComputedStyle(el,'::after').borderLeftColor,text:getComputedStyle(el.lastElementChild).opacity}));assert.notEqual(visible.display,'none');assert.notEqual(visible.color,'rgba(0, 0, 0, 0)');assert.equal(visible.text,'1');
   hold = false;release();await page.waitForFunction(() => !document.querySelector('.nav [data-nav-loading]'));
   assert.deepEqual((await geometry(page.locator('.nav [data-page=settings]'))).text, before.text);
   mkdirSync('test-results', {recursive: true});await page.screenshot({path: `test-results/${role}-centered-navigation.png`});assert.deepEqual(errors, []);

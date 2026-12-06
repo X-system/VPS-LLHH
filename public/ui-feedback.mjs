@@ -28,9 +28,12 @@ export function actionFeedback(owner,message,{kind='success',duration}={}){
  const total=duration??(kind==='error'?10000:5000),entry={node,message:text,key:descriptor(owner),kind,total,remaining:total,paused:false,last:performance.now(),progress:close.querySelector('.countdown-progress')};visibleMessages.add(entry);place(entry,owner);node.dataset.duration=String(total);close.onclick=()=>discard(entry);
  const paint=()=>entry.progress.style.strokeDashoffset=entry.total?String(1-entry.remaining/entry.total):'0';
  function tick(now){if(entry.closing)return;if(!entry.paused)entry.remaining=Math.max(0,entry.remaining-(now-entry.last));entry.last=now;paint();if(entry.remaining<=0){discard(entry);return;}entry.timer=requestAnimationFrame(tick);}
- const pause=()=>{if(!entry.paused){entry.remaining=Math.max(0,entry.remaining-(performance.now()-entry.last));entry.paused=true;node.dataset.paused='';paint();}};
+ const pause=()=>{if(!entry.paused){if(entry.arrived)entry.remaining=Math.max(0,entry.remaining-(performance.now()-entry.last));entry.paused=true;node.dataset.paused='';paint();}};
  const resume=()=>{if(node.matches(':hover')||node.contains(document.activeElement))return;entry.paused=false;entry.last=performance.now();delete node.dataset.paused;};node.addEventListener('mouseenter',pause);node.addEventListener('mouseleave',resume);node.addEventListener('focusin',pause);node.addEventListener('focusout',()=>queueMicrotask(resume));
- if(total&&kind!=='pending'){paint();entry.timer=requestAnimationFrame(tick);}else close.querySelector('svg').hidden=true;
+ const begin=()=>{if(entry.closing||entry.arrived)return;entry.arrived=true;node.dataset.arrived='';entry.last=performance.now();entry.paused=node.matches(':hover')||node.contains(document.activeElement);if(entry.paused)node.dataset.paused='';if(total&&kind!=='pending'){paint();entry.timer=requestAnimationFrame(tick);}else close.querySelector('svg').hidden=true;};
+ if(!total||kind==='pending')close.querySelector('svg').hidden=true;else paint();
+ node.addEventListener('animationend',event=>{if(event.target===node&&event.animationName==='operation-notice-in')begin();});
+ const entrance=node.getAnimations().find(animation=>animation.animationName==='operation-notice-in');if(entrance)entrance.finished.then(begin).catch(()=>{});else queueMicrotask(begin);
  return entry;
 }
 export function loadingMarkup(){return '<div class="connection-loader" role="status" aria-live="polite"><div class="spectrum" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><strong>正在获取面板数据</strong></div>';}
