@@ -91,10 +91,11 @@ JS
    chmod 600 /usr/local/lib/vps-panel/install-complete.json
    echo '安装自检已补全，原账户和配置保持不变。'
   else echo '面板已经安装，未更改现有账户和配置；更新请使用系统维护。';fi
-  if command -v llhh >/dev/null;then llhh "${LLHH_COMPONENT:-node}" address;else vps-panel address;fi
+  if [[ ${LLHH_INSTALL_QUIET_ADDRESS:-0} != 1 ]];then
   if [[ -f /var/lib/vps-panel/.bootstrap.json && -f /usr/local/lib/vps-panel/app/src/first-login.mjs ]];then
    CURRENT_ORIGIN=$(sed -n 's/^VPS_ORIGIN=//p' /etc/vps-panel/web.env)
    runuser -u vps-panel -- env VPS_DATA_DIR=/var/lib/vps-panel VPS_HTTP_FALLBACK="$(sed -n 's/^VPS_HTTP_FALLBACK=//p' /etc/vps-panel/web.env)" VPS_ORIGIN="$CURRENT_ORIGIN" /usr/local/lib/vps-panel/runtime/bin/node /usr/local/lib/vps-panel/app/src/first-login.mjs
+  elif command -v llhh >/dev/null;then llhh "${LLHH_COMPONENT:-node}" address;else vps-panel address;fi
   fi
   exit 0
  fi
@@ -374,12 +375,14 @@ fi
 if [[ ${LLHH_HEADLESS_NODE:-0} == 1 ]];then echo '后台执行器安装完成，正在接入总控。';llhh_done;exit 0;fi
 if [[ $INSTALL_ROLE == controller ]];then echo '总控面板已安装；请在网页激活后接入服务器并创建用户。';else echo '面板已安装；所有代理线路仍处于停止状态。';fi
 if grep -qx 'VPS_HTTP_FALLBACK=1' /etc/vps-panel/web.env;then echo '证书暂未签发，已启用HTTP的IP入口（明文连接）；24小时后自动重试，每天一次，最多3次。';else echo '面板使用受信任IP证书并自动续期，账号及后续配置均在网页完成。';fi
+if [[ ${LLHH_INSTALL_QUIET_ADDRESS:-0} != 1 ]];then
 if [[ -f /var/lib/vps-panel/.bootstrap.json ]];then
  echo '首次激活面板（账号密码在网页中创建）：'
  runuser -u vps-panel -- env VPS_DATA_DIR=/var/lib/vps-panel VPS_HTTP_FALLBACK="$(sed -n 's/^VPS_HTTP_FALLBACK=//p' /etc/vps-panel/web.env)" VPS_ORIGIN="$(sed -n 's/^VPS_ORIGIN=//p' /etc/vps-panel/web.env)" /usr/local/lib/vps-panel/runtime/bin/node /usr/local/lib/vps-panel/app/src/first-login.mjs
 else llhh "${LLHH_COMPONENT:-node}" address;fi
 echo '打开首次激活链接，点击“激活面板”，再设置你的用户名和密码。'
+fi
 printf '\nSSH备用管理：llhh\n'
 
 llhh_done
-printf "\n  ✓ 安装验收通过。请打开上方链接，在网页中继续配置。\n"
+if [[ ${LLHH_INSTALL_QUIET_ADDRESS:-0} != 1 ]];then printf "\n  ✓ 安装验收通过。请打开上方链接，在网页中继续配置。\n";fi

@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, unlinkSync,writeFileSync } from 'node:fs';
+import { existsSync, unlinkSync,writeFileSync,readFileSync } from 'node:fs';
 import { resolve,join } from 'node:path';
 import { openStore } from './store.mjs';
 import { token,hashPassword,digest } from './security.mjs';
@@ -10,7 +10,19 @@ const directory=resolve(process.env.VPS_DATA_DIR||'data');
 if(!existsSync(join(directory,'panel.sqlite')))throw new Error('面板尚未初始化');
 const action=process.argv[2]||'status';
 if(action==='address'){
- const s=await openStore({directory});try{const entrance=s.get('entrance').value,origin=process.env.VPS_ORIGIN||`http://127.0.0.1:${process.env.VPS_PORT||18443}`,onboarding=s.get('onboarding');if(['welcome','account'].includes(onboarding?.step)&&!onboarding.completed?.includes('account')){const setupToken=token();s.set('bootstrap-access',{hash:digest(setupToken),expires:s.clock()+24*3600000});writeFileSync(join(directory,'.bootstrap.json'),JSON.stringify({setupToken}),{mode:0o600});console.log(`首次激活链接（24小时内有效，请勿转发）：\n${origin}/${entrance}/#setup=${setupToken}`);}else console.log(`${origin}/${entrance}/`);}finally{s.close();}
+ const s=await openStore({directory});
+ try{
+  const entrance=s.get('entrance').value,origin=process.env.VPS_ORIGIN||`http://127.0.0.1:${process.env.VPS_PORT||18443}`,onboarding=s.get('onboarding');
+  if(['welcome','account'].includes(onboarding?.step)&&!onboarding.completed?.includes('account')){
+   const setupToken=s.transaction(()=>{
+    const access=s.get('bootstrap-access');let saved;
+    try{saved=JSON.parse(readFileSync(join(directory,'.bootstrap.json'),'utf8'))?.setupToken;}catch(error){if(error.code!=='ENOENT'&&!(error instanceof SyntaxError))throw error;}
+    if(typeof saved==='string'&&/^[A-Za-z0-9_-]{32,128}$/.test(saved)&&access?.expires>s.clock()&&access.hash===digest(saved))return saved;
+    const fresh=token();writeFileSync(join(directory,'.bootstrap.json'),JSON.stringify({setupToken:fresh}),{mode:0o600});s.set('bootstrap-access',{hash:digest(fresh),expires:s.clock()+24*3600000});return fresh;
+   });
+   console.log(`首次激活链接（24小时内有效，请勿转发）：\n${origin}/${entrance}/#setup=${setupToken}`);
+  }else console.log(`${origin}/${entrance}/`);
+ }finally{s.close();}
 }else if(action==='status'){
 
   const db=new DatabaseSync(join(directory,'panel.sqlite'),{readOnly:true});

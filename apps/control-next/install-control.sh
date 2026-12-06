@@ -15,7 +15,7 @@ else:raise SystemExit('没有可用的总控通信端口，请检查18446至1849
 PY
 )
 printf '\n  LLHH · 统一总控\n\n  › 安装总控运行环境\n'
-VPS_CONTROLLER_SOURCE_INSTALL=1 bash "$source_dir/install.sh" --source "$source_dir" --role controller
+LLHH_INSTALL_QUIET_ADDRESS=1 VPS_CONTROLLER_SOURCE_INSTALL=1 bash "$source_dir/install.sh" --source "$source_dir" --role controller
 install -m 644 "$package" /usr/local/lib/llhh-controller/next-package.tar.gz
 mkdir -p /etc/systemd/system/llhh-controller-web.service.d
 cat >/etc/systemd/system/llhh-controller-web.service.d/next.conf <<'UNIT'
