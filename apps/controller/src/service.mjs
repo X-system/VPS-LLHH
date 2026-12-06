@@ -39,6 +39,8 @@ export function createControllerService({store,origin,tls,transport=controllerRe
   if(path==='nodes'&&method==='POST')return connect(input);
   if(path==='users'&&method==='GET')return{users:model.users(),deleted:model.deletedUsage()};
   if(path==='users'&&method==='POST')return{user:model.saveUser(input)};
+  const reset=/^users\/([a-f0-9-]{36})\/subscription\/reset$/.exec(path);
+  if(reset&&method==='POST'){if(input.confirmed!==true)throw new HttpError(409,'重置后旧订阅链接立即失效，请确认');return model.resetSubscription(reset[1]);}
   const access=/^users\/([a-f0-9-]{36})\/subscription-access$/.exec(path);if(access&&method==='PUT')return{subscriptionAccess:model.setSubscriptionAccess(access[1],input)};
   const user=/^users\/([a-f0-9-]{36})$/.exec(path),subscription=/^users\/([a-f0-9-]{36})\/subscription$/.exec(path);
   if(user&&method==='PUT')return{user:model.saveUser(input,user[1])};

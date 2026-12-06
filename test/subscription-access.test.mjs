@@ -51,7 +51,7 @@ test('实际HTTP并发拉取只放行额度次数，关闭时断连接；管理�
  await new Promise(r=>app.server.listen(0,'127.0.0.1',r));t.after(async()=>{await app.close();rmSync(directory,{recursive:true,force:true});});
  const base='http://127.0.0.1:'+app.server.address().port,prefix='/'+app.store.get('entrance').value+'/api/',m=app.controller.model;
  const u=m.saveUser({name:'并发测试',grants:[]}),token=m.subscription(u.id).token;
- function get(){return new Promise(resolve=>{const req=http.get(base+'/sub/'+token,res=>{res.resume();res.on('end',()=>resolve(res.statusCode));});req.on('error',()=>resolve(0));});}
+ function get(value=token){return new Promise(resolve=>{const req=http.get(base+'/sub/'+value,res=>{res.resume();res.on('end',()=>resolve(res.statusCode));});req.on('error',()=>resolve(0));});}
  const access=prefix+'controller/users/'+u.id+'/subscription-access',raw=policy({limitEnabled:true,maxPulls:3});
  const request=(path,data,headers={})=>fetch(base+path,{method:'PUT',headers:{Origin:base,'Content-Type':'application/json',...headers},body:JSON.stringify(data)});
  assert.equal((await request(access,raw)).status,401);
@@ -59,6 +59,9 @@ test('实际HTTP并发拉取只放行额度次数，关闭时断连接；管理�
  assert.equal((await request(access,raw,{Cookie:cookie})).status,403);assert.equal((await request(access,raw,{Cookie:cookie,'X-CSRF-Token':session.csrf})).status,200);
  const codes=await Promise.all(Array.from({length:12},get));assert.equal(codes.filter(x=>x===200).length,3);assert.equal(codes.filter(x=>x===0).length,9);assert.equal(m.users()[0].subscriptionAccess.used,3);
  m.setSubscriptionAccess(u.id,policy({mode:'closed'}));assert.equal(await get(),0);
+ const reset=prefix+'controller/users/'+u.id+'/subscription/reset',post=(data,headers={})=>fetch(base+reset,{method:'POST',headers:{Origin:base,'Content-Type':'application/json',...headers},body:JSON.stringify(data)});
+ assert.equal((await post({confirmed:true})).status,401);assert.equal((await post({confirmed:true},{Cookie:cookie})).status,403);assert.equal((await post({},{Cookie:cookie,'X-CSRF-Token':session.csrf})).status,409);assert.equal(m.subscription(u.id).token,token);
+ assert.equal((await post({confirmed:true},{Cookie:cookie,'X-CSRF-Token':session.csrf})).status,200);const newToken=m.subscription(u.id).token;assert.notEqual(newToken,token);assert.equal(await get(newToken),0);m.setSubscriptionAccess(u.id,policy());assert.equal(await get(),0);assert.equal(await get(newToken),200);
 });
 
 
@@ -77,4 +80,13 @@ test('旧访问配置升级保留次数，默认按天计算；新计算方式�
  store.db.prepare('INSERT INTO cc_subscription_pulls(user_id,at) VALUES(?,?)').run(u.id,store.clock()-1000);
  const again=createControllerModel(store);assert.equal(again.users()[0].subscriptionAccess.used,1);again.setSubscriptionAccess(u.id,{...old,limitMode:'total'});assert.equal(again.users()[0].subscriptionAccess.used,1);
  assert.throws(()=>m.setSubscriptionAccess(u.id,{...old,limitMode:'unknown'}));assert.ok(again.resolveSubscription(token,{consume:true}));assert.equal(again.users()[0].subscriptionAccess.used,2);
+});
+
+
+test('重置订阅链接立即撤销旧链接，保留服务凭据、授权与次数，不影响其他用户',async t=>{
+ const f=await fixture(t),{model:m,user:u,token}=f;const other=m.saveUser({name:'未重置用户',grants:u.grants}),otherToken=m.subscription(other.id).token;
+ m.setSubscriptionAccess(u.id,policy({limitEnabled:true,limitMode:'total',maxPulls:2}));assert.ok(m.resolveSubscription(token,{consume:true}));const command=m.command('node-a'),access=m.users().find(x=>x.id===u.id).subscriptionAccess;
+ assert.deepEqual(m.resetSubscription(u.id),{ok:true});const next=m.subscription(u.id).token;assert.notEqual(next,token);assert.equal(m.resolveSubscription(token),null);assert.ok(m.resolveSubscription(next));assert.deepEqual(m.command('node-a'),command);assert.deepEqual(m.users().find(x=>x.id===u.id).subscriptionAccess,access);assert.equal(m.subscription(other.id).token,otherToken);
+ assert.ok(m.resolveSubscription(next,{consume:true}));m.resetSubscription(u.id);assert.equal(m.resolveSubscription(m.subscription(u.id).token),null);assert.equal(m.users().find(x=>x.id===u.id).subscriptionAccess.used,2);
+ m.setSubscriptionAccess(u.id,policy({mode:'closed'}));m.resetSubscription(u.id);assert.equal(m.resolveSubscription(m.subscription(u.id).token),null);
 });

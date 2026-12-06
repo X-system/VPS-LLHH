@@ -119,6 +119,7 @@ export function createControllerModel(store){
   });
  }
 
+ function resetSubscription(id){return store.transaction(()=>{account(id);db.prepare('UPDATE cc_users SET subscription=? WHERE id=?').run(digest(token()),id);store.audit('重置用户订阅链接',{id});return{ok:true};});}
  function subscription(id){const u=account(id);return{id:u.id,token:u.subscription};}
  function setSubscriptionAccess(id,input){account(id);return store.transaction(()=>subscriptionAccess.set(id,input));}
  function resolveSubscription(raw,{consume=false,allow=()=>true}={}){const u=db.prepare('SELECT * FROM cc_users WHERE subscription=? AND deleted IS NULL').get(raw);if(!u||!subscriptionAccess.view(u.id).open)return null;const result=buildSubscription(u);if(!consume)return result;const permission=subscriptionAccess.claim(u.id,allow);return !permission?null:permission.rateLimited?permission:result;}
@@ -140,5 +141,5 @@ export function createControllerModel(store){
   checkedOrder(Object.keys(values),groups.map(n=>n.id));const lines={...store.get('cc-line-order')};for(const n of groups)lines[n.id]=checkedOrder(values[n.id],n.lines.map(l=>l.id));
   store.transaction(()=>{store.set('cc-node-order',order);store.set('cc-line-order',lines);store.audit('调整总控线路显示与订阅顺序');});return{ok:true};
  }if(input.nodeId){const n=list.find(n=>n.id===input.nodeId);if(!n)throw new HttpError(409,'服务器已变化');store.set('cc-line-order',{...store.get('cc-line-order'),[n.id]:checkedOrder(input.order,n.lines.map(l=>l.id))});}else store.set('cc-node-order',checkedOrder(input.order,list.map(n=>n.id)));store.audit('调整总控线路显示与订阅顺序');return{ok:true};}
- return{authorizeReport,renameNode,saveOrder,enrollmentPlan,removeNode,history,renameLine,renameLines,nodes,addNode,users,saveUser,deleteUser,setSubscriptionAccess,deletedUsage,command,report,portChange,subscription,resolveSubscription,usage,nodeTarget:id=>{const value=JSON.parse(store.unseal(node(id).target));if(!value)throw new HttpError(409,'该服务器尚未重新接入');return value;}};
+ return{authorizeReport,renameNode,saveOrder,enrollmentPlan,removeNode,history,renameLine,renameLines,nodes,addNode,users,saveUser,deleteUser,setSubscriptionAccess,resetSubscription,deletedUsage,command,report,portChange,subscription,resolveSubscription,usage,nodeTarget:id=>{const value=JSON.parse(store.unseal(node(id).target));if(!value)throw new HttpError(409,'该服务器尚未重新接入');return value;}};
 }
