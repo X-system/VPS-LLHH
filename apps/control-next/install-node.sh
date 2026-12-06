@@ -30,7 +30,7 @@ UMask=0077
 [Install]
 WantedBy=multi-user.target
 UNIT
-install -m 755 "$base/app/apps/control-next/ssh-menu.sh" /usr/local/bin/llhh
+install -m 755 "$base/app/config/llhh" /usr/local/bin/llhh
 systemctl daemon-reload
 started_ms=$(/usr/local/lib/vps-panel/runtime/bin/node -p 'Date.now()')
 systemctl enable --now vps-panel-agent.service vps-panel-auth.service

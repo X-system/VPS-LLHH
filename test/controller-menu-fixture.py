@@ -30,4 +30,20 @@ path.write_text(json.dumps(state));sys.exit(code)
    assert result.returncode==0,result.stderr
    record=json.loads(state.read_text());assert record['active'];resets=[call for call in record['calls']if call[0]=='reset-failed'];assert len(resets)==(len(units)if failed else 0)
    assert all(not any(('vps-panel-'if component=='controller'else'llhh-controller-')in arg for arg in call)for call in record['calls']),record
-print(json.dumps({'coldBoot':True,'startLimitRecovery':True,'componentIsolation':True}))
+ # The last installed component must not replace the other component's menu.
+ node_menu=target/'node/app/apps/control-next/ssh-menu.sh';node_menu.parent.mkdir(parents=True);node_menu.write_text('#!/bin/bash\nprintf "HEADLESS_NODE_MENU\\n"\n')
+ worker=target/'worker.service';worker.write_text('ExecStart=node /app/apps/control-next/src/node.mjs\n')
+ menu.write_text(source.replace('/etc/systemd/system/vps-panel-worker.service',str(worker)),encoding='utf-8')
+ env={**os.environ,'PATH':str(binary)+':'+os.environ['PATH'],'LLHH_MENU_STATE':str(state)}
+ for args in [['node'],['relay'],['exit']]:
+  result=subprocess.run(['/bin/bash',str(menu),*args],env=env,capture_output=True,text=True,timeout=10)
+  assert result.returncode==0 and result.stdout.strip()=='HEADLESS_NODE_MENU',(args,result.stderr,result.stdout)
+ (target/'controller/app/package.json').rename(target/'controller/app/package.saved')
+ result=subprocess.run(['/bin/bash',str(menu)],env=env,capture_output=True,text=True,timeout=10)
+ assert result.returncode==0 and result.stdout.strip()=='HEADLESS_NODE_MENU',(result.stderr,result.stdout)
+ result=subprocess.run(['/bin/bash',str(menu),'node','install'],env=env,capture_output=True,text=True,timeout=10)
+ assert result.returncode==0 and 'control-preview/bootstrap-control.sh' in result.stdout
+ assert 'v0.2.0/bootstrap.sh' not in result.stdout
+ for path in ['apps/control-next/install-node.sh','apps/control-next/repair-node.sh']:
+  text=(root/path).read_text();assert 'install -m 755 "$base/app/config/llhh" /usr/local/bin/llhh' in text
+print(json.dumps({'coldBoot':True,'startLimitRecovery':True,'componentIsolation':True,'headlessMenuRouting':True}))

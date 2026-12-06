@@ -53,7 +53,7 @@ rollback(){
  if [[ $switched == 1 && -d $previous ]];then
   mv "$base/app" "$prepared.failed"
   mv "$previous" "$base/app"
-  install -m 755 "$base/app/apps/control-next/ssh-menu.sh" /usr/local/bin/llhh
+  install -m 755 "$base/app/config/llhh" /usr/local/bin/llhh
  fi
  systemctl daemon-reload || true
  systemctl start vps-panel-agent.service vps-panel-auth.service || true

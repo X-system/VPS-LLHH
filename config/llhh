@@ -8,6 +8,7 @@ ask(){ [[ -r /dev/tty ]] || { printf '当前无交互终端，请指定命令，
 base_for(){ case "$1" in node)printf /usr/local/lib/vps-panel;;controller)printf /usr/local/lib/llhh-controller;;*)return 1;;esac; }
 etc_for(){ case "$1" in node)printf /etc/vps-panel;;controller)printf /etc/llhh-controller;;*)return 1;;esac; }
 installed(){ [[ -f $(base_for "$1")/app/package.json ]]; }
+headless_node(){ [[ -f $(base_for node)/app/apps/control-next/ssh-menu.sh && -f /etc/systemd/system/vps-panel-worker.service ]] && grep -Fq 'apps/control-next/src/node.mjs' /etc/systemd/system/vps-panel-worker.service; }
 label_for(){ [[ $1 == controller ]] && printf 总控面板 || printf 中转/出口面板; }
 summary(){
  local part=$1 base; base=$(base_for "$part")
@@ -16,10 +17,14 @@ summary(){
 import pathlib,json,sys
 base=pathlib.Path(sys.argv[1]);role=sys.argv[2]
 try:
- p=base/'app'/('apps/controller/package.json'if role=='controller'else'package.json');v=json.loads(p.read_text())['version'];print(v,end='')
+ p=base/'app'/('apps/controller/package.json'if role=='controller'else'apps/control-next/node-package.json'if(base/'app/apps/control-next/node-package.json').exists()else'package.json');v=json.loads(p.read_text())['version'];print(v,end='')
 except Exception:print('程序不完整，需修复',end='')
 PY
  local name;name=$(basename "$base")
+ if [[ $part == node ]] && headless_node;then
+  if systemctl is-active --quiet vps-panel-worker.service;then printf '  · %s后台运行中%s' "$G" "$Z";else printf '  · 后台已停止';fi
+  return
+ fi
  if systemctl is-active --quiet "$name-web.service";then printf '  · %s网页运行中%s' "$G" "$Z";else printf '  · 网页已停止或待修复';fi
 }
 run_cli(){ local base=$1 etc=$2;shift 2;local origin='';[[ ! -f $etc/web.env ]] || origin=$(sed -n 's/^VPS_ORIGIN=//p' "$etc/web.env");runuser -u "$NAME" -- env LLHH_COMPONENT="$PART" VPS_DATA_DIR="$DATA" VPS_ORIGIN="$origin" "$base/runtime/bin/node" "$base/app/src/cli.mjs" "$@"; }
@@ -34,11 +39,17 @@ select_component(){
  done
 }
 PART=${1:-};ACTION=${2:-}
+if [[ -z $PART ]] && installed node && ! installed controller && headless_node;then exec bash "$(base_for node)/app/apps/control-next/ssh-menu.sh";fi
 case "$PART" in node|relay|exit)PART=node;;controller);;install)PART='';ACTION=install;;'')select_component;;*)
  if installed node && ! installed controller;then ACTION=$PART;PART=node
  elif installed controller && ! installed node;then ACTION=$PART;PART=controller
  else printf '请明确选择面板：llhh node %s 或 llhh controller %s\n' "$PART" "$PART";exit 1;fi;;esac
 if [[ $ACTION == install ]];then
+ if headless_node || { [[ -f /etc/systemd/system/llhh-controller-web.service.d/next.conf ]] && grep -Fq 'LLHH_NEXT_CONTROL=1' /etc/systemd/system/llhh-controller-web.service.d/next.conf; };then
+  printf '\n中转／出口：请在总控网页的线路管理中生成专属接入命令。\n总控：请使用统一总控安装命令。\n'
+  printf 'apt-get update && apt-get --no-remove install -y curl ca-certificates && f=$(mktemp) && curl -fsSL --retry 3 https://github.com/X-system/VPS-LLHH/releases/download/control-preview/bootstrap-control.sh -o "$f" && bash "$f"\n'
+  exit 0
+ fi
  if [[ $PART == node ]] && ! installed node;then PART='';fi
  if [[ -z $PART ]];then heading '安装面板';printf '  1  中转端\n  2  出口端\n  3  总控端\n  0  返回\n';ask choice '请选择 [0-3]：';case "$choice" in 1)ROLE=relay;PART=node;;2)ROLE=exit;PART=node;;3)ROLE=controller;PART=controller;;0)exec "$0";;*)exit 1;;esac
  else ROLE=$([[ $PART == controller ]] && printf controller || python3 -c 'import json;print(json.load(open("/etc/vps-panel/system.json"))["role"])');fi
@@ -48,6 +59,7 @@ if [[ $ACTION == install ]];then
  printf '未找到安装入口，请重新运行官方一行安装命令。\n';exit 1
 fi
 if ! installed "$PART";then heading "$(label_for "$PART")";printf '  此面板尚未安装。另一套面板保持不变。\n';printf '  安装请运行 llhh install。\n';exit 1;fi
+if [[ $PART == node && -z $ACTION ]] && headless_node;then exec bash "$(base_for node)/app/apps/control-next/ssh-menu.sh";fi
 BASE=$(base_for "$PART");ETC=$(etc_for "$PART");NAME=$([[ $PART == controller ]] && printf llhh-controller || printf vps-panel);DATA=/var/lib/$NAME
 export LLHH_COMPONENT=$PART
 while true;do
