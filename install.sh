@@ -92,10 +92,7 @@ JS
    echo '安装自检已补全，原账户和配置保持不变。'
   else echo '面板已经安装，未更改现有账户和配置；更新请使用系统维护。';fi
   if [[ ${LLHH_INSTALL_QUIET_ADDRESS:-0} != 1 ]];then
-  if [[ -f /var/lib/vps-panel/.bootstrap.json && -f /usr/local/lib/vps-panel/app/src/first-login.mjs ]];then
-   CURRENT_ORIGIN=$(sed -n 's/^VPS_ORIGIN=//p' /etc/vps-panel/web.env)
-   runuser -u vps-panel -- env VPS_DATA_DIR=/var/lib/vps-panel VPS_HTTP_FALLBACK="$(sed -n 's/^VPS_HTTP_FALLBACK=//p' /etc/vps-panel/web.env)" VPS_ORIGIN="$CURRENT_ORIGIN" /usr/local/lib/vps-panel/runtime/bin/node /usr/local/lib/vps-panel/app/src/first-login.mjs
-  elif command -v llhh >/dev/null;then llhh "${LLHH_COMPONENT:-node}" address;else vps-panel address;fi
+   if command -v llhh >/dev/null;then llhh "${LLHH_COMPONENT:-node}" address;else vps-panel address;fi
   fi
   exit 0
  fi
