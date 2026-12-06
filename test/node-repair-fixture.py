@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory(prefix='node-repair-') as temporary:
  script=p/'repair.sh';script.write_text(repair)
  env={**os.environ,'PATH':str(binary)+':'+os.environ['PATH']}
  def bundle(broken=False,fail=False):
-  files={'package.json':b'{"type":"module"}','package-lock.json':b'{}','apps/control-next/src/node.mjs':b"import{ok}from'fixture-dependency';if(!ok)throw Error();",'apps/control-next/src/maintenance.mjs':b'export const ready=true;','apps/control-next/ssh-menu.sh':b'#!/bin/bash\nexit 0\n'}
+  files={'package.json':b'{"type":"module"}','package-lock.json':b'{}','config/llhh':b'#!/bin/bash\nexit 0\n','apps/control-next/src/node.mjs':b"import{ok}from'fixture-dependency';if(!ok)throw Error();",'apps/control-next/src/maintenance.mjs':b'export const ready=true;','apps/control-next/ssh-menu.sh':b'#!/bin/bash\nexit 0\n'}
   if broken:files['apps/control-next/src/node.mjs']=b"import'missing-package';"
   files['apps/control-next/install-node.sh']=(('#!/bin/bash\nexit 9\n')if fail else '#!/bin/bash\n"'+str(base/'runtime/bin/node')+'" "'+str(app/'apps/control-next/src/node.mjs')+'"\n').encode()
   files['release-manifest.json']=json.dumps({'generation':'next','files':{k:hashlib.sha256(v).hexdigest()for k,v in files.items()}}).encode()
@@ -28,5 +28,7 @@ with tempfile.TemporaryDirectory(prefix='node-repair-') as temporary:
  r=bundle();assert r.returncode==0,(r.stdout,r.stderr);assert (app/'node_modules/fixture-dependency/index.js').exists();assert not(app/'old-marker').exists()
  r=bundle(broken=True);assert r.returncode!=0;assert 'stop ' not in log.read_text();assert 'missing-package' not in (app/'apps/control-next/src/node.mjs').read_text()
  r=bundle(fail=True);assert r.returncode!=0;assert 'exit 9' not in (app/'apps/control-next/install-node.sh').read_text();assert (app/'node_modules/fixture-dependency/index.js').exists();assert 'start vps-panel-worker.service' in log.read_text()
+ (app/'config/llhh').unlink()
+ r=bundle(fail=True);assert r.returncode!=0;assert 'start vps-panel-worker.service' in log.read_text();assert '后台恢复仍会继续' in r.stderr
  assert (controller/'sentinel').read_text()=='keep'
  print(json.dumps({'dependencies':True,'preflight':True,'rollback':True,'isolated':True}))

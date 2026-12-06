@@ -53,7 +53,9 @@ rollback(){
  if [[ $switched == 1 && -d $previous ]];then
   mv "$base/app" "$prepared.failed"
   mv "$previous" "$base/app"
-  install -m 755 "$base/app/config/llhh" /usr/local/bin/llhh
+  if ! install -m 755 "$base/app/config/llhh" /usr/local/bin/llhh;then
+   echo '  SSH菜单恢复未完成；后台恢复仍会继续，请在恢复后重新更新。' >&2
+  fi
  fi
  systemctl daemon-reload || true
  systemctl start vps-panel-agent.service vps-panel-auth.service || true
