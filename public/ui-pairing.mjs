@@ -1,4 +1,5 @@
 import{frameDialog}from'./ui-dialog.mjs';
+import{copyToClipboard}from'./ui-clipboard.mjs';
 import{actionFeedback}from'./ui-feedback.mjs';
 import{esc}from'./ui-kit.mjs';
 let prompted=null,notifying=false,shownError=null;
@@ -38,7 +39,7 @@ export async function pairingControls(container,ctx,options={}){
   finally{button.disabled=false;button.removeAttribute('aria-busy');button.textContent=label;}
  };
  const invite=node.querySelector('[data-invite]');if(invite)invite.onclick=async()=>{const result=await execute(invite,{action:'invite'});if(result){const holder=node.querySelector('[data-invitation]');holder.hidden=false;holder.querySelector('textarea').value=result.key;node.querySelector('[role=status]').textContent='已生成密钥（'+(result.secure?'HTTPS加密对接':'HTTP明文对接')+'），请复制到出口端。';}};
- const copy=node.querySelector('[data-copy-key]');if(copy)copy.onclick=async()=>{const text=node.querySelector('[data-invitation] textarea');try{await navigator.clipboard.writeText(text.value);ctx.toast('已复制，请到出口面板粘贴');}catch{text.focus();text.select();ctx.toast('请复制已选中的完整密钥');}};
+ const copy=node.querySelector('[data-copy-key]');if(copy)copy.onclick=async()=>{const text=node.querySelector('[data-invitation] textarea'),copied=await copyToClipboard(text.value,{source:text});ctx.toast(copied?'已复制，请到出口面板粘贴':'请复制已选中的完整密钥');};
  const connect=node.querySelector('[data-connect]');if(connect)connect.onclick=async()=>{const key=node.querySelector('[name=attKey]').value.trim();if(!key){error('请先粘贴中转端生成的完整ATT连接密钥',connect);return;}const result=await execute(connect,{action:'connect',key});if(result){node.querySelector('[name=attKey]').value='';show(result);}};
  const cancel=node.querySelector('[data-cancel]');if(cancel)cancel.onclick=async()=>{const result=await execute(cancel,{action:'cancel'});if(result)show(result);};
  node.addEventListener('click',async event=>{const button=event.target.closest('[data-disconnect]');if(!button)return;if(!confirm(exit?'解除这个中转配对？应用时隧道可能短暂重连。':'解除当前出口？程序会撤销ATT线路并重新检查直出，线路可能短暂重连。'))return;const result=await execute(button,{action:'disconnect',confirmed:true,...(exit?{publicKey:button.dataset.disconnect}:{})});if(result){show(result);ctx.toast('配对已解除，可以重新生成或粘贴连接密钥');}});

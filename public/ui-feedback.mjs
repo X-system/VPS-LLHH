@@ -1,3 +1,4 @@
+import{userMessage}from'./ui-messages.mjs';
 const overlays=new Map();
 export function showOverlay(node,{owner}={}){
  overlays.set(node,{owner});const parent=owner?.closest('dialog[open],[role=dialog][aria-modal=true]')||[...document.querySelectorAll('dialog[open]')].at(-1)||document.body;
@@ -19,6 +20,7 @@ function place(entry,owner){showOverlay(entry.node,{owner:entry.key.dialog||entr
 export function feedbackAnchor(){return lastControl?.isConnected?lastControl:lastControl?replacement(descriptor(lastControl)):null;}
 
 export function actionFeedback(owner,message,{kind='success',duration}={}){
+ message=userMessage(message);if(kind==='success'&&/^(?:操作未完成|页面运行异常|浏览器未允许|连接失败|请求超时|权限不足|身份验证失败)/.test(message))kind='error';
  if(owner&&!owner.isConnected){owner=replacement(descriptor(owner));if(!owner)return;}
  owner=owner||feedbackAnchor();if(!owner)owner=document.querySelector('dialog[open] button,#page .primary,#page button:not([data-page]),.onboarding-main button');if(!owner)return;
  // A pending operation is replaced by its own result; independent notices stack.

@@ -1,4 +1,5 @@
 function report(entry){if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('llhh-diagnostic',{detail:entry}));}
+export async function panelResponse(response){try{return await response.json();}catch(cause){throw new Error('服务器响应格式异常，请刷新后重试',{cause});}}
 // Retry read-only requests only. A dropped write may already have taken effect.
 export async function fetchPanel(url,{method='GET',data,csrf,fetchImpl=fetch,wait=ms=>new Promise(r=>setTimeout(r,ms))}={}){
  const started=Date.now();

@@ -1,6 +1,8 @@
 import{esc,icon,badge,bytes,rate}from'./ui-kit.mjs';
 import{setControlBusy}from'./ui-feedback.mjs';
 import{mountAlertSettings}from'./ui-alert-settings.mjs';
+import{copyToClipboard}from'./ui-clipboard.mjs';
+import{userMessage}from'./ui-messages.mjs';
 
 export function createNextUI(ctx){
  const{state,api,action,dialog,feedback}=ctx,pending=new Map(),progressWindows=new Map();
@@ -34,7 +36,7 @@ export function createNextUI(ctx){
   if(latest?.id===entry.job?.id)entry.job=latest;
   const job=entry.job,failed=!!entry.error||job?.state==='failed',done=job?.state==='succeeded',tcp=job?.kind==='tcp'?job:node?.tcpJob?.id===job?.tcpJobId?node.tcpJob:null;
   let steps='';if(tcp){const completed=tcp.completed||[];let marked=false;steps='<ol class="next-config-stages">'+tcpStages.map(([id,title])=>{const good=completed.includes(id)||tcp.state==='succeeded',bad=tcp.state==='failed'&&!good&&!marked;if(bad)marked=true;const current=!good&&!bad&&tcp.phase===id&&tcp.state!=='failed';return `<li class="${good?'complete':bad?'failed':current?'current':''}"><span>${good?'✓':bad?'×':current?'<i class="next-spinner"></i>':'·'}</span>${title}</li>`;}).join('')+'</ol>';}
-  entry.dialog.querySelector('[data-config-status]').innerHTML=`<div class="next-config-result ${failed?'failed':done?'complete':''}">${failed?'×':done?'✓':'<span class="next-spinner"></span>'}<strong>${failed?'配置失败':done?'配置成功':entry.submitting?'正在提交配置':'配置中'}</strong></div><p class="next-config-message">${esc(entry.error||job?.message||job?.label||'正在提交任务，请稍后…')}</p>${steps}${tcp?.effective?`<div class="next-config-effective">实际算法：<strong>${esc(tcp.effective)}</strong></div>`:''}`;
+  entry.dialog.querySelector('[data-config-status]').innerHTML=`<div class="next-config-result ${failed?'failed':done?'complete':''}">${failed?'×':done?'✓':'<span class="next-spinner"></span>'}<strong>${failed?'配置失败':done?'配置成功':entry.submitting?'正在提交配置':'配置中'}</strong></div><p class="next-config-message">${esc(userMessage(entry.error||job?.message||job?.label||'正在提交任务，请稍后…'))}</p>${steps}${tcp?.effective?`<div class="next-config-effective">实际算法：<strong>${esc(tcp.effective)}</strong></div>`:''}`;
  }
  async function submitConfiguration(editDialog,id,send){
   const entry=openConfigurationProgress(id);entry.submitting=true;entry.error=null;renderConfigurationProgress(entry);
@@ -73,7 +75,7 @@ export function createNextUI(ctx){
    const invite=await api('control-next/invites',{method:'POST',data:Object.fromEntries(new FormData(e.currentTarget))});
    const body=d.querySelector('.panel-dialog-body')||d.querySelector('form').parentElement;
    body.innerHTML=`<div class="next-command"><label class="field">在目标服务器 SSH 中执行<textarea readonly rows="6">${esc(invite.command)}</textarea></label><div class="actions"><button type="button" class="primary" data-copy-command>复制安装命令</button><span class="badge neutral">15 分钟内有效 · 仅可接入一台服务器</span></div></div>`;
-   body.querySelector('[data-copy-command]').onclick=event=>action(event.currentTarget,async()=>{await navigator.clipboard.writeText(invite.command);feedback(event.currentTarget,'已复制');});
+   body.querySelector('[data-copy-command]').onclick=event=>action(event.currentTarget,async()=>{const copied=await copyToClipboard(invite.command,{source:body.querySelector('textarea')});feedback(event.currentTarget,copied?'已复制':'已选中，请手动复制',!copied);});
   });};return d;
  }
  function renameServer(id){const node=next().nodes.find(n=>n.id===id),d=dialog('重命名服务器',`<form><label class="field">服务器名称<input name="name" value="${esc(node.name)}" required maxlength="48" autocomplete="off"></label><div class="actions"><button type="button" data-cancel>取消</button><button type="submit" class="primary">保存名称</button></div></form>`);d.querySelector('[data-cancel]').onclick=()=>d.close();d.querySelector('form').onsubmit=e=>{e.preventDefault();return action(e.submitter,async()=>{await api('control-next/nodes/'+id,{method:'PUT',data:{name:d.querySelector('[name=name]').value}});d.close();await ctx.refresh();feedback(document.querySelector('[data-rename-server="'+id+'"]'),'服务器名称已更新');});};}

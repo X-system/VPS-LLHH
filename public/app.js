@@ -1,8 +1,10 @@
 import{waitAccessChange}from'./ui-access-change.mjs';
+import{copyToClipboard}from'./ui-clipboard.mjs';
+import{userMessage}from'./ui-messages.mjs';
 import{frameDialog}from'./ui-dialog.mjs';
 import{navigationFeedback}from'./ui-activation.mjs';
 import{communicationCard,mountCommunication}from'./ui-communication.mjs';
-import{fetchPanel}from'./ui-request.mjs';
+import{fetchPanel,panelResponse}from'./ui-request.mjs';
 import{firstUserGuide}from'./ui-first-user.mjs';
 import{updateControls as renderUpdateControls,updateReminder,showUpdating,checkUpdateGate,showUpdatePrompt,installUpdateChecks}from'./ui-updates.mjs';
 import{serviceSettings}from'./ui-service-settings.mjs';
@@ -31,13 +33,13 @@ function toast(message,owner,kind='success') { if(!root.dataset.updating&&!state
 async function api(path, { method='GET',data } = {}) {
   const sentCsrf=state.csrf;
   const response=await fetchPanel(`${base}api/${path}`,{method,data,csrf:state.csrf});
-  const result=await response.json();
+  const result=await panelResponse(response);
   if(result.mandatoryUpdate){state.mandatoryUpdate=result.update;showUpdatePrompt(ctx,result.update);const error=new Error(result.error);error.mandatory=true;throw error;}
   if(result.updating){showUpdating(root);const error=new Error('升级中，请等待');error.updating=true;throw error;}
   if (!response.ok) {
     if(response.status===401&&path!=='login'&&state.csrf===sentCsrf){state.csrf=null;if(state.meta)login();}
     if(response.status===404&&result.error==='Not found'){state.csrf=null;root.innerHTML='<div class="loading">安全入口已更新或不可用。请查看Bark通知，或通过SSH应急菜单查看当前入口。</div>';}
-    const error=new Error(result.error==='Not found'?'管理入口或请求已失效':result.error||'请求失败');error.status=response.status;throw error;
+    const error=new Error(userMessage(result.error==='Not found'?'管理入口或请求已失效':result.error||'请求失败'));error.status=response.status;throw error;
   }
   return result;
 }
@@ -83,10 +85,10 @@ async function showLinks(id){
  const result=await api('users/'+id+'/links'),dialog=document.createElement('dialog');dialog.className='links-dialog';
  dialog.innerHTML=`<div class="dialog-heading"><div><span class="eyebrow">导入 v2rayN 或手机客户端</span><h2>客户端导入链接</h2></div><button class="icon-button" id="close-links" aria-label="关闭导入链接">×</button></div><div class="subscription-box"><label>订阅：${escape(result.subscriptionName||state.meta.serverName)}</label><textarea readonly rows="2">${escape(result.subscriptionUrl)}</textarea><button class="primary" data-copy="subscription">${icon('copy')} 复制订阅地址</button><button class="link-button" data-guide-open="users">怎么导入客户端？</button></div><details class="advanced-details"><summary>单条线路链接与二维码</summary>${result.links.map((link,index)=>`<div class="link-entry"><label>${link.protocol==='hy2'?'Hy2':'TCP'} · ${link.exit==='att'?'经 ATT 出口':'本机直出'}</label><textarea readonly rows="2">${escape(link.url)}</textarea><button data-copy="${index}">${icon('copy')} 复制此线路</button><img class="link-qr" loading="lazy" src="${escape(link.qr)}" alt="此线路的导入二维码"></div>`).join('')}</details>`;
  frameDialog(dialog);document.body.append(dialog);dialog.showModal();dialog.querySelector('#close-links').onclick=()=>dialog.remove();dialog.addEventListener('cancel',()=>dialog.remove(),{once:true});
- dialog.querySelectorAll('[data-copy]').forEach(button=>button.onclick=()=>copyText(button.dataset.copy==='subscription'?result.subscriptionUrl:result.links[Number(button.dataset.copy)].url));
+ dialog.querySelectorAll('[data-copy]').forEach(button=>button.onclick=()=>copyText(button.dataset.copy==='subscription'?result.subscriptionUrl:result.links[Number(button.dataset.copy)].url,button.closest('.subscription-box,.link-entry').querySelector('textarea')));
 }
-async function copyText(value){
- try{if(navigator.clipboard&&window.isSecureContext)await navigator.clipboard.writeText(value);else{const input=document.createElement('textarea');input.value=value;input.style.position='fixed';input.style.opacity='0';document.body.append(input);input.select();const ok=document.execCommand('copy');input.remove();if(!ok)throw new Error();}toast('已复制');}catch{toast('浏览器未允许复制，请选中链接手动复制');}
+async function copyText(value,source){
+ const copied=await copyToClipboard(value,{source});toast(copied?'已复制':'已选中，请手动复制');
 }
 function userDialog(user) {return openUserDetails(user,ctx).catch(error=>toast(error.message));}
 
