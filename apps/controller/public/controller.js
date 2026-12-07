@@ -1,6 +1,7 @@
 import{subscriptionPullState,subscriptionDeadline}from'./ui-subscription-access.mjs';
 import{copyToClipboard}from'./ui-clipboard.mjs';
 import{userMessage}from'./ui-messages.mjs';
+import{mountUserProxy}from'./ui-user-proxy.mjs';
 import{createNextUI}from'./next-ui.js';
 import{showPageSkeleton,clearPageSkeleton}from'./ui-skeleton.mjs';
 import{actionFeedback,setControlBusy,installFeedback}from'./ui-feedback.mjs';
@@ -124,7 +125,7 @@ function subscriptionAccessInput(form){const mode=form.querySelector('[name=subs
 function userDialog(user){
  const d=dialog(user?'编辑用户':'添加用户',`
   <form>
-   <div class="editor-subnav" role="tablist" aria-label="用户设置"><button type="button" role="tab" data-editor-tab="general" class="active" aria-selected="true">基本设置</button><button type="button" role="tab" data-editor-tab="pull" aria-selected="false" tabindex="-1">拉取设置</button></div>
+   <div class="editor-subnav" role="tablist" aria-label="用户设置"><button type="button" role="tab" data-editor-tab="general" class="active" aria-selected="true">基本设置</button><button type="button" role="tab" data-editor-tab="pull" aria-selected="false" tabindex="-1">拉取设置</button>${user&&nextUI.active()?'<button type="button" role="tab" data-editor-tab="proxy" aria-selected="false" tabindex="-1">Socks代理</button>':''}</div>
    <section data-editor-panel="general" role="tabpanel">
    ${user?`<section class="editor-usage" data-user-live="${esc(user.id)}">${userLiveMarkup(user)}</section>`:''}
    <div class="editor-identity">
@@ -137,6 +138,7 @@ function userDialog(user){
    </div>
    <h3 class="editor-section-title">可用线路</h3><div class="cc-grants">${grantsMarkup(user)}</div>
    </section><section data-editor-panel="pull" role="tabpanel" hidden>${subscriptionAccessMarkup(user?.subscriptionAccess,'订阅拉取')}${user?'<section class="cc-subscription-link-card"><h3>订阅链接</h3><button type="button" class="danger" data-reset-subscription>重置订阅链接</button></section>':''}</section>
+   ${user&&nextUI.active()?'<section data-editor-panel="proxy" role="tabpanel" hidden></section>':''}
    <div class="user-detail-footer">${user?'<button type="button" class="danger" data-delete>删除用户</button>':''}
     <div class="actions"><button type="button" data-editor-cancel>取消</button><button class="primary" type="submit">${user?'保存':'创建用户'}</button></div>
    </div>
@@ -144,18 +146,21 @@ function userDialog(user){
  d.querySelector('[data-editor-cancel]').onclick=()=>d.close();
  const reset=d.querySelector('[data-reset-subscription]');if(reset)reset.onclick=()=>resetSubscriptionDialog(user.id);
  const form=d.querySelector('form');bindSubscriptionAccess(form);const navigation=form.querySelector('.editor-subnav');d.insertBefore(navigation,d.querySelector('.panel-dialog-body'));
+ const proxyPanel=form.querySelector('[data-editor-panel=proxy]'),proxyEditor=proxyPanel?mountUserProxy(proxyPanel,{userId:user.id,api,feedback,choices:()=>state.data.nodes.flatMap(n=>n.lines.filter(l=>form.querySelector(`[name=grant][value="${n.id}:${l.id}"]`)?.checked).map(l=>({nodeId:n.id,stream:l.id,name:l.name,available:n.online&&l.state==='available'&&!l.paused})))}):null;d.addEventListener('close',()=>proxyEditor?.close());form.addEventListener('change',e=>{if(e.target.name==='grant')proxyEditor?.refreshChoices();});
  const tabs=[...d.querySelectorAll('[data-editor-tab]')],panels=[...form.querySelectorAll('[data-editor-panel]')];
- const selectTab=key=>{for(const tab of tabs){const active=tab.dataset.editorTab===key;tab.classList.toggle('active',active);tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;}for(const panel of panels)panel.hidden=panel.dataset.editorPanel!==key;const remove=d.querySelector('[data-delete]');if(remove)remove.hidden=key!=='general';d.querySelector('.panel-dialog-body').scrollTop=0;};
+ const selectTab=key=>{for(const tab of tabs){const active=tab.dataset.editorTab===key;tab.classList.toggle('active',active);tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;}for(const panel of panels)panel.hidden=panel.dataset.editorPanel!==key;const remove=d.querySelector('[data-delete]');if(remove)remove.hidden=key!=='general';d.querySelector('.panel-dialog-body').scrollTop=0;if(key==='proxy'){void proxyEditor.load();d.querySelector('[type=submit]').textContent='保存并生成链接';}else d.querySelector('[type=submit]').textContent=user?'保存':'创建用户';};
  for(const tab of tabs){const key=tab.dataset.editorTab;tab.id=form.id+'-tab-'+key;tab.setAttribute('aria-controls',form.id+'-panel-'+key);const panel=panels.find(p=>p.dataset.editorPanel===key);panel.id=form.id+'-panel-'+key;panel.setAttribute('aria-labelledby',tab.id);tab.onclick=()=>selectTab(key);tab.onkeydown=e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();const next=e.key==='Home'?tabs[0]:e.key==='End'?tabs.at(-1):tabs[(tabs.indexOf(tab)+1)%tabs.length];selectTab(next.dataset.editorTab);next.focus();};}
  form.addEventListener('invalid',e=>{const panel=e.target.closest('[data-editor-panel]');if(panel)selectTab(panel.dataset.editorPanel);},true);
  const pullSnapshot=()=>JSON.stringify([...form.querySelectorAll('.cc-subscription-access input,.cc-subscription-access select')].map(el=>[el.name,el.value,el.checked]));
  const basicSnapshot=()=>JSON.stringify([form.elements.name.value,form.elements.enabled.checked,form.elements.quota.value,form.elements.expires.value,[...form.querySelectorAll('[name=grant]:checked:not(:disabled)')].map(el=>el.value).sort()]);
- const initialPull=pullSnapshot(),initialBasic=basicSnapshot();
+ let initialPull=pullSnapshot(),initialBasic=basicSnapshot();
  form.onsubmit=e=>{e.preventDefault();action(e.submitter,async()=>{const f=new FormData(form),grants=f.getAll('grant').map(v=>{const[nodeId,stream]=v.split(':');return{nodeId,stream};}),data={name:f.get('name'),enabled:form.elements.enabled.checked,quota:f.get('quota')===''?null:Math.round(Number(f.get('quota'))*1073741824),expires:f.get('expires')?new Date(f.get('expires')).getTime():null,grants};let result;const pullChanged=!user||pullSnapshot()!==initialPull,basicChanged=!user||basicSnapshot()!==initialBasic;
  if(pullChanged){try{data.subscriptionAccess=subscriptionAccessInput(form);}catch(error){selectTab('pull');throw error;}}
- if(basicChanged)result=await api('controller/users'+(user?'/'+user.id:''),{method:user?'PUT':'POST',data});
+ let proxyInput;try{if(proxyPanel&&!proxyPanel.hidden&&!proxyEditor.ready())throw Error('代理设置正在加载，请稍后再保存');proxyInput=proxyEditor?.input();}catch(error){selectTab('proxy');throw error;}if(proxyInput)data.proxy=proxyInput;
+ if(basicChanged||proxyInput&&pullChanged)result=await api('controller/users'+(user?'/'+user.id:''),{method:user?'PUT':'POST',data});
+ else if(proxyInput)result={proxy:await api('controller/users/'+user.id+'/proxy',{method:'PUT',data:proxyInput})};
  else if(pullChanged)await api('controller/users/'+user.id+'/subscription-access',{method:'PUT',data:data.subscriptionAccess});
- d.close();await refresh();if(!user)await showSubscription(result.user.id);});};const del=d.querySelector('[data-delete]');if(del)del.onclick=()=>{const confirm=dialog('确认删除用户',`<p>删除 ${esc(user.name)} 后，订阅立即失效。节点权限将在同步后撤销，本月已使用的流量会保留。</p><div class="cc-actions"><button class="danger" data-confirm>确认删除</button></div>`);confirm.querySelector('[data-confirm]').onclick=e=>action(e.currentTarget,async()=>{await api('controller/users/'+user.id,{method:'DELETE',data:{confirmed:true}});confirm.close();d.close();await refresh();});};}
+ if(proxyPanel&&!proxyPanel.hidden){initialBasic=basicSnapshot();initialPull=pullSnapshot();proxyEditor.saved(result?.proxy||await api('controller/users/'+user.id+'/proxy'));await refresh();feedback(e.submitter,'设置已保存，正在后台配置');return;}d.close();await refresh();if(!user)await showSubscription(result.user.id);});};const del=d.querySelector('[data-delete]');if(del)del.onclick=()=>{const confirm=dialog('确认删除用户',`<p>删除 ${esc(user.name)} 后，订阅立即失效。节点权限将在同步后撤销，本月已使用的流量会保留。</p><div class="cc-actions"><button class="danger" data-confirm>确认删除</button></div>`);confirm.querySelector('[data-confirm]').onclick=e=>action(e.currentTarget,async()=>{await api('controller/users/'+user.id,{method:'DELETE',data:{confirmed:true}});confirm.close();d.close();await refresh();});};}
 function batchRenameDialog(){
  const nodes=state.data.nodes.filter(n=>n.lines.length),d=dialog('批量修改线路名称',`<form class="batch-line-names">${nodes.map(n=>`<fieldset><legend>${esc(n.name)}</legend>${n.lines.map(l=>`<label class="field">${l.id.startsWith('hy2')?'Hy2':'TCP'} · ${l.id.endsWith('att')?'ATT出口':'本机直出'}<input data-name-node="${esc(n.id)}" data-name-line="${esc(l.id)}" value="${esc(l.name)}" required maxlength="64"></label>`).join('')}</fieldset>`).join('')}<div class="actions"><button type="button" data-cancel>取消</button><button type="submit" class="primary">保存全部</button></div></form>`);
  d.querySelector('[data-cancel]').onclick=()=>d.close();d.querySelector('form').onsubmit=event=>{event.preventDefault();return action(event.submitter,async()=>{const lines=[...d.querySelectorAll('[data-name-node]')].map(input=>({nodeId:input.dataset.nameNode,id:input.dataset.nameLine,name:input.value}));await api('controller/lines/names',{method:'PUT',data:{lines}});d.close();await refresh();});};

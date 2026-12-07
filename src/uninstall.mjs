@@ -8,6 +8,7 @@ import{promisify}from'node:util';
 import{createSystemDriver}from'./system-driver.mjs';
 import{createFirewall}from'./firewall.mjs';
 import{serviceUnits}from'./service-units.mjs';
+import{controllerServiceUnits}from'../apps/controller/src/service-units.mjs';
 import{ownsRouteRule}from'./network.mjs';
 import{removeInstallerArtifacts,removeProgramResidues}from'./owned-artifacts.mjs';
 
@@ -28,7 +29,8 @@ let networkRuntime={};try{networkRuntime=JSON.parse(await readFile(componentValu
 const otherBase=layout.component==='controller'?'/usr/local/lib/vps-panel':'/usr/local/lib/llhh-controller';
 let otherInstalled=false;try{otherInstalled=JSON.parse(await readFile(otherBase+'/app/package.json','utf8')).name==='vps-panel';if(otherInstalled)await verifyUninstallRoots([otherBase]);}catch(e){if(e.code!=='ENOENT')throw e;}
 try{await run('/usr/bin/systemctl',['is-active','--quiet','llhh-host-tcp-apply.service']);throw Error('主机TCP加速正在配置，请完成后再卸载面板');}catch(e){if(![3,4].includes(e.code))throw e;}
-const units=Object.keys(serviceUnits()).filter(name=>!otherInstalled||name!=='llhh-host-tcp-acceleration.service'),extraUnits=[componentValue('vps-panel-tcp-apply.service'),componentValue('vps-panel-update.timer'),componentValue('vps-panel-update.service'),componentValue('vps-panel-rebind.timer'),componentValue('vps-panel-rebind.service')];
+const installedUnits=layout.component==='controller'?controllerServiceUnits():serviceUnits();
+const units=Object.keys(installedUnits).filter(name=>!otherInstalled||name!=='llhh-host-tcp-acceleration.service'),extraUnits=[componentValue('vps-panel-tcp-apply.service'),componentValue('vps-panel-update.timer'),componentValue('vps-panel-update.service'),componentValue('vps-panel-rebind.timer'),componentValue('vps-panel-rebind.service')];
 // Stop timers and workers first; then confirm every remaining unit is inactive.
 const first=[componentValue('vps-panel-worker.service'),...['vmess-att','vmess-direct','hy2-att','hy2-direct'].map(s=>componentValue('vps-panel-')+s+'.service')];await stopUninstallUnits(run,[...extraUnits,...units.filter(u=>u.endsWith('.timer')),...first,...units.filter(u=>!u.endsWith('.timer')&&!first.includes(u))]);
 if(savedState&&state.role!=='controller'){try{await createSystemDriver().action('emergency-stop');}catch(e){if(![4,5].includes(e.code))throw e;}}
@@ -50,7 +52,7 @@ if((networkRuntime.forwardPrior??state.forwardPrior)===0&&state.network){
  else console.log('其他接口可能仍需转发，保留当前IP转发设置。');
 }
 }
-for(const unit of Object.keys(serviceUnits()).filter(name=>!otherInstalled||name!=='llhh-host-tcp-acceleration.service')){
+for(const unit of Object.keys(installedUnits).filter(name=>!otherInstalled||name!=='llhh-host-tcp-acceleration.service')){
  await unlink('/etc/systemd/system/'+unit).catch(error=>{if(error.code!=='ENOENT')throw error;});
  await rm('/etc/systemd/system/'+unit+'.d',{recursive:true,force:true});
 }

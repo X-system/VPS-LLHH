@@ -20,7 +20,7 @@ export async function removeInstallerArtifacts({ledgerPath=ledger,parents=['/tmp
 }
 export async function removeProgramResidues(){
  // Exact program-owned namespaces; never remove packages, shared logs or caches.
- for(const path of[componentValue('/var/cache/vps-panel-updates'),componentValue('/var/cache/vps-panel'),componentValue('/var/log/vps-panel'),componentValue('/run/vps-panel'),...['vmess-att','vmess-direct','hy2-att','hy2-direct'].map(s=>componentValue('/run/vps-panel-core-')+s)]){
+ for(const path of[componentValue('/var/cache/vps-panel-updates'),componentValue('/var/cache/vps-panel'),componentValue('/var/log/vps-panel'),componentValue('/run/vps-panel'),componentValue('/run/vps-panel-proxy'),...['vmess-att','vmess-direct','hy2-att','hy2-direct'].map(s=>componentValue('/run/vps-panel-core-')+s)]){
   try{const stat=await lstat(path);if(!stat.isDirectory()||stat.isSymbolicLink()||await realpath(path)!==path)throw Error('残留目录身份不正确，拒绝删除：'+path);await rm(path,{recursive:true});}catch(e){if(e.code!=='ENOENT')throw e;}
  }
  for(const name of await readdir('/var/tmp')){

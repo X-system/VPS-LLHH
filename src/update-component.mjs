@@ -4,11 +4,11 @@ export function updateComponent(role){
  return{
   role,packagePath:controller?'apps/controller/package.json':'package.json',
   archive:version=>(controller?'llhh-controller-v':'vps-panel-v')+version+'.tar.gz',
-  units:(controller?['web','agent']:['web','worker','auth','agent']).map(name=>(controller?'llhh-controller-':'vps-panel-')+name),
+  units:(controller?['web','proxy','agent']:['web','worker','auth','agent']).map(name=>(controller?'llhh-controller-':'vps-panel-')+name),
   unitModule:controller?'apps/controller/src/service-units.mjs':'src/service-units.mjs',
   unitExport:controller?'controllerServiceUnits':'serviceUnits',
   menu:controller?'apps/controller/config/llhh':'config/vps-panel',
-  runtimeComponents:controller?['node']:['node','xray','hysteria']
+  runtimeComponents:['node','xray','hysteria']
  };
 }
 export function checkComponentManifest(manifest,{role,version}){

@@ -151,6 +151,7 @@ fi
 export DEBIAN_FRONTEND=noninteractive
 if [[ $INSTALL_ROLE == controller ]];then
  [[ ${VPS_CONTROLLER_SOURCE_INSTALL:-0} == 1 ]] || { echo '总控尚未发布；此源码开发安装需要显式设置VPS_CONTROLLER_SOURCE_INSTALL=1。';exit 1; }
+ llhh_environment unzip
 else
  llhh_environment wireguard-tools unzip
 llhh_step '检查WireGuard与防火墙能力'
@@ -192,7 +193,7 @@ if [[ $INSTALL_ROLE == controller ]];then llhh_step '下载并校验总控运行
 llhh_run "下载并校验运行组件" python3 - "$SOURCE/config/releases.json" "$STAGE" "$INSTALL_ROLE" <<'PY'
 import json,subprocess,pathlib,sys,hashlib,urllib.parse
 manifest=json.loads(pathlib.Path(sys.argv[1]).read_text());stage=pathlib.Path(sys.argv[2])
-for name in (('node',)if sys.argv[3]=='controller'else('node','xray','hysteria')):
+for name in ('node','xray','hysteria'):
  item=manifest[name];url=urllib.parse.urlparse(item['url'])
  assert url.scheme=='https' and url.hostname in ('nodejs.org','github.com')
  target=stage/name
@@ -201,15 +202,13 @@ for name in (('node',)if sys.argv[3]=='controller'else('node','xray','hysteria')
 PY
 install -d -m 755 "$STAGE/runtime" "$STAGE/xray-files" "$STAGE/app"
 tar --no-same-owner -xJf "$STAGE/node" --strip-components=1 -C "$STAGE/runtime"
-if [[ $INSTALL_ROLE != controller ]];then unzip -q "$STAGE/xray" -d "$STAGE/xray-files";fi
+unzip -q "$STAGE/xray" -d "$STAGE/xray-files"
 for path in apps src public config docs scripts package.json package-lock.json README.md AGENTS.md install.sh bootstrap.sh; do cp -a -- "$SOURCE/$path" "$STAGE/app/"; done
 find "$STAGE/app" -type l -print -quit | python3 -c 'import sys; assert not sys.stdin.read().strip(),"源码不允许包含符号链接"'
 chown -R root:root "$STAGE/runtime" "$STAGE/app"
 chmod -R go-w "$STAGE/runtime" "$STAGE/app"
-if [[ $INSTALL_ROLE != controller ]];then
 install -m 755 "$STAGE/xray-files/xray" /usr/local/lib/vps-panel/xray
 install -m 755 "$STAGE/hysteria" /usr/local/lib/vps-panel/hysteria
-fi
 cp -a "$STAGE/runtime" /usr/local/lib/vps-panel/runtime
 cp -a "$STAGE/app" /usr/local/lib/vps-panel/app
 llhh_step '安装面板依赖'
@@ -328,6 +327,7 @@ HOST_TCP
 llhh_step '启动管理服务并验证配置'
 systemctl daemon-reload
 START_UNITS=(vps-panel-agent.service vps-panel-web.service vps-panel-ip-certificate.timer)
+if [[ $INSTALL_ROLE == controller ]];then START_UNITS+=(vps-panel-proxy.service);fi
 VERIFY_UNITS=(/etc/systemd/system/vps-panel-agent.service /etc/systemd/system/vps-panel-web.service)
 if [[ ${LLHH_HEADLESS_NODE:-0} == 1 ]];then START_UNITS=(vps-panel-agent.service);VERIFY_UNITS=(/etc/systemd/system/vps-panel-agent.service);fi
 if [[ $INSTALL_ROLE != controller ]];then

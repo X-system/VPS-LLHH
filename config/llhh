@@ -86,11 +86,12 @@ while true;do
  stop|stop-all)
  if [[ $PART == controller ]];then
   "$BASE/runtime/bin/node" "$BASE/app/apps/controller/src/control.mjs" stop
+  if [[ -f /etc/systemd/system/$NAME-proxy.service ]];then systemctl disable "$NAME-proxy.service";systemctl stop "$NAME-proxy.service";fi
   systemctl disable "$NAME-web.service" "$NAME-agent.service" "$NAME-ip-certificate.timer";systemctl stop "$NAME-web.service" "$NAME-agent.service" "$NAME-ip-certificate.timer"
  else "$BASE/runtime/bin/node" "$BASE/app/src/emergency-cli.mjs" stop-all;fi;;
  recover-web)
  units=("$NAME-agent.service" "$NAME-web.service")
- if [[ $PART == controller ]];then units+=("$NAME-ip-certificate.timer");"$BASE/runtime/bin/node" "$BASE/app/apps/controller/src/control.mjs" start;else units+=("$NAME-auth.service" "$NAME-worker.service");fi
+ if [[ $PART == controller ]];then units+=("$NAME-ip-certificate.timer");if [[ -f /etc/systemd/system/$NAME-proxy.service ]];then units+=("$NAME-proxy.service");fi;"$BASE/runtime/bin/node" "$BASE/app/apps/controller/src/control.mjs" start;else units+=("$NAME-auth.service" "$NAME-worker.service");fi
  for unit in "${units[@]}";do if systemctl is-failed --quiet "$unit";then systemctl reset-failed "$unit";fi;done
  systemctl enable --now "${units[@]}";systemctl restart "$NAME-web.service";systemctl is-active --quiet "${units[@]}";;
  emergency-stop) [[ $PART == node ]] || { printf '总控没有代理线路。\n';exit 1; };"$BASE/runtime/bin/node" "$BASE/app/src/emergency-cli.mjs" emergency-stop;;

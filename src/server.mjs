@@ -62,6 +62,7 @@ const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
 const assets = new Map([['', ['index.html','text/html; charset=utf-8']],...['ui-skeleton.mjs','ui-subscription-access.mjs','ui-access-change.mjs','ui-access-probe.mjs','ui-diagnostics.mjs','ui-startup.js','ui-dialog.mjs','ui-activation.mjs','ui-port-change.mjs','ui-communication.mjs','ui-order.mjs','app.js','ui-controller-link.mjs','ui-alert-settings.mjs','ui-updates.mjs','presence.mjs','ui-kit.mjs','ui-help.mjs','ui-pages.mjs','ui-peer-order.mjs','ui-config.mjs','ui-mobile.mjs','ui-monitor.mjs','ui-feedback.mjs','ui-health.mjs','ui-user-details.mjs','ui-first-user.mjs','ui-request.mjs','ui-onboarding.mjs','ui-pairing.mjs','ui-service-settings.mjs'].map(name=>[name,[name,'text/javascript; charset=utf-8']]),...['ui-dialog.css','ui-activation.css','style.css','ui-style.css','ui-mobile.css','ui-monitor.css','ui-feedback.css','ui-health.css'].map(name=>[name,[name,'text/css; charset=utf-8']]),['login-background.png',['login-background.png','image/png']]]);
 assets.set('ui-clipboard.mjs',['ui-clipboard.mjs','text/javascript; charset=utf-8']);
 assets.set('ui-messages.mjs',['ui-messages.mjs','text/javascript; charset=utf-8']);
+assets.set('ui-user-proxy.mjs',['ui-user-proxy.mjs','text/javascript; charset=utf-8']);
 const DAY = 86400_000;
 const controllerVersion=JSON.parse(readFileSync(new URL('../apps/controller/package.json',import.meta.url),'utf8')).version;
 const controlNextVersion=JSON.parse(readFileSync(new URL('../apps/control-next/package.json',import.meta.url),'utf8')).version;
@@ -106,7 +107,7 @@ export async function createApp(options = {}) {
   const tls = options.tls;
   const systemRequest=options.systemRequest;
   const lineActions=createLineActionQueue({store,request:systemRequest,onComplete:()=>{void health.sample(true);}});
-  const controller=options.controller?createControllerService({store,origin:options.origin,tls,transport:options.controllerTransport,allowLocal:!!options.allowLocalController,startupGrace:options.controlNext?120000:0}):null;
+  const controller=options.controller?createControllerService({store,origin:options.origin,tls,transport:options.controllerTransport,allowLocal:!!options.allowLocalController,startupGrace:options.controlNext?120000:0,proxyEnabled:!!options.controlNext}):null;
   const controlOrigin=options.controlNext&&options.origin&&options.communicationPort?(()=>{const url=new URL(options.origin);url.port=String(options.communicationPort);return url.origin;})():options.origin;
   const controlNext=options.controlNext?createControlNextService({store,origin:controlOrigin,tls,fetch:options.fetchImpl,model:controller.model,request:systemRequest}):null;
   const certificateFlow=controlNext&&systemRequest?createPanelCertificateFlow({store,request:systemRequest}):null;

@@ -4,7 +4,7 @@ import{promisify}from'node:util';
 import{port,interfaceName}from'./core-config.mjs';
 
 const execute=promisify(execFile);
-const ownedTags=new Set([componentValue('vps-panel-node-link'),componentValue('vps-panel-web'),componentValue('vps-panel-ip-certificate'),componentValue('vps-panel-wireguard'),componentValue('vps-panel-forward'),componentValue('vps-panel-vmess-att'),componentValue('vps-panel-vmess-direct'),componentValue('vps-panel-hy2-att'),componentValue('vps-panel-hy2-direct')]);
+const ownedTags=new Set([componentValue('vps-panel-proxy'),componentValue('vps-panel-node-link'),componentValue('vps-panel-web'),componentValue('vps-panel-ip-certificate'),componentValue('vps-panel-wireguard'),componentValue('vps-panel-forward'),componentValue('vps-panel-vmess-att'),componentValue('vps-panel-vmess-direct'),componentValue('vps-panel-hy2-att'),componentValue('vps-panel-hy2-direct')]);
 export function addedRules(text){
  return text.split('\n').filter(line=>line.startsWith('ufw ')).map(line=>{
   const at=line.indexOf(' comment '),spec=(at<0?line.slice(4):line.slice(4,at)).trim(),comment=at<0?'':line.slice(at+9).trim();
@@ -37,9 +37,9 @@ export function createFirewall({runner=execute}={}){
    if(!await active())return{managed:false};
    // UFW's exact rule deletion includes the nonempty comment. Never use unstable row numbers.
    const rules=addedRules((await call(['show','added'])).stdout).filter(rule=>tags.includes(rule.tag));
-   if(rules.length>100)throw new Error('本程序的防火墙规则数量异常，停止自动清理');
+   if(rules.filter(r=>r.tag===componentValue('vps-panel-proxy')).length>1000||rules.filter(r=>r.tag!==componentValue('vps-panel-proxy')).length>100)throw new Error('本程序的防火墙规则数量异常，停止自动清理');
    for(const rule of rules){
-    if(rule.tag===componentValue('vps-panel-web')&&rule.args.length===2&&rule.args[0]==='allow'&&keepPorts.some(value=>rule.args[1]===value+'/tcp'))continue;
+    if([componentValue('vps-panel-web'),componentValue('vps-panel-proxy')].includes(rule.tag)&&rule.args.length===2&&rule.args[0]==='allow'&&keepPorts.some(value=>rule.args[1]===value+'/tcp'))continue;
     if(!rule.args.every(value=>/^[A-Za-z0-9_./,:-]+$/.test(value))||!(rule.args[0]==='allow'||rule.args[0]==='route'&&rule.args[1]==='allow'))throw new Error('本程序防火墙规则发生意外变更，停止清理');
     const args=rule.args[0]==='route'?['--force','route','delete',...rule.args.slice(1)]:['--force','delete',...rule.args];
     await call([...args,'comment',rule.tag]);

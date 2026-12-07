@@ -12,7 +12,7 @@ test('总控系统管理拒绝代理、路由、网络和角色变更，不调�
  for(const action of ['configure-network','configure-relay','network-up','guard-up','start','replace-tcp','switch-role','update-rollback','stop-all','logs'])await assert.rejects(system.action(action,{target:'all'}));
  assert.deepEqual(calls,[]);assert.equal((await system.action('status')).role,'controller');assert.deepEqual(calls.map(c=>c.action),['update-status','certificate-status']);calls.length=0;
  await system.action('tcp-acceleration-set',{mode:'bbr'});await system.action('logs',{target:'tcp-apply'});assert.equal(calls.length,2);assert.equal(await system.renewCertificates(),true);
- const units=controllerServiceUnits();assert.equal(Object.keys(units).length,5);assert.match(units['llhh-controller-agent.service'],/apps\/controller\/src\/agent.mjs/);assert.match(units['llhh-controller-web.service'],/apps\/controller\/src\/server.mjs/);assert.doesNotMatch(Object.values(units).join('\n'),/agent-stop|runtime-worker|network-cli|guard-cli|xray|hysteria/);
+ const units=controllerServiceUnits();assert.equal(Object.keys(units).length,6);assert.match(units['llhh-controller-agent.service'],/apps\/controller\/src\/agent.mjs/);assert.match(units['llhh-controller-web.service'],/apps\/controller\/src\/server.mjs/);assert.doesNotMatch(Object.values(units).join('\n'),/agent-stop|runtime-worker|network-cli|guard-cli|xray|hysteria/);assert.match(units['llhh-controller-proxy.service'],/NoNewPrivileges=yes/);assert.match(units['llhh-controller-proxy.service'],/KillMode=control-group/);assert.doesNotMatch(units['llhh-controller-proxy.service'],/BindsTo=.*web|PartOf=.*web/);
 });
 
 test('总控API允许自己的TCP维护，节点服务操作仍不可访问，变更需要CSRF',async t=>{
