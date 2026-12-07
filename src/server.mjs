@@ -157,6 +157,9 @@ export async function createApp(options = {}) {
     const cached=store.get('required-update'),minimum=cached?.available?.requiredVersion;if(!parseVersion(minimum)||compareVersions(appVersion,minimum)>=0){if(cached)store.set('required-update',null);return null;}return cached;
   }
   const handler = async (req, res) => {
+    // The shared listener can receive plain HTTP even when TLS is configured.
+    // Separate names prevent an existing Secure cookie blocking an HTTP login.
+    const sessionCookieName=!req.socket.encrypted&&tls?'vps_session_http':'vps_session';
     const entrance=store.get('entrance'),prefix=`/${entrance.value}/`,pathname=String(req.url||'').split('?')[0];
     const panelPath=pathname.startsWith(prefix)&&!/%|\\|\/\//.test(pathname)&&!pathname.split('/').some(part=>part==='.'||part==='..');
     const subscriptionMatch=/^\/sub\/([A-Za-z0-9_-]{24,128})$/.exec(pathname);
@@ -273,7 +276,7 @@ export async function createApp(options = {}) {
         const data=await body(req),access=store.get('bootstrap-access');
         if(!['welcome','account'].includes(onboarding.view().step)||!access||access.expires<=store.clock()||typeof data.token!=='string'||!/^[A-Za-z0-9_-]{32,128}$/.test(data.token)||digest(data.token)!==access.hash)throw new HttpError(401,'首次激活链接已失效，请在SSH输入llhh，选择查看入口重新获取');
         const raw=token(),csrf=token();store.transaction(()=>{store.set('bootstrap-access',null);store.db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(digest(raw),csrf,store.clock()+10*3600000);store.audit('使用首次设置链接');});
-        return json(res,200,{csrf,...metadata()},{'Set-Cookie':`vps_session=${raw}; Path=${prefix}; HttpOnly; SameSite=Strict; Max-Age=36000${tls?'; Secure':''}`});
+        return json(res,200,{csrf,...metadata()},{'Set-Cookie':`${sessionCookieName}=${raw}; Path=${prefix}; HttpOnly; SameSite=Strict; Max-Age=36000${req.socket.encrypted?'; Secure':''}`});
       }
       if (req.method === 'POST' && suffix === 'api/login') {
         const gate=loginProtection.check(req.socket.remoteAddress);
@@ -293,9 +296,10 @@ export async function createApp(options = {}) {
         const ttl = data.remember === true ? 7 * DAY : 10 * 3600000;
         store.db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(digest(raw),csrf,store.clock()+ttl);
         store.audit('登录成功');
-        return json(res,200,{ csrf, ...metadata(),username:admin.username },{'Set-Cookie':`vps_session=${raw}; Path=${prefix}; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(ttl/1000)}${tls ? '; Secure':''}`});
+        return json(res,200,{ csrf, ...metadata(),username:admin.username },{'Set-Cookie':`${sessionCookieName}=${raw}; Path=${prefix}; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(ttl/1000)}${req.socket.encrypted ? '; Secure':''}`});
       }
-      const cookie = String(req.headers.cookie || '').split(';').map(item=>item.trim()).find(item=>item.startsWith('vps_session='))?.slice(12);
+      const cookies=String(req.headers.cookie||'').split(';').map(item=>item.trim());
+      const cookie=cookies.find(item=>item.startsWith(sessionCookieName+'='))?.slice(sessionCookieName.length+1);
       const session = store.session(cookie);
       if (!session) throw new HttpError(401,'请先登录');
       if (!['GET','HEAD'].includes(req.method) && req.headers['x-csrf-token'] !== session.csrf) throw new HttpError(403,'操作验证失败，请刷新后重试');
@@ -324,7 +328,7 @@ export async function createApp(options = {}) {
         if(req.method==='POST'){
           const result=await onboarding.advance(await body(req)),issued=result.session;delete result.session;
           if(issued)try{unlinkSync(join(options.directory||resolve('data'),'.bootstrap.json'));}catch(error){if(error.code!=='ENOENT')store.audit('首次凭证文件清理失败');}
-          return json(res,result.job?.state==='running'?202:200,{...result,meta:metadata(),...(issued?{csrf:issued.csrf}:{})},issued?{'Set-Cookie':`vps_session=${issued.raw}; Path=${prefix}; HttpOnly; SameSite=Strict; Max-Age=36000${tls?'; Secure':''}`}:{ });
+          return json(res,result.job?.state==='running'?202:200,{...result,meta:metadata(),...(issued?{csrf:issued.csrf}:{})},issued?{'Set-Cookie':`${sessionCookieName}=${issued.raw}; Path=${prefix}; HttpOnly; SameSite=Strict; Max-Age=36000${req.socket.encrypted?'; Secure':''}`}:{ });
         }
       }
       if(req.method==='POST'&&suffix==='api/service-setup'){
@@ -337,7 +341,7 @@ export async function createApp(options = {}) {
       }
       if (req.method === 'POST' && suffix === 'api/logout') {
         store.db.prepare('DELETE FROM sessions WHERE token=?').run(session.token);
-        return json(res,200,{ ok:true },{'Set-Cookie':`vps_session=; Path=${prefix}; HttpOnly; SameSite=Strict; Max-Age=0${tls ? '; Secure':''}`});
+        return json(res,200,{ ok:true },{'Set-Cookie':`${sessionCookieName}=; Path=${prefix}; HttpOnly; SameSite=Strict; Max-Age=0${req.socket.encrypted ? '; Secure':''}`});
       }
       if(req.method==='POST'&&suffix==='api/entrance/rotate'){const data=await body(req);if(data.confirmed!==true)throw new HttpError(409,'请确认立即更换入口，当前登录将失效');if(updateActive((await updateView())?.job))throw new HttpError(409,'更新期间不能更换入口');const next=store.rotateEntrance();return json(res,200,{url:origin+'/'+next.value+'/'});}
       if (req.method === 'GET' && suffix === 'api/settings') return json(res,200,{ ...store.get('settings'), nextRotation: store.get('entrance').changed + store.get('settings').rotationDays*DAY });

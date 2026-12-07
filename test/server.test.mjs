@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join,resolve,sep } from 'node:path';
 import { createApp } from '../src/server.mjs';
 import{request as httpRequest}from'node:http';
+import{request as httpsRequest}from'node:https';
+import{certificate}from'./tls-fixture.mjs';
 
 async function fixture(t,{clock,...appOptions}={}) {
   const directory=mkdtempSync(join(tmpdir(),'vps-panel-test-'));
@@ -24,6 +26,20 @@ async function fixture(t,{clock,...appOptions}={}) {
   t.after(async()=>{await app.close();const absolute=resolve(directory);assert.ok(absolute.startsWith(resolve(tmpdir())+sep));assert.ok(absolute.split(sep).at(-1).startsWith('vps-panel-test-'));rmSync(absolute,{recursive:true,force:true});});
   return {app,directory,origin,prefix,request,login,auth};
 }
+
+test('同端口HTTP与HTTPS登录按实际连接设置Cookie，隔离两种会话且可持续访问',async t=>{
+ const material=certificate(),f=await fixture(t,{tls:material,origin:'https://127.0.0.1:18443',allowedOrigins:['http://127.0.0.1:18443'],pairingCertificateProvider:async()=>null});
+ const request=(secure,path,options={})=>new Promise((resolve,reject)=>{
+  const body=options.data?JSON.stringify(options.data):undefined;
+  const req=(secure?httpsRequest:httpRequest)({hostname:'127.0.0.1',port:f.app.server.address().port,path:f.prefix+'api/'+path,method:options.method||'GET',...(secure?{ca:material.cert}:{}),headers:{Host:'127.0.0.1:18443',...(body?{'Content-Type':'application/json'}:{}),...options.headers}},res=>{let text='';res.on('data',c=>text+=c);res.on('end',()=>resolve({status:res.statusCode,headers:res.headers,data:JSON.parse(text)}));});req.on('error',reject);req.end(body);
+ });
+ const credentials={username:'admin',password:'test-password-for-local-only'};
+ const tlsLogin=await request(true,'login',{method:'POST',data:credentials});assert.equal(tlsLogin.status,200);const secureCookie=tlsLogin.headers['set-cookie'][0];assert.match(secureCookie,/; Secure/);
+ const plainLogin=await request(false,'login',{method:'POST',data:credentials});assert.equal(plainLogin.status,200);const plainCookie=plainLogin.headers['set-cookie'][0];assert.doesNotMatch(plainCookie,/; Secure/);assert.notEqual(plainCookie.split('=')[0],secureCookie.split('=')[0]);
+ for(let i=0;i<3;i++){assert.equal((await request(false,'session',{headers:{Cookie:plainCookie.split(';')[0]}})).status,200);assert.equal((await request(true,'session',{headers:{Cookie:secureCookie.split(';')[0]}})).status,200);}
+ assert.equal((await request(true,'session',{headers:{Cookie:plainCookie.split(';')[0]}})).status,401);
+ const logout=await request(false,'logout',{method:'POST',data:{},headers:{Cookie:plainCookie.split(';')[0],'X-CSRF-Token':plainLogin.data.csrf}});assert.equal(logout.status,200);assert.doesNotMatch(logout.headers['set-cookie'][0],/; Secure/);assert.equal((await request(true,'session',{headers:{Cookie:secureCookie.split(';')[0]}})).status,200);
+});
 
 test('密码允许短密码、Unicode、空格及超过256字符，仅拒绝空值；更改后可用原文登录',async t=>{
  const f=await fixture(t);await f.login();assert.equal((await f.auth('api/account',{method:'POST',data:{currentPassword:'test-password-for-local-only',username:'owner',password:''}})).status,400);assert.equal((await f.auth('api/account',{method:'POST',data:{currentPassword:'test-password-for-local-only',username:'owner',password:'1'}})).status,200);
