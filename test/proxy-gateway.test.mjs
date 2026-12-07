@@ -8,6 +8,14 @@ test('首次安装网页与代理后台并行启动，数据库建表迁移必�
 });
 async function fixture(t){let now=Date.now();const directory=mkdtempSync(join(tmpdir(),'llhh-proxy-')),store=await openStore({directory,password:'fixture-only',clock:()=>now}),model=createControllerModel(store),nodeId=randomUUID(),snapshot={nodeId,role:'relay',serverName:'测试中转',lines:[{id:'hy2.att',name:'我的出口线路',host:'node.example.com',port:40001,state:'available'},{id:'vmess.direct',name:'我的直出线路',host:'node.example.com',port:40002,state:'available'}]},reportToken='r'.repeat(43);model.addNode({snapshot,target:{mode:'pull'},reportToken,pull:true});const user=model.saveUser({name:'测试用户',enabled:true,quota:1000,grants:snapshot.lines.map(l=>({nodeId,stream:l.id}))});let sequence=0;const report=(counters=[])=>model.report(nodeId,reportToken,{sequence:++sequence,appliedRevision:model.command(nodeId).revision,snapshot,counters,presence:[]});report();const settings=createProxySettings({store,model,origin:'https://proxy.example.com'});t.after(()=>{store.close();rmSync(directory,{recursive:true,force:true});});return{store,model,user,nodeId,snapshot,settings,directory,report,advance:ms=>now+=ms};}
 
+test('首次代理链接可在保存前预览，凭据保持一致且不提前开放入口',async t=>{
+ const f=await fixture(t),preview=await f.settings.preview(f.user.id),again=await f.settings.preview(f.user.id);
+ assert.ok(preview.port>=1025&&preview.port<=65530);assert.deepEqual(again.credentials,preview.credentials);assert.equal(again.port,preview.port);
+ assert.equal(f.settings.resolve(f.user.id),null);assert.deepEqual(f.settings.rows(),[]);assert.equal(f.settings.view(f.user.id).enabled,false);
+ const prepared=await f.settings.prepare(f.user.id,{enabled:true,type:'http',nodeId:f.nodeId,stream:'hy2.att'});assert.equal(prepared.port,preview.port);
+ const saved=f.settings.save(f.user.id,prepared);assert.deepEqual(saved.credentials,preview.credentials);assert.equal(saved.port,preview.port);assert.equal(f.store.db.prepare('SELECT COUNT(*) n FROM cc_proxy_draft').get().n,0);
+});
+
 test('代理只能选择已授权线路，凭据独立加密；草稿无效，HTTP不伪装HTTPS，额度由原线路只记一次',async t=>{
  const f=await fixture(t);const initial=f.settings.view(f.user.id);assert.equal(initial.enabled,false);assert.equal(initial.url,'');assert.equal(initial.httpsAvailable,false);
  await assert.rejects(f.settings.prepare(f.user.id,{enabled:true,type:'https',nodeId:f.nodeId,stream:'hy2.att'}),/证书/);await assert.rejects(f.settings.prepare(f.user.id,{enabled:true,type:'http',nodeId:f.nodeId,stream:'hy2.direct'}),/授权/);

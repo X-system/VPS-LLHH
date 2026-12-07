@@ -44,6 +44,7 @@ export function createControllerService({store,origin,tls,transport=controllerRe
   const reset=/^users\/([a-f0-9-]{36})\/subscription\/reset$/.exec(path);
   if(reset&&method==='POST'){if(input.confirmed!==true)throw new HttpError(409,'重置后旧订阅链接立即失效，请确认');return model.resetSubscription(reset[1]);}
   const access=/^users\/([a-f0-9-]{36})\/subscription-access$/.exec(path);if(access&&method==='PUT')return{subscriptionAccess:model.setSubscriptionAccess(access[1],input)};
+  const proxyPreview=/^users\/([a-f0-9-]{36})\/proxy\/preview$/.exec(path);if(proxyPreview&&proxy&&method==='POST')return proxy.preview(proxyPreview[1]);
   const proxyPath=/^users\/([a-f0-9-]{36})\/proxy$/.exec(path);
   if(proxyPath&&proxy){if(method==='GET')return proxy.view(proxyPath[1]);if(method==='PUT'){const prepared=await proxy.prepare(proxyPath[1],input);return store.transaction(()=>proxy.save(proxyPath[1],prepared));}}
   const user=/^users\/([a-f0-9-]{36})$/.exec(path),subscription=/^users\/([a-f0-9-]{36})\/subscription$/.exec(path);

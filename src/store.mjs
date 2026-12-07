@@ -19,6 +19,7 @@ export async function openStore({ directory, password, clock = Date.now }) {
   const key = readFileSync(keyPath);
   if (key.length !== 32) throw new Error('主密钥格式错误，不能自动覆盖');
   const db = new DatabaseSync(path);
+  db.exec('PRAGMA busy_timeout=5000');
   if(db.prepare('PRAGMA user_version').get().user_version>2){db.close();throw new Error('数据库来自更新的版本，请使用匹配版本；不会降级修改数据');}
   chmodSync(path, 0o600);
   db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
