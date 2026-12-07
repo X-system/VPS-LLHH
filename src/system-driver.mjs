@@ -12,7 +12,7 @@ import{networkInterfaces}from'node:os';
 import{isIP}from'node:net';
 import{publicProbeIPv4}from'./node-health.mjs';
 import{buildRelayConfigs,buildFailClosed,validateRelay}from'./core-config.mjs';
-import{validateNetwork,wgConfig,exitRules,routePlan,wgPublic,ownsRouteRule}from'./network.mjs';
+import{validateNetwork,wgConfig,exitRules,routePlan,wgPublic,ownsRouteRule,tunnelHealth}from'./network.mjs';
 import{streams}from'./access.mjs';
 import{agentRequest}from'./agent-client.mjs';
 import{user as validateUser}from'./validation.mjs';
@@ -234,7 +234,11 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
    const rules=JSON.parse((await call('ip',['-j','rule','show'])).stdout);
    if([11000,11100,11101,11102,11103].some(priority=>!rules.some(rule=>rule.priority===priority&&ownsRouteRule(rule,config.uids))))protectedRoute=false;
   }
-  return{configured:true,up:true,protected:protectedRoute,role:config.role,epoch:runtime.epoch||null,changed:runtime.changed||null,peers};
+  let links=[],routes=[];
+  try{links=JSON.parse((await call('ip',['-j','address','show','dev',config.wireguardInterface])).stdout);}catch(error){if(![1,2].includes(error.code))throw error;}
+  if(config.role==='relay')try{routes=JSON.parse((await call('ip',['-j','route','show','table','51820'])).stdout);}catch(error){if(error.code!==2)throw error;}
+  const health=tunnelHealth(config,links,routes);
+  return{configured:true,up:health.up,protected:protectedRoute&&health.protected,role:config.role,epoch:runtime.epoch||null,changed:runtime.changed||null,peers};
  }
  async function ensureNetworkService(){
   const before=await networkStatus();if(!before.configured)throw new Error('请先配置WG配对');

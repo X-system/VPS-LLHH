@@ -100,3 +100,10 @@ export function ownsRouteRule(rule,uids){
  const uid=uids[Math.floor(offset/2)];
  return rule.uid_start===uid&&rule.uid_end===uid&&(offset%2?rule.action==='unreachable':String(rule.table)==='51820');
 }
+export function tunnelHealth(config,links,routes=[]){
+ const link=Array.isArray(links)?links.find(item=>item.ifname===config.wireguardInterface):null;
+ const up=Array.isArray(link?.flags)&&link.flags.includes('UP');
+ const address=Array.isArray(link?.addr_info)&&link.addr_info.some(item=>item.family==='inet'&&item.local===config.address&&item.prefixlen===24);
+ const route=config.role!=='relay'||Array.isArray(routes)&&routes.some(item=>item.dst==='default'&&item.dev===config.wireguardInterface&&(!item.type||item.type==='unicast')&&!item.gateway&&!item.nexthops&&(!item.prefsrc||item.prefsrc===config.address)&&!item.flags?.includes('linkdown'));
+ return{up,protected:!!(up&&address&&route)};
+}

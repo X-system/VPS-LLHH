@@ -30,19 +30,21 @@ test('出口面板端口变化只同步精确管理放行，不重启隧道且�
 });
 test('WG服务仍active但接口消失时重新执行启动，恢复失败不返回成功，新的停止锁仍优先',{skip:process.platform!=='linux'},async t=>{
  const directory=mkdtempSync(join(tmpdir(),'vps-network-recovery-'));t.after(()=>rmSync(directory,{recursive:true,force:true}));
- writeFileSync(join(directory,'system.json'),JSON.stringify({role:'exit',network:{role:'exit',wireguardInterface:'vps-wg'},networkDesired:false}));
+ writeFileSync(join(directory,'system.json'),JSON.stringify({role:'exit',network:{role:'exit',wireguardInterface:'vps-wg',address:'10.76.0.1'},networkDesired:false}));
  writeFileSync(join(directory,'network-runtime.json'),JSON.stringify({bootId:readFileSync('/proc/sys/kernel/random/boot_id','utf8').trim()}));
  const rules='{"nftables":[]}',digest=nftFingerprint(rules);writeFileSync(join(directory,'forward-integrity.json'),JSON.stringify({'inet.vps_panel_forward':digest,'ip.vps_panel_nat':digest}));
- let exists=false,canRestore=true,stopDuringStart=false;const calls=[];
+ let exists=false,linkUp=true,canRestore=true,stopDuringStart=false;const calls=[];
  const driver=createSystemDriver({directory,runner:async(binary,args)=>{
   calls.push([binary,args]);
   if(binary.endsWith('/wg')){if(!exists)throw Object.assign(new Error('missing interface'),{code:1});return{stdout:'private\tpublic\t51874\t0\n'};}
   if(binary.endsWith('/nft'))return{stdout:rules};
-  if(binary.endsWith('/systemctl')&&['start','restart'].includes(args[0])){exists=canRestore;if(stopDuringStart)tripFuse(directory,'network');}
+  if(binary.endsWith('/ip')&&args[0]==='-j'&&args[1]==='address')return{stdout:JSON.stringify(exists?[{ifname:'vps-wg',flags:linkUp?['UP']:[],addr_info:[{family:'inet',local:'10.76.0.1',prefixlen:24}]}]:[])};
+  if(binary.endsWith('/systemctl')&&['start','restart'].includes(args[0])){exists=canRestore;linkUp=canRestore;if(stopDuringStart)tripFuse(directory,'network');}
   return{stdout:''};
  }});
  assert.equal((await driver.action('network-up')).up,true);assert.equal(calls.filter(([,args])=>args[0]==='restart').length,1);
  await driver.action('network-up');assert.equal(calls.filter(([,args])=>args[0]==='restart').length,1,'健康隧道不应被重复重启');
+ linkUp=false;assert.equal((await driver.action('network-up')).up,true);assert.equal(calls.filter(([,args])=>args[0]==='restart').length,2,'设备仍存在但被关闭时必须重新启动');
  exists=false;canRestore=false;await assert.rejects(driver.action('network-up'),/未恢复/);
  canRestore=true;stopDuringStart=true;await assert.rejects(driver.action('network-up'),/停止/);
 });

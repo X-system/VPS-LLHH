@@ -1,7 +1,10 @@
 import test from'node:test';
 import assert from'node:assert/strict';
-import{wgKeys,wgPublic,wgConfig,exitRules,routePlan,validateNetwork,ownsRouteRule}from'../src/network.mjs';
+import{wgKeys,wgPublic,wgConfig,exitRules,routePlan,validateNetwork,ownsRouteRule,tunnelHealth}from'../src/network.mjs';
 const fixture=()=>({role:'relay',privateKey:wgKeys().privateKey,physicalInterface:'eth0',wireguardInterface:'vps-wg',address:'10.76.0.2',listenPort:51820,uids:[900,902],peers:[{publicKey:wgKeys().publicKey,address:'10.76.0.1',endpointIPv4:'198.51.100.1',endpointPort:51874}]});
+test('隧道状态检查实际接口开关、地址和路由；WireGuard的正常UNKNOWN状态不误报',()=>{
+ const config=fixture(),links=[{ifname:'vps-wg',flags:['UP','LOWER_UP'],operstate:'UNKNOWN',addr_info:[{family:'inet',local:config.address,prefixlen:24}]}],routes=[{dst:'default',dev:'vps-wg',flags:[]}];assert.deepEqual(tunnelHealth(config,links,routes),{up:true,protected:true});assert.deepEqual(tunnelHealth(config,[{...links[0],flags:[]}],routes),{up:false,protected:false});assert.equal(tunnelHealth(config,links,[]).protected,false);assert.equal(tunnelHealth(config,[{...links[0],addr_info:[]}],routes).protected,false);assert.equal(tunnelHealth(config,links,[{...routes[0],dev:'eth0'}]).protected,false);assert.equal(tunnelHealth(config,links,[{...routes[0],flags:['linkdown']}]).protected,false);assert.equal(tunnelHealth({...config,role:'exit'},links,[]).protected,true);
+});
 test('WG配对仅交换公钥；路由只接管两个隧道UID并有失效拒绝规则',()=>{
  const pair=wgKeys();assert.equal(wgPublic(pair.privateKey),pair.publicKey);
  const config=fixture(),text=wgConfig(config);assert.ok(text.includes('AllowedIPs = 0.0.0.0/0'));assert.ok(!text.includes('PostUp'));
