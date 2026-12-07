@@ -1,3 +1,4 @@
+import{userMessage}from'./ui-messages.mjs';
 import{setControlBusy,actionFeedback}from'./ui-feedback.mjs';
 import{waitAccessChange}from'./ui-access-change.mjs';
 import{communicationCard,mountCommunication}from'./ui-communication.mjs';
@@ -38,7 +39,7 @@ export function mountControllerAccess(element,{api,action,dialog,feedback,next=f
    status.className='certificate-progress';status.innerHTML=badge(cert.job?'正在申请':busy?'正在应用证书':valid?'证书有效，自动续期':error?'申请未完成':'尚未申请',busy?'info':valid?'good':'warn')+(valid?`<p>有效期至 ${esc(new Date(cert.notAfter).toLocaleString('zh-CN',{hour12:false}))}</p>`:'')+(next&&!busy&&!error&&network.useDomainCertificate?badge('域名访问已启用','good'):'')+(error?`<p>${esc(error)}</p>`:'');
    button.disabled=busy;setControlBusy(button,busy);save.disabled=busy;use.disabled=!valid||busy||network.useDomainCertificate;if(next)certificate.elements.domain.disabled=busy;
    clearTimeout(timer);timer=null;if(busy&&element.open)timer=setTimeout(()=>{timer=null;void load();},2000);
-  }catch(e){status.textContent=e.message;}
+  }catch(e){status.textContent=userMessage(e.message);}
   finally{loading=false;setControlBusy(save,false);}
  }
  element.addEventListener('toggle',()=>{clearTimeout(timer);timer=null;if(element.open)void load();});

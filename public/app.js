@@ -51,7 +51,7 @@ function login() {
   root.querySelector('form').onsubmit=async event=>{
     event.preventDefault();const form=event.currentTarget;const button=form.querySelector('button');button.disabled=true;
     try { const data=await api('login',{method:'POST',data:{username:form.elements.namedItem('username').value,password:form.elements.namedItem('password').value,remember:form.elements.namedItem('remember').checked}});form.elements.namedItem('password').value='';Object.assign(state,{csrf:data.csrf,meta:data});title();await render(); }
-    catch(error){const note=form.querySelector('.login-error');note.hidden=false;note.textContent=error.message;}finally{button.disabled=false;}
+    catch(error){const note=form.querySelector('.login-error');note.hidden=false;note.textContent=userMessage(error.message);}finally{button.disabled=false;}
   };
   root.querySelector('form').addEventListener('input',()=>{root.querySelector('.login-error').hidden=true;});
 }

@@ -1,3 +1,4 @@
+import{userMessage}from'./ui-messages.mjs';
 import{welcomeActivation}from'./ui-activation.mjs';
 import{esc,icon}from'./ui-kit.mjs';
 import{pairingControls}from'./ui-pairing.mjs';
@@ -34,7 +35,7 @@ export async function renderOnboarding(root,ctx){
  }
 
  const pendingButtons=[...body.querySelectorAll('form button[type=submit],[data-next],[data-finish]')].filter(button=>!button.disabled);pendingButtons.forEach(button=>button.disabled=true);
- const showError=e=>{error.hidden=false;error.textContent=e.message||String(e);};
+ const showError=e=>{error.hidden=false;error.textContent=userMessage(e.message||String(e));};
  let submitting=false;
  const submit=async input=>{
   if(submitting)return;submitting=true;const controls=[...body.querySelectorAll('button')].map(button=>({button,disabled:button.disabled}));controls.forEach(({button})=>button.disabled=true);error.hidden=true;

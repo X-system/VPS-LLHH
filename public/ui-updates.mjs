@@ -1,3 +1,4 @@
+import{userMessage}from'./ui-messages.mjs';
 import{frameDialog}from'./ui-dialog.mjs';
 import{esc}from'./ui-kit.mjs';
 const time=value=>value?new Date(value).toLocaleString('zh-CN',{hour12:false}):'尚未检查';
@@ -17,7 +18,7 @@ export function showUpdatePrompt(ctx,status,{notesOnly=false}={}){
  dialog.oncancel=event=>{if(required)event.preventDefault();else close();};dialog.onclose=()=>{if(required&&!leaving&&ctx.state.csrf&&!root.dataset.updating&&dialog.isConnected)queueMicrotask(()=>dialog.isConnected&&dialog.showModal());else dialog.remove();};
  dialog.querySelector('[data-later]')?.addEventListener('click',close);
  dialog.querySelector('[data-reserve]')?.addEventListener('click',()=>{close();reserveDialog(ctx,status);});
- dialog.querySelector('[data-now]')?.addEventListener('click',async event=>{const button=event.currentTarget,note=dialog.querySelector('[data-update-error]');button.disabled=true;note.hidden=true;try{const accepted=await startUpdate(ctx,{required});if(accepted){leaving=true;close();}}catch(e){note.hidden=false;note.textContent=e.message;}finally{button.disabled=false;}});
+ dialog.querySelector('[data-now]')?.addEventListener('click',async event=>{const button=event.currentTarget,note=dialog.querySelector('[data-update-error]');button.disabled=true;note.hidden=true;try{const accepted=await startUpdate(ctx,{required});if(accepted){leaving=true;close();}}catch(e){note.hidden=false;note.textContent=userMessage(e.message);}finally{button.disabled=false;}});
 }
 export async function checkUpdateGate(ctx){
  if(ctx.state.meta?.generation==='next')return false;
@@ -47,5 +48,5 @@ async function startUpdate(ctx,{required=false}={}){if(!required&&!confirm(ctx.s
 function reserveDialog(ctx,status,onSaved){
  if(status.required){showUpdatePrompt(ctx,status);return;}
  const dialog=document.createElement('dialog');dialog.className='update-dialog';dialog.innerHTML=`<h2>预约更新</h2><p>将更新至 ${esc(status.available?.version||'新版本')}。时间按当前浏览器时区填写，确认前请核对。</p><form><label class="field">更新时间<input type="datetime-local" name="at" required></label><p class="update-form-error" role="alert" hidden></p><div class="settings-actions"><button type="button" data-cancel>取消</button><button class="primary">确认预约</button></div></form>`;frameDialog(dialog);document.body.append(dialog);dialog.showModal();const close=()=>{dialog.close();dialog.remove();};dialog.querySelector('[data-cancel]').onclick=close;dialog.oncancel=close;
- dialog.querySelector('form').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget,button=event.submitter||form.querySelector('button.primary');button.disabled=true;try{const at=new Date(form.elements.at.value).getTime();await ctx.api('updates',{method:'POST',data:{action:'reserve',at,confirmed:true}});onSaved?.({state:'scheduled',at,version:status.available?.version});dialog.querySelector('.panel-dialog-header h2').textContent='预约已保存';dialog.querySelector('.panel-dialog-body').innerHTML='<div class="settings-actions"><button class="primary" data-done>完成</button></div>';dialog.querySelector('[data-done]').onclick=close;}catch(e){const note=dialog.querySelector('[role=alert]');note.hidden=false;note.textContent=e.message;}finally{button.disabled=false;}};
+ dialog.querySelector('form').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget,button=event.submitter||form.querySelector('button.primary');button.disabled=true;try{const at=new Date(form.elements.at.value).getTime();await ctx.api('updates',{method:'POST',data:{action:'reserve',at,confirmed:true}});onSaved?.({state:'scheduled',at,version:status.available?.version});dialog.querySelector('.panel-dialog-header h2').textContent='预约已保存';dialog.querySelector('.panel-dialog-body').innerHTML='<div class="settings-actions"><button class="primary" data-done>完成</button></div>';dialog.querySelector('[data-done]').onclick=close;}catch(e){const note=dialog.querySelector('[role=alert]');note.hidden=false;note.textContent=userMessage(e.message);}finally{button.disabled=false;}};
 }

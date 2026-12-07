@@ -1,3 +1,4 @@
+import{userMessage}from'./ui-messages.mjs';
 import{icon}from'./ui-kit.mjs';
 const pointerSorters=new WeakMap();
 export function installPointerSorting(container,{rowSelector,active=()=>true,busy=()=>false,block=row=>[row],allowed=(source,target)=>source.parentElement===target.parentElement,targetBlock=row=>[row],onStart=()=>{},onEnd=()=>{}}){
@@ -47,7 +48,7 @@ export function installControllerOrder(card,{save,onSaved}){
  function restore(value){for(const id of value.groups)for(const key of value.lines[id]){const row=rows().find(r=>group(r)===id&&r.dataset.lineKey===key);if(row)card.append(row);}}
  start.onclick=()=>{original=snapshot();note.textContent='拖动线路调整组内顺序；拖动“整组”调整服务器顺序';mode(true);};
  cancel.onclick=()=>{restore(original);note.textContent='';mode(false);};
- confirm.onclick=async()=>{if(busy)return;busy=true;confirm.disabled=cancel.disabled=true;try{await save(snapshot());note.textContent='顺序已保存，订阅按此顺序输出';mode(false);await onSaved?.();}catch(error){note.textContent=error.message||'保存失败，请重试';}finally{busy=false;confirm.disabled=cancel.disabled=false;}};
+ confirm.onclick=async()=>{if(busy)return;busy=true;confirm.disabled=cancel.disabled=true;try{await save(snapshot());note.textContent='顺序已保存，订阅按此顺序输出';mode(false);await onSaved?.();}catch(error){note.textContent=userMessage(error.message||'保存失败，请重试');}finally{busy=false;confirm.disabled=cancel.disabled=false;}};
  let whole=false;installPointerSorting(card,{rowSelector:'[data-node-line]',active:()=>editing,busy:()=>busy,block:(row,event)=>{whole=!!event.target.closest('[data-server-sort]');return whole?rows().filter(r=>group(r)===group(row)):[row];},allowed:(source,target)=>whole||group(source)===group(target),targetBlock:row=>whole?rows().filter(r=>group(r)===group(row)):[row]});mode(false);
 }
 export function sortHandle(attribute,label='拖动排序'){return `<span class="inline-order"><button type="button" ${attribute} aria-label="${label}" title="${label}">${icon('grip')}</button></span>`;}
@@ -61,7 +62,7 @@ export function installOrder(container,{rowSelector,keyAttribute,handleAttribute
  function reorder(order){for(const key of order)for(const row of rows())if(row.getAttribute(keyAttribute)===key)row.parentElement.append(row);}
  start.onclick=()=>{original=values();note.textContent='按住线路拖动，完成后保存';mode(true);};
  cancel.onclick=()=>{reorder(original);note.textContent='';mode(false);};
- confirm.onclick=async()=>{if(busy)return;busy=true;confirm.disabled=cancel.disabled=true;try{await save(values(),confirm);note.textContent='顺序已保存';mode(false);}catch(error){note.textContent=error.message||'保存失败，请重试';}finally{busy=false;confirm.disabled=cancel.disabled=false;}};
+ confirm.onclick=async()=>{if(busy)return;busy=true;confirm.disabled=cancel.disabled=true;try{await save(values(),confirm);note.textContent='顺序已保存';mode(false);}catch(error){note.textContent=userMessage(error.message||'保存失败，请重试');}finally{busy=false;confirm.disabled=cancel.disabled=false;}};
  installPointerSorting(container,{rowSelector,active:()=>editing,busy:()=>busy});
  new MutationObserver(()=>{for(const row of rows())row.draggable=false;container.querySelectorAll(`[${handleAttribute}]`).forEach(handle=>handle.hidden=!editing);}).observe(container,{childList:true,subtree:true});mode(false);
 }
