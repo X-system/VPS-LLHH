@@ -92,6 +92,7 @@ test('初始HTML中文编码正确，安全策略下3MB额度进度保持真实�
  await page.route('**/api/controller/overview',async route=>{const response=await route.fetch(),d=await response.json();d.users=d.users.map(x=>({...x,usage:{...x.usage,month:{up:1572864,down:1572864}}}));await route.fulfill({response,json:d});});
  await page.goto(url);await page.locator('[name=username]').fill('admin');await page.locator('[name=password]').fill('fixture-only');await page.getByRole('button',{name:'登录',exact:true}).click();await page.locator('.sidebar [data-page=users]').click();await page.locator('.cc-user-metrics').waitFor();
  async function ratio(selector){const el=page.locator(selector);return el.evaluate(el=>el.querySelector('rect').getBoundingClientRect().width/el.getBoundingClientRect().width);}
+ await page.waitForFunction(()=>document.querySelector('#cc-page')&&!document.querySelector('#cc-page').hasAttribute('data-page-loading'));
  const row=`tr[data-key="${u.id}"]`;assert.ok(Math.abs(await ratio(row+' .usage-track')-3/1024)<.0001);await page.locator(row+' [data-user]').click();await page.locator('.cc-detail-quota').waitFor();assert.ok(Math.abs(await ratio('.cc-detail-quota .usage-track')-3/1024)<.0001);await page.waitForTimeout(5300);assert.ok(Math.abs(await ratio('.cc-detail-quota .usage-track')-3/1024)<.0001);await page.setViewportSize({width:390,height:844});assert.ok(Math.abs(await ratio('.cc-detail-quota .usage-track')-3/1024)<.0001);
 });
 
