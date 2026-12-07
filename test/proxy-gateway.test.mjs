@@ -23,6 +23,7 @@ test('SOCKS入口必须认证，真实转发数据；撤销授权关闭现有连
  await assert.rejects(connectSocks({port:view.port,credentials:{username:'wrong',password:'wrong'}},{host:'example.com',port:80}));assert.equal(dials,0);
  const client=await connectSocks({port:view.port,credentials:view.credentials},{host:'example.com',port:80});const response=once(client,'data');client.resume();client.write('real payload');assert.equal((await response)[0].toString(),'real payload');assert.equal(dials,1);assert.equal(f.model.usage(f.user.id).month.up,0,'入口不得重复写计费账本');
  f.model.saveUser({name:'另一位用户',grants:[{nodeId:f.nodeId,stream:'hy2.att'}]});await worker.tick();const again=once(client,'data');client.write('still connected');assert.equal((await again)[0].toString(),'still connected');assert.equal(dials,1,'其他用户的正常授权版本刷新不得重启当前代理');
+ f.advance(121000);assert.equal(f.model.nodes()[0].online,false);await worker.tick();const offline=once(client,'data');client.write('last confirmed route');assert.equal((await offline)[0].toString(),'last confirmed route');assert.equal(dials,1,'上报中断不应断开已经确认授权的健康数据连接');
  const closed=once(client,'close');f.model.saveUser({grants:[],name:f.user.name,enabled:true,quota:1000,expires:null},f.user.id);await worker.tick();await closed;assert.equal(f.settings.view(f.user.id).status,'blocked');
 });
 
