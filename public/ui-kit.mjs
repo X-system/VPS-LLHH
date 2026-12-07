@@ -21,16 +21,11 @@ export function progress(used,quota){
 export function patchHTML(target,markup){
  const template=document.createElement('template');template.innerHTML=markup;
  const key=node=>node?.nodeType===1?(node.getAttribute('data-key')||node.id||null):null;
- function retainHelp(current,source){
-  if(current.nodeName!=='LABEL'||!current.querySelector('.help-trigger'))return;
+ function retainLabel(current,source){
+  if(current.nodeName!=='LABEL'||!current.querySelector(':scope > .field-label'))return;
   const old=current.querySelector('input[name],select[name],textarea[name]'),fresh=source.querySelector('input[name],select[name],textarea[name]');
   if(!old||!fresh||old.name!==fresh.name||old.type!==fresh.type||['radio','checkbox'].includes(old.type)&&old.value!==fresh.value)return;
-  const heading=current.querySelector(':scope > .field-label');
-  if(heading){
-   let next=source.querySelector(':scope > .field-label');
-   if(!next){next=document.createElement('span');next.className='field-label';for(const child of [...source.childNodes]){if(child===fresh||child.nodeType===1&&child.contains(fresh))break;next.append(child);}source.prepend(next);}
-   const help=heading.querySelector('.help-trigger');if(help&&!next.querySelector('.help-trigger'))next.append(help.cloneNode(true));
-  }else{const help=current.querySelector(':scope > .help-trigger');if(help&&!source.querySelector('.help-trigger'))source.append(help.cloneNode(true));}
+  if(!source.querySelector(':scope > .field-label')){const heading=document.createElement('span');heading.className='field-label';for(const child of [...source.childNodes]){if(child===fresh||child.nodeType===1&&child.contains(fresh))break;heading.append(child);}source.prepend(heading);}
  }
  function patch(parent,fresh){
   let cursor=parent.firstChild;
@@ -44,7 +39,7 @@ export function patchHTML(target,markup){
    if(source.nodeType===3){if(current.nodeValue!==source.nodeValue)current.nodeValue=source.nodeValue;}
    else if(source.nodeType===1){
     if(source.hasAttribute('data-preserve')&&current.hasAttribute('data-preserve')){cursor=current.nextSibling;continue;}
-    retainHelp(current,source);
+    retainLabel(current,source);
     const field=['INPUT','SELECT','TEXTAREA'].includes(source.nodeName);
     for(const attr of [...current.attributes])if(!source.hasAttribute(attr.name)&&!['open','data-help-ready','data-selected','data-mobile-table','data-mobile-label','data-mobile-actions','data-busy','aria-busy'].includes(attr.name)&&!(field&&['value','checked','selected'].includes(attr.name)))current.removeAttribute(attr.name);
     for(const attr of [...source.attributes])if(!(field&&['value','checked','selected'].includes(attr.name))&&!(attr.name==='open'&&current.nodeName==='DETAILS')&&current.getAttribute(attr.name)!==attr.value)current.setAttribute(attr.name,attr.value);
