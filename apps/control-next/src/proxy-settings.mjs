@@ -7,7 +7,7 @@ import{HttpError}from'../../../src/validation.mjs';
 const identifier=value=>typeof value==='string'&&/^[a-f0-9-]{36}$/.test(value);
 
 export const proxyTypes=['socks5','http','https'];
-export function proxySchema(store){store.db.exec(`CREATE TABLE IF NOT EXISTS cc_proxy(user_id TEXT PRIMARY KEY REFERENCES cc_users(id),enabled INTEGER NOT NULL,type TEXT NOT NULL,node_id TEXT,stream TEXT,port INTEGER NOT NULL UNIQUE,credentials TEXT NOT NULL,revision INTEGER NOT NULL,updated INTEGER NOT NULL);CREATE TABLE IF NOT EXISTS cc_proxy_runtime(user_id TEXT PRIMARY KEY,revision INTEGER NOT NULL,state TEXT NOT NULL,message TEXT NOT NULL,at INTEGER NOT NULL);`);if(!store.db.prepare('PRAGMA table_info(cc_proxy)').all().some(c=>c.name==='required_revision'))store.db.exec('ALTER TABLE cc_proxy ADD COLUMN required_revision INTEGER NOT NULL DEFAULT 0');}
+export function proxySchema(store){store.transaction(()=>{store.db.exec(`CREATE TABLE IF NOT EXISTS cc_proxy(user_id TEXT PRIMARY KEY REFERENCES cc_users(id),enabled INTEGER NOT NULL,type TEXT NOT NULL,node_id TEXT,stream TEXT,port INTEGER NOT NULL UNIQUE,credentials TEXT NOT NULL,revision INTEGER NOT NULL,updated INTEGER NOT NULL);CREATE TABLE IF NOT EXISTS cc_proxy_runtime(user_id TEXT PRIMARY KEY,revision INTEGER NOT NULL,state TEXT NOT NULL,message TEXT NOT NULL,at INTEGER NOT NULL);`);if(!store.db.prepare('PRAGMA table_info(cc_proxy)').all().some(c=>c.name==='required_revision'))store.db.exec('ALTER TABLE cc_proxy ADD COLUMN required_revision INTEGER NOT NULL DEFAULT 0');});}
 export function proxyCertificate(material,host,{clock=Date.now,roots=rootCertificates}={}){
  try{
   if(!material?.cert||!material?.key)return{valid:false,message:'请先为总控配置有效的域名证书'};

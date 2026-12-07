@@ -26,7 +26,7 @@ export function checkedSnapshot(value){
 // Controller tables never share node-local user ownership or credentials.
 export function createControllerModel(store){
  const db=store.db,now=store.clock;
- db.exec(`CREATE TABLE IF NOT EXISTS cc_nodes(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,role TEXT NOT NULL,target TEXT NOT NULL,report_hash TEXT NOT NULL,snapshot TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 1,applied INTEGER NOT NULL DEFAULT 0,contact INTEGER,sequence INTEGER NOT NULL DEFAULT 0,report_digest TEXT,created INTEGER NOT NULL);
+ const subscriptionAccess=store.transaction(()=>{db.exec(`CREATE TABLE IF NOT EXISTS cc_nodes(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,role TEXT NOT NULL,target TEXT NOT NULL,report_hash TEXT NOT NULL,snapshot TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 1,applied INTEGER NOT NULL DEFAULT 0,contact INTEGER,sequence INTEGER NOT NULL DEFAULT 0,report_digest TEXT,created INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS cc_users(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,enabled INTEGER NOT NULL,quota INTEGER,expires INTEGER,credentials TEXT NOT NULL,subscription TEXT NOT NULL UNIQUE,deleted INTEGER,created INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS cc_grants(user_id TEXT NOT NULL REFERENCES cc_users(id),node_id TEXT NOT NULL REFERENCES cc_nodes(id),stream TEXT NOT NULL,enabled INTEGER NOT NULL,PRIMARY KEY(user_id,node_id,stream));
  CREATE TABLE IF NOT EXISTS cc_counters(node_id TEXT NOT NULL,user_id TEXT NOT NULL,stream TEXT NOT NULL,epoch TEXT NOT NULL,up INTEGER NOT NULL,down INTEGER NOT NULL,PRIMARY KEY(node_id,user_id,stream,epoch));
@@ -35,7 +35,7 @@ export function createControllerModel(store){
  CREATE TABLE IF NOT EXISTS cc_history(at INTEGER PRIMARY KEY,up REAL NOT NULL,down REAL NOT NULL);
  CREATE TABLE IF NOT EXISTS cc_presence(node_id TEXT NOT NULL,user_id TEXT NOT NULL,at INTEGER NOT NULL,online INTEGER NOT NULL,up REAL NOT NULL,down REAL NOT NULL,last_seen INTEGER,PRIMARY KEY(node_id,user_id));`);
  if(!db.prepare('PRAGMA table_info(cc_nodes)').all().some(x=>x.name==='removed'))db.exec('ALTER TABLE cc_nodes ADD COLUMN removed INTEGER');
- const subscriptionAccess=createSubscriptionAccess(store);
+ return createSubscriptionAccess(store);});
  function node(id){const row=db.prepare('SELECT * FROM cc_nodes WHERE id=?').get(id);if(!row)throw new HttpError(404,'服务器不存在');return row;}
  function authorizeReport(id,bearer){if(!identifier(id)||typeof bearer!=='string')throw new HttpError(401,'服务器上报验证失败');const n=node(id);if(digest(bearer)!==n.report_hash)throw new HttpError(401,'服务器上报验证失败');return n;}
  function account(id){const row=db.prepare('SELECT * FROM cc_users WHERE id=? AND deleted IS NULL').get(id);if(!row)throw new HttpError(404,'用户不存在');return row;}
