@@ -34,6 +34,7 @@ test('撤销失败关闭对应线路；急停优先，过期状态不会记为�
  const f=await fixture(t);await f.reconcile();f.calls.length=0;
  f.store.set('runtime',{maintenance:false,emergencyStop:true});
  f.adapter.kick=async()=>{throw new Error('unreachable');};
+ const prepare=f.store.db.prepare.bind(f.store.db);f.store.db.prepare=sql=>{if(sql.includes('INSERT INTO diagnostic_log'))throw new Error('diagnostic unavailable');return prepare(sql);};
  const result=await f.reconcile();assert.equal(result.results.find(row=>row.stream==='hy2.att').status,'failed-closed');
  assert.ok(f.calls.some(call=>call[0]==='stop'&&call[1]==='hy2.att'));
  assert.notDeepEqual(f.store.get('access-applied')['hy2.att'].users,{});

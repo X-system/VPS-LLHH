@@ -69,7 +69,7 @@ export function createAccessReconciler({store,profiles,adapter,clock=store.clock
           store.set('access-applied',previous);
           results.push({stream,status:'applied',users:selected.length});
         }catch(error){
-          recordDiagnostic(store,{category:'system',code:'agent.failed',operation:'access.'+stream+'.'+phase,errorName:error.name,errorCode:error.code,failureClass:'internal'});
+          try{recordDiagnostic(store,{category:'system',code:'agent.failed',operation:'access.'+stream+'.'+phase,errorName:error.name,errorCode:error.code,failureClass:'internal'});}catch{/* Logging failure must never bypass access revocation. */}
           // A failed revoke must not leave unauthorized streams running.
           let stopped=false;try{await adapter.stop(stream);stopped=true;}catch{}
           results.push({stream,status:stopped?'failed-closed':'stop-unconfirmed'});
