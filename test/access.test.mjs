@@ -17,6 +17,7 @@ async function fixture(t){
  const calls=[],epochs={'hy2.att':'h1','vmess.att':'v1'};
  const adapter={status:async stream=>({active:true,epoch:epochs[stream]}),onlineIds:async()=>ids,kick:async(stream,ids)=>calls.push(['kick',stream,ids]),replaceTcp:async(stream,users)=>{calls.push(['replace',stream,users.map(user=>user.id)]);epochs[stream]+='r';},stop:async stream=>calls.push(['stop',stream])};
  const reconcile=createAccessReconciler({store,profiles:{'hy2.att':{},'vmess.att':{}},adapter});
+ adapter.refreshHy2=async stream=>{calls.push(['refresh',stream]);epochs[stream]+='r';};
  return{store,ids,calls,adapter,reconcile,advance:value=>now+=value};
 }
 test('Hy2禁用/额度/到期撤销单人；TCP硬撤销只重建对应出口，未变更不重复重启',async t=>{
@@ -36,4 +37,14 @@ test('撤销失败关闭对应线路；急停优先，过期状态不会记为�
  const result=await f.reconcile();assert.equal(result.results.find(row=>row.stream==='hy2.att').status,'failed-closed');
  assert.ok(f.calls.some(call=>call[0]==='stop'&&call[1]==='hy2.att'));
  assert.notDeepEqual(f.store.get('access-applied')['hy2.att'].users,{});
+});
+
+test('Hy2离线用户不遗留踢出请求；恢复授权清除旧踢出标记，后续不重复重启',async t=>{
+ const f=await fixture(t);await f.reconcile();f.calls.length=0;
+ f.adapter.onlineIds=async()=>[];
+ f.store.db.prepare('UPDATE users SET enabled=0 WHERE id=?').run(f.ids[0]);await f.reconcile();assert.ok(!f.calls.some(c=>c[0]==='kick'));
+ f.adapter.onlineIds=async()=>[f.ids[0]];await f.reconcile();assert.ok(f.store.get('access-applied')['hy2.att'].revoked.includes(f.ids[0]));
+ f.store.db.prepare('UPDATE users SET enabled=1 WHERE id=?').run(f.ids[0]);f.calls.length=0;await f.reconcile();
+ assert.ok(f.calls.some(c=>c[0]==='refresh'&&c[1]==='hy2.att'));assert.deepEqual(f.store.get('access-applied')['hy2.att'].revoked,[]);assert.ok(!f.calls.some(c=>c[0]==='kick'));
+ f.calls.length=0;await f.reconcile();assert.deepEqual(f.calls,[]);
 });

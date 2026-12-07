@@ -31,12 +31,21 @@ export function createAccessReconciler({store,profiles,adapter,clock=store.clock
           const protocol=stream.split('.')[0];
           const selected=users.filter(user=>permitted(user,stream,clock(),runtime,role));
           const desired=Object.fromEntries(selected.map(user=>[user.id,fingerprint(user,protocol)]));
-          const prior=previous[stream]?.epoch===status.epoch?previous[stream].users:null;
+          let prior=previous[stream]?.epoch===status.epoch?previous[stream].users:null;
+          let revoked=prior?(previous[stream].revoked||[]):[];
           if(protocol==='hy2'){
-            // Unknown startup state: revoke every currently unauthorized ID, including orphans.
-            const known=new Set([...users.map(user=>user.id),...Object.keys(prior||{})]);
-            if(!prior){for(const id of await adapter.onlineIds(stream))known.add(id);}
-            const revoke=[...known].filter(id=>!desired[id]||(prior?.[id]&&prior[id]!==desired[id]));
+            // Hysteria queues /kick until the next traffic event. A stale kick
+            // must not survive reauthorization and disconnect a valid session.
+            if(revoked.some(id=>desired[id])||Object.keys(desired).some(id=>prior?.[id]&&prior[id]!==desired[id])){
+              await adapter.refreshHy2(stream);
+              const after=await adapter.status(stream);
+              if(!after.active&&after.state==='inactive'){results.push({stream,status:'stopped'});continue;}
+              if(!after.active||!after.epoch)throw new Error('Hy2服务尚未恢复');
+              status.epoch=after.epoch;revoked=[];prior=null;
+            }
+            const online=await adapter.onlineIds(stream);
+            const revoke=online.filter(id=>!desired[id]||(prior?.[id]&&prior[id]!==desired[id]));
+            revoked=[...new Set([...revoked,...revoke])];
             if(revoke.length)await(adapter.kick?adapter.kick(stream,revoke):kickHy2(profile,revoke));
           }else{
             // HandlerService removal does not reliably terminate existing TCP streams.
@@ -49,7 +58,7 @@ export function createAccessReconciler({store,profiles,adapter,clock=store.clock
               status.epoch=after.epoch;
             }
           }
-          previous[stream]={epoch:status.epoch,users:desired,at:clock()};
+          previous[stream]={epoch:status.epoch,users:desired,...(protocol==='hy2'?{revoked}:{}),at:clock()};
           store.set('access-applied',previous);
           results.push({stream,status:'applied',users:selected.length});
         }catch{

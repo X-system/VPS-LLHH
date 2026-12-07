@@ -107,6 +107,7 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
     status:async stream=>profiles[stream],
     onlineIds:async stream=>(await collectHy2(config.stats[stream])).filter(item=>item.connections>0).map(item=>item.id),
     kick:(stream,ids)=>kick(config.stats[stream],ids),
+    refreshHy2:async stream=>{profiles[stream]=await retryAgentBusy(()=>request('reload-hy2-access',{stream}));},
     stop:stream=>request('stop',{stream}),
     replaceTcp:async(stream,users)=>{profiles[stream]=await retryAgentBusy(()=>request('replace-tcp',{stream,users}));}
    }});
