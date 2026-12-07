@@ -3,7 +3,7 @@ const DAY=86400000,defaults={mode:'always',until:null,limitEnabled:false,limitMo
 export function checkedSubscriptionAccess(input){
  if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!Object.keys(defaults).includes(k))||!['always','closed','until'].includes(input.mode))throw new HttpError(400,'请选择订阅访问方式');
  const value={...defaults,...input};
- if(value.mode==='until'&&(!Number.isSafeInteger(value.until)||value.until<=0||value.until>8640000000000000))throw new HttpError(400,'请选择有效的订阅开启截止时间');
+ if(value.mode==='until'&&(!Number.isSafeInteger(value.until)||value.until<=0||value.until>253402300799999))throw new HttpError(400,'请选择有效的订阅开启截止时间');
  if(!['days','total'].includes(value.limitMode))throw new HttpError(400,'请选择拉取次数的计算方式');
  if(typeof value.limitEnabled!=='boolean'||!Number.isInteger(value.windowDays)||value.windowDays<1||value.windowDays>365||!Number.isInteger(value.maxPulls)||value.maxPulls<1||value.maxPulls>100000)throw new HttpError(400,'拉取额度须为1–365天内1–100000次');
  return{mode:value.mode,until:value.mode==='until'?value.until:null,limitEnabled:value.limitEnabled,limitMode:value.limitMode,windowDays:value.windowDays,maxPulls:value.maxPulls};

@@ -1,5 +1,22 @@
 {
-  "node": {"version":"24.19.0","url":"https://nodejs.org/dist/v24.19.0/node-v24.19.0-linux-x64.tar.xz","sha256":"14b342e71204f811bde6153be8e04b62aef63c236fef92b55f9c83154b409647"},
-  "xray": {"version":"26.11.9","url":"https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip","sha256":"b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82"},
-  "hysteria": {"version":"2.14.0","url":"https://github.com/apernet/hysteria/releases/download/app/v2.14.0/hysteria-linux-amd64","sha256":"fc25edff9948708cb00a4ff01f3bccde677660aca050133bb1ad46c6860362d2"}
+  "node": {
+    "version": "24.19.0",
+    "url": "https://nodejs.org/dist/v24.19.0/node-v24.19.0-linux-x64.tar.xz",
+    "sha256": "14b342e71204f811bde6153be8e04b62aef63c236fef92b55f9c83154b409647"
+  },
+  "xray": {
+    "version": "26.11.9",
+    "url": "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip",
+    "sha256": "b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82"
+  },
+  "hysteria": {
+    "version": "2.14.0",
+    "url": "https://github.com/apernet/hysteria/releases/download/app/v2.14.0/hysteria-linux-amd64",
+    "sha256": "fc25edff9948708cb00a4ff01f3bccde677660aca050133bb1ad46c6860362d2"
+  },
+  "mtproto": {
+    "version": "bd5b03cd998eee5e916c5fcea8519d6d2c331d4d",
+    "url": "https://raw.githubusercontent.com/alexbers/mtprotoproxy/bd5b03cd998eee5e916c5fcea8519d6d2c331d4d/mtprotoproxy.py",
+    "sha256": "9ad37e6f86430eb973327d64605d6739890b4a4e2891fa72bc2f2ffb35d62e2d"
+  }
 }

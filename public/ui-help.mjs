@@ -1,5 +1,4 @@
 import{frameDialog}from'./ui-dialog.mjs';
-import{showOverlay,hideOverlay}from'./ui-feedback.mjs';
 import{esc,icon,tone}from'./ui-kit.mjs';
 export const guides={
  tcpAcceleration:{title:'TCP加速模式',summary:'只调整这台服务器的新建TCP连接，不改变Hy2的拥塞控制。',steps:[['关闭','使用CUBIC常规算法。'],['BBR','使用系统内置BBR。'],['BBRX（实验性功能）','使用定制算法。首次开启会自动安装依赖并编译，未验证比BBR更快；不更换内核、不重启VPS。']]},
@@ -342,10 +341,10 @@ function fieldInfo(key){
  if(/^window-|Seconds$/.test(key))return['连续达到阈值后的等待时间。','时间单位以输入框旁标注为准。','bark'];
  return null;
 }
-export function helpButton(key,label='填写说明'){return `<button type="button" class="help-trigger" data-help="${esc(key)}" aria-label="${esc(label)}">?</button>`;}
+export function helpButton(){return'';}
 function guideBody(topic,override){const guide=override||guides[topic]||guides.start;return `<p class="guide-summary">${esc(guide.summary)}</p><ol class="guide-steps">${guide.steps.map(([title,body],i)=>`<li><span class="step-number">${i+1}</span><div><h3>${esc(title)}</h3><p>${esc(body)}</p></div></li>`).join('')}</ol>`;}
 export function helpPage(page,ctx){
- page.innerHTML=`<div class="section-intro"><div><h2>使用指南</h2><p>先看一遍流程，遇到不懂的设置，点击旁边的问号。</p></div><div data-refresh-slot data-preserve></div></div><div class="guide-grid">${Object.entries(guides).map(([key,g])=>`<button class="guide-card" data-guide="${key}">${icon(key==='users'?'users':key==='traffic'?'traffic':key==='network'?'network':key==='security'?'shield':'help')}<strong>${esc(g.title)}</strong><span>${esc(g.summary)}</span><em>查看步骤 ${icon('arrow')}</em></button>`).join('')}</div>`;
+ page.innerHTML=`<div class="section-intro"><div><h2>使用指南</h2><p>按步骤了解面板的使用方法。</p></div><div data-refresh-slot data-preserve></div></div><div class="guide-grid">${Object.entries(guides).map(([key,g])=>`<button class="guide-card" data-guide="${key}">${icon(key==='users'?'users':key==='traffic'?'traffic':key==='network'?'network':key==='security'?'shield':'help')}<strong>${esc(g.title)}</strong><span>${esc(g.summary)}</span><em>查看步骤 ${icon('arrow')}</em></button>`).join('')}</div>`;
  page.onclick=event=>{const target=event.target.closest('[data-guide]');if(target)openGuide(target.dataset.guide,ctx);};
 }
 export function openGuide(topic,ctx){
@@ -377,12 +376,13 @@ function helpKey(field){
 }
 export function enhanceForms(scope){
  for(const field of scope.querySelectorAll('input[name],select[name],textarea[name]')){
+  if(['date','datetime-local'].includes(field.type)){field.max=field.type==='date'?'9999-12-31':'9999-12-31T23:59';field.min=field.type==='date'?'0001-01-01':'0001-01-01T00:00';}
   if(field.dataset.helpReady||['hidden'].includes(field.type))continue;
   const key=helpKey(field),info=key&&fieldInfo(key);if(!info)continue;
   field.dataset.helpReady='1';if(!field.id)field.id='field-'+Math.random().toString(36).slice(2,11);
   const label=field.closest('label')||field.closest('.field')?.querySelector('label');
-  if(label&&!label.querySelector('.help-trigger')){if(!field.closest('label'))label.htmlFor=field.id;let heading=label.classList.contains('protocol-choice')?label.querySelector('strong')||label:label;if(label.classList.contains('field')){heading=label.querySelector('.field-label');if(!heading){heading=document.createElement('span');heading.className='field-label';for(const child of [...label.childNodes]){if(child===field||child.nodeType===1&&child.contains(field))break;heading.append(child);}label.prepend(heading);}}heading.insertAdjacentHTML('beforeend',helpButton(key,'填写说明：'+heading.textContent.trim()));}
-  else if(!label&&field.closest('td')){field.setAttribute('aria-label',info[0]);field.insertAdjacentHTML('afterend',helpButton(key));}
+  if(label&&!field.closest('label'))label.htmlFor=field.id;
+  if(label?.classList.contains('field')&&!label.querySelector('.field-label')){const heading=document.createElement('span');heading.className='field-label';for(const child of [...label.childNodes]){if(child===field||child.nodeType===1&&child.contains(field))break;heading.append(child);}label.prepend(heading);}
   if(!field.placeholder&&field.type!=='checkbox'&&!field.readOnly&&!['number','file','datetime-local'].includes(field.type))field.placeholder=info[1];
  }
  for(const node of scope.querySelectorAll('.badge,.status-note')){
@@ -390,13 +390,7 @@ export function enhanceForms(scope){
  }
 }
 export function installHelp(ctx){
- let bubble;
- const hide=()=>{hideOverlay(bubble);bubble?.remove();bubble=null;};
- const show=target=>{const info=fieldInfo(target.dataset.help);if(!info)return;hide();bubble=document.createElement('div');bubble.className='help-popover';bubble.role='tooltip';bubble.innerHTML=`<strong>${esc(info[0])}</strong><p>${esc(info[1])}</p>`;showOverlay(bubble,{owner:target});const box=target.getBoundingClientRect(),size=bubble.getBoundingClientRect(),gap=8,pad=12;const left=Math.max(pad,Math.min(box.left-16,innerWidth-size.width-pad)),below=box.bottom+gap,above=box.top-size.height-gap;const top=below+size.height<=innerHeight-pad?below:above>=pad?above:Math.max(pad,Math.min(below,innerHeight-size.height-pad));bubble.style.left=left+'px';bubble.style.top=top+'px';};
- document.addEventListener('mouseover',event=>{const t=event.target.closest?.('[data-help]');if(t)show(t);else if(!event.target.closest?.('.help-popover'))hide();});
- document.addEventListener('focusin',event=>{const t=event.target.closest?.('[data-help]');if(t)show(t);else hide();});
- document.addEventListener('click',event=>{const t=event.target.closest?.('[data-help],[data-guide-open]');if(!t)return;event.preventDefault();event.stopPropagation();hide();openGuide(t.dataset.guideOpen||fieldInfo(t.dataset.help)?.[2]||'start',ctx);});
- window.addEventListener('scroll',hide,true);window.addEventListener('resize',hide);document.addEventListener('close',hide,true);document.addEventListener('cancel',hide,true);
+ document.addEventListener('input',event=>{const field=event.target;if(!field.matches?.('input[type=date],input[type=datetime-local]'))return;const match=/^\+?(\d{5,})-/.exec(field.value);if(match)field.value=match[1].slice(0,4)+'-'+field.value.slice(match[0].length);});
  document.addEventListener('invalid',event=>{let parent=event.target.parentElement;while(parent){if(parent.tagName==='DETAILS')parent.open=true;if(parent.classList.contains('tab-panel')&&parent.hidden)parent.closest('.module-tabs')?.querySelector(`[data-config-tab="${parent.dataset.configSlot}"]`)?.click();parent=parent.parentElement;}},true);
  new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node.nodeType===1&&!node.closest('.help-popover')){if(node.matches('form,dialog,.field,.card,section,fieldset'))enhanceForms(node);}}).observe(document.body,{subtree:true,childList:true});
 }

@@ -31,6 +31,7 @@ export function user(input) {
   }
   if (input.enabled !== undefined && typeof input.enabled !== 'boolean') throw new HttpError(400, '启用状态不正确');
   for (const value of [input.quota,input.expires]) if (value !== undefined && value !== null && (!Number.isSafeInteger(value) || value < 0)) throw new HttpError(400, '额度或到期时间不正确');
+  if(input.expires!==undefined&&input.expires!==null&&input.expires>253402300799999)throw new HttpError(400,'年份最多输入4位');
   const lines=input.lines===undefined?undefined:checkLines(input.lines);
   if(lines?.some(id=>!protocols.includes(id.split('.')[0])||!exits.includes(id.split('.')[1])))throw new HttpError(400,'线路必须属于该用户允许的协议和出口');
   return { name, enabled: input.enabled ?? true, protocols, exits, quota: input.quota ?? null, expires: input.expires ?? null,...(lines===undefined?{}:{lines}) };

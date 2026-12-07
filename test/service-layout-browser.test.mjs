@@ -22,8 +22,7 @@ test('中转和出口：字段不遮挡、单选项不拆字、加速提示正�
    for(const width of[1440,390]){
     await page.setViewportSize({width,height:1000});await page.locator('#tcp-acceleration').scrollIntoViewIfNeeded();
     const measurements=await page.locator('#tcp-acceleration .check-row').evaluateAll(nodes=>nodes.map(n=>{const s=n.querySelector('span'),r=s.getBoundingClientRect();return{height:r.height,line:parseFloat(getComputedStyle(s).lineHeight),input:n.querySelector('input').getBoundingClientRect().width};}));assert.ok(measurements.every(n=>n.height<n.line*1.5&&n.input<=24),JSON.stringify(measurements));
-    if(width>650){await page.locator('[data-help=tcpMode-bbrx]').hover();await page.locator('.help-popover').filter({hasText:'自研BBRX算法'}).waitFor();assert.ok(!(await page.locator('.help-popover').innerText()).includes('保留旧用户凭证'));
-     const position=await page.evaluate(()=>{const owner=document.querySelector('[data-help=tcpMode-bbrx]').getBoundingClientRect(),tip=document.querySelector('.help-popover').getBoundingClientRect();return{gap:Math.min(Math.abs(tip.top-owner.bottom),Math.abs(owner.top-tip.bottom)),overlap:tip.left<=owner.right&&tip.right>=owner.left,inside:tip.left>=0&&tip.right<=innerWidth&&tip.top>=0&&tip.bottom<=innerHeight};});assert.ok(position.gap<=9&&position.overlap&&position.inside,JSON.stringify(position));await page.mouse.move(1,1);}
+    assert.equal(await page.locator('[data-help],.help-trigger,.help-popover').count(),0);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await page.screenshot({animations:'disabled',path:'test-results/'+role+'-tcp-'+width+'.png'});
    }
    await page.setViewportSize({width:1440,height:1000});await page.locator('[data-setting="Bark手机提醒"] > summary').click();

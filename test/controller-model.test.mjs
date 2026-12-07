@@ -6,6 +6,8 @@ const snapshot=id=>({nodeId:id,role:'relay',serverName:id,lines:[{id:'hy2.direct
 function add(m,id='node-a'){return m.addNode({snapshot:snapshot(id),target,reportToken});}
 function report(m,u,{id='node-a',seq=1,up=100,down=200,epoch='core-1',online=true}={}){return m.report(id,reportToken,{sequence:seq,appliedRevision:m.command(id).revision,snapshot:snapshot(id),counters:[{userId:u.id,stream:'hy2.direct',epoch,up,down}],presence:[{userId:u.id,online,up:10,down:20}]});}
 
+test('用户到期时间只允许四位年份，长期有效与正常日期均可保存',async t=>{const{model}=await fixture(t);assert.throws(()=>model.saveUser({name:'六位年份',expires:new Date('+202711-11-11T00:00:00Z').getTime(),grants:[]}),/年份最多输入4位/);assert.equal(model.saveUser({name:'长期有效',expires:null,grants:[]}).expires,null);assert.ok(model.saveUser({name:'有到期时间',expires:Date.parse('2027-01-01T00:00:00Z'),grants:[]}).expires>0);});
+
 test('停线撤销授权后，编辑、额度变化和删除仍递增历史关联节点版本，避免上报永久卡住',async t=>{
  const{model:m}=await fixture(t);add(m);const u=m.saveUser({name:'停线用户',quota:1000,grants:[{nodeId:'node-a',stream:'hy2.direct'}]});
  const stopped=snapshot('node-a');stopped.lines[0].state='stopped';m.report('node-a',reportToken,{sequence:1,appliedRevision:m.command('node-a').revision,snapshot:stopped,counters:[],presence:[]});assert.equal(m.users()[0].grants.length,0);

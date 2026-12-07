@@ -9,18 +9,7 @@ test('连接动画居中，慢请求可见且防重复，失败恢复操作并�
  await page.getByRole('button',{name:'用户管理',exact:true}).click();await page.getByRole('button',{name:'＋ 添加用户',exact:true}).click();await page.locator('dialog input[name=name]').fill('清晰文字验收');await page.locator('dialog').getByRole('button',{name:'保存',exact:true}).click();await page.locator('.users-table tbody tr').waitFor();
 
  await page.locator('[data-edit]').first().click();
- for(const fallback of [false,true]){
-  if(fallback)await page.evaluate(()=>{window.savedShowPopover=HTMLElement.prototype.showPopover;HTMLElement.prototype.showPopover=undefined;});
-  await page.locator('dialog[open] [data-help]').first().hover();await page.locator('.help-popover').waitFor();
-  assert.equal(await page.locator('.help-popover').evaluate(n=>!!n.closest('dialog[open]')),true);
-  assert.equal(await page.locator('.help-popover').evaluate(n=>{const a=document.querySelector('dialog[open] [data-help]').getBoundingClientRect(),b=n.getBoundingClientRect();return Math.min(Math.abs(b.top-a.bottom),Math.abs(a.top-b.bottom))<=9&&b.left<=a.right&&b.right>=a.left;}),true);
-  if(!fallback)assert.equal(await page.locator('.help-popover').evaluate(n=>n.matches(':popover-open')),true);
-  assert.equal(await page.locator('.help-popover').evaluate(n=>{const b=n.getBoundingClientRect();n.style.pointerEvents='auto';const hit=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);n.style.pointerEvents='none';return n.contains(hit)&&b.x>=0&&b.right<=innerWidth&&b.y>=0&&b.bottom<=innerHeight;}),true);
-  if(!fallback)await page.screenshot({path:'test-results/dialog-tooltip.png'});
-  await page.locator('dialog[open] input[name=name]').hover();await page.locator('dialog[open] input[name=name]').focus();await page.locator('.help-popover').waitFor({state:'detached'});
-  if(fallback)await page.evaluate(()=>{HTMLElement.prototype.showPopover=window.savedShowPopover;});
- }
- await page.locator('dialog[open] [data-help]').first().click();await page.locator('.guide-dialog').waitFor();assert.equal(await page.locator('dialog[open]').count(),2);await page.getByRole('button',{name:'返回继续填写',exact:true}).click();assert.equal(await page.locator('dialog[open]').count(),1);assert.equal(await page.locator('dialog[open] input[name=name]').inputValue(),'清晰文字验收');
+ assert.equal(await page.locator('[data-help],.help-trigger,.help-popover').count(),0);await page.keyboard.press('Escape');await page.getByRole('button',{name:'上手指南',exact:true}).click();await page.locator('.guide-dialog').waitFor();await page.getByRole('button',{name:'我知道了',exact:true}).click();await page.locator('[data-edit]').first().click();assert.equal(await page.locator('dialog[open] input[name=name]').inputValue(),'清晰文字验收');
  await page.route('**/api/users/*',async route=>{if(route.request().method()!=='PATCH')return route.continue();await new Promise(r=>setTimeout(r,700));await route.fulfill({status:400,contentType:'application/json',body:JSON.stringify({error:'模拟用户保存失败'})});});
  await page.locator('dialog[open]').getByRole('button',{name:'保存',exact:true}).click();await page.locator('button[data-busy]').waitFor();assert.equal(await page.locator('dialog button[data-busy]').evaluate(n=>!!n.closest('.actions')),true);
  await page.locator('dialog .action-feedback[data-kind=error]', {hasText:'模拟用户保存失败'}).waitFor();assert.equal(await page.locator('dialog .action-feedback[data-kind=error]',{hasText:'模拟用户保存失败'}).evaluate(n=>getComputedStyle(n).position==='fixed'&&!!n.closest('dialog')),true);

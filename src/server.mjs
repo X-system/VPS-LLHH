@@ -1,3 +1,4 @@
+import{subscriptionResponse}from'./subscription-response.mjs';
 import{recordDiagnostic,diagnosticEntries}from'./diagnostic-log.mjs';
 import{randomUUID as diagnosticId}from'node:crypto';
 import{sendStaticAsset}from'./static-assets.mjs';
@@ -217,7 +218,7 @@ export async function createApp(options = {}) {
         if(options.origin&&!requestOrigin(req))return res.destroy();
         const result=controller?controller.model.resolveSubscription(subscriptionMatch[1],{consume:true,allow:()=>subscriptionLimiter.allow(req.socket.remoteAddress)}):controllerManaged(store)?null:subscription(store,subscriptionMatch[1]);if(!result)return res.destroy();
         if(result.rateLimited||!controller&&!subscriptionLimiter.allow(req.socket.remoteAddress))return json(res,429,{error:'请求过于频繁'});
-        res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','subscription-userinfo':result.userinfo,'profile-title':'base64:'+Buffer.from(result.title).toString('base64'),'Content-Disposition':'inline','Cache-Control':'no-store'});return res.end(result.body);
+        const presentation=subscriptionResponse(result,req.headers['user-agent']);res.writeHead(200,presentation.headers);return res.end(presentation.body);
       }
       // Deliberately do not normalize or redirect malformed/escaped paths.
       if (!pathname.startsWith(prefix) || /%|\\|\/\//.test(pathname) || pathname.split('/').some(part => part === '.' || part === '..')) return res.destroy();

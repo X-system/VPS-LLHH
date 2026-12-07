@@ -26,6 +26,6 @@ test('服务器卡片真实交互：重命名、暂停确认、后台回执、�
  }
  const gap=await page.locator('.cc-line-status').evaluate(e=>{const a=e.querySelector('.badge').getBoundingClientRect(),b=e.querySelector('button').getBoundingClientRect();return b.left-a.right;});assert.ok(gap>=12);
  await page.locator('.sidebar [data-page=users]').click();await page.locator('[data-sub]').click();const qr=page.locator('dialog .cc-subscription-qr img');await qr.waitFor();assert.equal(await qr.getAttribute('alt'),'订阅二维码');assert.ok((await qr.getAttribute('src')).startsWith('data:image/png;base64,'));assert.equal(await page.locator('dialog .cc-subscription-qr small').count(),0);
- const link=await page.locator('dialog input[readonly]').inputValue(),response=await page.request.get(link);assert.equal(response.status(),200);assert.equal(response.headers()['content-disposition'],'inline');assert.match(response.headers()['content-type'],/^text\/plain/);assert.ok(response.headers()['subscription-userinfo']);assert.deepEqual(errors,[]);
+ const link=await page.locator('dialog input[readonly]').inputValue(),response=await page.request.get(link);assert.equal(response.status(),200);assert.match(response.headers()['content-disposition'],/^inline; filename=/);assert.match(response.headers()['content-type'],/^text\/plain/);assert.ok(response.headers()['subscription-userinfo']);assert.deepEqual(errors,[]);
 
 });

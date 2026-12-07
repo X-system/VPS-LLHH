@@ -1,3 +1,4 @@
+import{subscriptionAddress}from'../../../src/subscriptions.mjs';
 import{createControllerBackup}from'./backup.mjs';
 import QRCode from'qrcode';
 import{createProxySettings}from'../../control-next/src/proxy-settings.mjs';
@@ -44,19 +45,20 @@ export function createControllerService({store,origin,tls,transport=controllerRe
   const reset=/^users\/([a-f0-9-]{36})\/subscription\/reset$/.exec(path);
   if(reset&&method==='POST'){if(input.confirmed!==true)throw new HttpError(409,'重置后旧订阅链接立即失效，请确认');return model.resetSubscription(reset[1]);}
   const access=/^users\/([a-f0-9-]{36})\/subscription-access$/.exec(path);if(access&&method==='PUT')return{subscriptionAccess:model.setSubscriptionAccess(access[1],input)};
+  const proxyPort=/^users\/([a-f0-9-]{36})\/proxy\/port$/.exec(path);if(proxyPort&&proxy&&method==='POST')return proxy.changePort(proxyPort[1]);
   const proxyPreview=/^users\/([a-f0-9-]{36})\/proxy\/preview$/.exec(path);if(proxyPreview&&proxy&&method==='POST')return proxy.preview(proxyPreview[1]);
   const proxyPath=/^users\/([a-f0-9-]{36})\/proxy$/.exec(path);
-  if(proxyPath&&proxy){if(method==='GET')return proxy.view(proxyPath[1]);if(method==='PUT'){const prepared=await proxy.prepare(proxyPath[1],input);return store.transaction(()=>proxy.save(proxyPath[1],prepared));}}
+  if(proxyPath&&proxy){if(method==='GET')return proxy.view(proxyPath[1]);if(method==='PUT'){const prepared=await proxy.prepare(proxyPath[1],input);return store.transaction(()=>proxy.beginApply(proxyPath[1],prepared));}}
   const user=/^users\/([a-f0-9-]{36})$/.exec(path),subscription=/^users\/([a-f0-9-]{36})\/subscription$/.exec(path);
   if(user&&method==='PUT'){
    const{proxy:proxyInput,...basic}=input;
    if(proxyInput!==undefined&&!proxy)throw new HttpError(400,'当前面板不支持用户代理');
    const prepared=proxyInput===undefined?null:await proxy.prepare(user[1],proxyInput,{grants:basic.grants});
    const wasEligible=proxy?.resolve(user[1]);
-   return store.transaction(()=>{const saved=model.saveUser(basic,user[1]);if(proxy&&!wasEligible)proxy.touch(user[1]);return{user:saved,...(prepared?{proxy:proxy.save(user[1],prepared)}:{})};});
+   return store.transaction(()=>{const saved=model.saveUser(basic,user[1]);if(proxy&&!wasEligible)proxy.touch(user[1]);return{user:saved,...(prepared?{proxy:proxy.beginApply(user[1],prepared)}:{})};});
   }
   if(user&&method==='DELETE'){if(input.confirmed!==true)throw new HttpError(409,'删除后订阅立即失效，请确认');const result=model.deleteUser(user[1]);observeIncident(store,'controller-quota:'+user[1],{failed:false,recoveryType:'monitor.closed',recoveryBody:'用户已删除，已结束该用户的流量额度监控。'});return result;}
-  if(subscription&&method==='GET'){const sub=model.subscription(subscription[1]),url=new URL('/sub/'+sub.token,requestOrigin).href;return{url,qr:await QRCode.toDataURL(url,{width:280,margin:4,errorCorrectionLevel:'M'}),subscriptionAccess:model.users().find(u=>u.id===subscription[1]).subscriptionAccess};}
+  if(subscription&&method==='GET'){const sub=model.subscription(subscription[1]),url=subscriptionAddress(requestOrigin,sub.token,store.get('cc-settings')?.subscriptionTitle||store.get('settings').serverName);return{url,qr:await QRCode.toDataURL(url,{width:280,margin:4,errorCorrectionLevel:'M'}),subscriptionAccess:model.users().find(u=>u.id===subscription[1]).subscriptionAccess};}
   if(path==='settings'&&method==='GET')return{subscriptionTitle:store.get('cc-settings')?.subscriptionTitle||store.get('settings').serverName};
   if(path==='settings'&&method==='PUT'){const subscriptionTitle=text(input.subscriptionTitle,'订阅名称',{max:64});store.set('cc-settings',{subscriptionTitle});store.audit('修改总控订阅名称');return{subscriptionTitle};}
   throw new HttpError(404,'该总控功能不存在');
