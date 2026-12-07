@@ -19,6 +19,13 @@ test('停止锁跨管理器重建持久保存，旧启动票据不能解除新�
  assert.throws(()=>tripFuse(path,'../other'));
 });
 
+test('Hy2权限刷新不解除已有手动停止锁，也不启动已停止的线路',async t=>{
+ const path=directory(t),calls=[];writeFileSync(join(path,'system.json'),JSON.stringify({desired:{'hy2.direct':true}}));tripFuse(path,'hy2.direct');
+ const driver=createSystemDriver({directory:path,runner:async(binary,args)=>{calls.push(args);return{stdout:inactive};}});
+ assert.equal((await driver.action('reload-hy2-access',{stream:'hy2.direct'})).skipped,true);
+ assert.ok(readFuse(path,'hy2.direct'));assert.ok(!calls.some(args=>['start','restart'].includes(args[0])));
+});
+
 test('启动在防火墙操作期间收到手动停止，不再执行核心启动；重建后自修复仍跳过',async t=>{
  const path=directory(t),entered=deferred(),resume=deferred(),calls=[];let paused=false;
  writeFileSync(join(path,'system.json'),JSON.stringify({relay:{ports:{vmess:{direct:18002}}},autoRepair:true,desired:{'vmess.direct':true}}));

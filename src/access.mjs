@@ -43,7 +43,9 @@ export function createAccessReconciler({store,profiles,adapter,clock=store.clock
               if(!after.active||!after.epoch)throw new Error('Hy2服务尚未恢复');
               status.epoch=after.epoch;revoked=[];prior=null;
             }
-            const online=await adapter.onlineIds(stream);
+            const known=new Set([...users.map(user=>user.id),...Object.keys(prior||{}),...revoked]);
+            const needsCheck=!prior||[...known].some(id=>!desired[id]||(prior[id]&&prior[id]!==desired[id]));
+            const online=needsCheck?await adapter.onlineIds(stream):[];
             const revoke=online.filter(id=>!desired[id]||(prior?.[id]&&prior[id]!==desired[id]));
             revoked=[...new Set([...revoked,...revoke])];
             if(revoke.length)await(adapter.kick?adapter.kick(stream,revoke):kickHy2(profile,revoke));
