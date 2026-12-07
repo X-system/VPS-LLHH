@@ -1,4 +1,5 @@
 import{controllerAuthorizationValid}from'./controller-mode.mjs';
+import{recordDiagnostic}from'./diagnostic-log.mjs';
 import { createHash } from 'node:crypto';
 import { kickHy2 } from './collectors.mjs';
 import{allowsLine,lineIds,linePermissions}from'./line-permissions.mjs';
@@ -24,6 +25,7 @@ export function createAccessReconciler({store,profiles,adapter,clock=store.clock
       const previous=store.get('access-applied')||{},results=[];
       for(const stream of streams){
         const profile=profiles[stream];if(!profile)continue;
+        let phase='status';
         try{
           const status=await adapter.status(stream);
           if(!status.active){results.push({stream,status:'stopped'});continue;}
@@ -34,26 +36,29 @@ export function createAccessReconciler({store,profiles,adapter,clock=store.clock
           let prior=previous[stream]?.epoch===status.epoch?previous[stream].users:null;
           let revoked=prior?(previous[stream].revoked||[]):[];
           if(protocol==='hy2'){
+            let refreshed=false;
             // Hysteria queues /kick until the next traffic event. A stale kick
             // must not survive reauthorization and disconnect a valid session.
             if(revoked.some(id=>desired[id])||Object.keys(desired).some(id=>prior?.[id]&&prior[id]!==desired[id])){
-              await adapter.refreshHy2(stream);
+              phase='refresh';await adapter.refreshHy2(stream);
               const after=await adapter.status(stream);
               if(!after.active&&after.state==='inactive'){results.push({stream,status:'stopped'});continue;}
               if(!after.active||!after.epoch)throw new Error('Hy2服务尚未恢复');
-              status.epoch=after.epoch;revoked=[];prior=null;
+              status.epoch=after.epoch;revoked=[];prior=null;refreshed=true;
             }
             const known=new Set([...users.map(user=>user.id),...Object.keys(prior||{}),...revoked]);
             const needsCheck=!prior||[...known].some(id=>!desired[id]||(prior[id]&&prior[id]!==desired[id]));
-            const online=needsCheck?await adapter.onlineIds(stream):[];
+            // A fresh process has no old sessions; its stats listener may not
+            // be ready yet. Do not mistake that startup window for revoke failure.
+            phase='online';const online=needsCheck&&!refreshed?await adapter.onlineIds(stream):[];
             const revoke=online.filter(id=>!desired[id]||(prior?.[id]&&prior[id]!==desired[id]));
             revoked=[...new Set([...revoked,...revoke])];
-            if(revoke.length)await(adapter.kick?adapter.kick(stream,revoke):kickHy2(profile,revoke));
+            if(revoke.length){phase='kick';await(adapter.kick?adapter.kick(stream,revoke):kickHy2(profile,revoke));}
           }else{
             // HandlerService removal does not reliably terminate existing TCP streams.
             // Rebuild only this TCP/exit instance for a hard revocation. Never claim per-user kick.
             if(!prior||JSON.stringify(Object.entries(prior).sort())!==JSON.stringify(Object.entries(desired).sort())){
-              await adapter.replaceTcp(stream,selected);
+              phase='replace';await adapter.replaceTcp(stream,selected);
               const after=await adapter.status(stream);
               if(!after.active&&after.state==='inactive'){results.push({stream,status:'stopped'});continue;}
               if(!after.active||!after.epoch)throw new Error('TCP服务尚未恢复');
@@ -63,7 +68,8 @@ export function createAccessReconciler({store,profiles,adapter,clock=store.clock
           previous[stream]={epoch:status.epoch,users:desired,...(protocol==='hy2'?{revoked}:{}),at:clock()};
           store.set('access-applied',previous);
           results.push({stream,status:'applied',users:selected.length});
-        }catch{
+        }catch(error){
+          recordDiagnostic(store,{category:'system',code:'agent.failed',operation:'access.'+stream+'.'+phase,errorName:error.name,errorCode:error.code,failureClass:'internal'});
           // A failed revoke must not leave unauthorized streams running.
           let stopped=false;try{await adapter.stop(stream);stopped=true;}catch{}
           results.push({stream,status:stopped?'failed-closed':'stop-unconfirmed'});

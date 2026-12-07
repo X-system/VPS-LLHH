@@ -44,7 +44,7 @@ test('Hy2离线用户不遗留踢出请求；恢复授权清除旧踢出标记�
  f.adapter.onlineIds=async()=>[];
  f.store.db.prepare('UPDATE users SET enabled=0 WHERE id=?').run(f.ids[0]);await f.reconcile();assert.ok(!f.calls.some(c=>c[0]==='kick'));
  f.adapter.onlineIds=async()=>[f.ids[0]];await f.reconcile();assert.ok(f.store.get('access-applied')['hy2.att'].revoked.includes(f.ids[0]));
- f.store.db.prepare('UPDATE users SET enabled=1 WHERE id=?').run(f.ids[0]);f.calls.length=0;await f.reconcile();
+ f.store.db.prepare('UPDATE users SET enabled=1 WHERE id=?').run(f.ids[0]);f.calls.length=0;f.adapter.onlineIds=async()=>{throw new Error('fresh stats listener not ready');};await f.reconcile();
  assert.ok(f.calls.some(c=>c[0]==='refresh'&&c[1]==='hy2.att'));assert.deepEqual(f.store.get('access-applied')['hy2.att'].revoked,[]);assert.ok(!f.calls.some(c=>c[0]==='kick'));
  f.calls.length=0;await f.reconcile();assert.deepEqual(f.calls,[]);
 });
