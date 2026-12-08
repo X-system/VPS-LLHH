@@ -33,3 +33,11 @@ test('TCP task accepts only fixed algorithm choices and no arbitrary commands',(
  for(const mode of ['off','bbr','bbrx'])assert.deepEqual(checkedOperation('tcp.configure',{mode}),{mode});
  for(const args of [{mode:'bbr;reboot'},{mode:'bbr',command:'anything'},{mode:'keep'},{}])assert.throws(()=>checkedOperation('tcp.configure',args));
 });
+
+test('旧TCP失败只由更晚、同目标且已验证的成功结果解除，历史任务回执保持原样',()=>{
+ let at=10000,online=true;const values=new Map(),store={clock:()=>at,get:k=>values.get(k),set:(k,v)=>values.set(k,v)},coordinator={nodes:()=>[{id:'node',online}],taskView:()=>{throw Error('历史回执不应被重写或重读');}},tcp=tcpJobs({store,coordinator});
+ const failed={id:'old',nodeId:'node',mode:'bbrx',state:'failed',created:1000,finished:5000,message:'旧失败',taskId:'original'};values.set('next-tcp-job-node',failed);
+ const report=(job,effective='bbrx')=>{values.set('next-info-node',{tcp:{effective,job}});tcp.tick();};
+ for(const job of [{state:'running',target:'bbrx',started:6000},{state:'done',target:'bbrx',started:4000},{state:'done',target:'bbr',started:6000}]){report(job);assert.equal(tcp.view('node').state,'failed');}
+ report({state:'done',target:'bbrx',started:6000},'bbr');assert.equal(tcp.view('node').state,'failed');online=false;report({state:'done',target:'bbrx',started:6000});assert.equal(tcp.view('node').state,'failed');online=true;report({id:'repair',state:'done',target:'bbrx',started:6000,finished:8000});assert.equal(tcp.view('node').state,'succeeded');assert.equal(tcp.view('node').taskId,'original');assert.equal(tcp.view('node').recoveredBy,'repair');assert.equal(tcp.view('node').message,null);
+});

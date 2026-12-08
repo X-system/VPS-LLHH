@@ -13,7 +13,16 @@ export function tcpJobs({store,coordinator}){
   store.audit('下发服务器TCP加速',{nodeId:id,mode});return job;
  }
  function tick(){for(const node of coordinator.nodes()){
-  const job=view(node.id);if(!job||!['queued','running'].includes(job.state))continue;
+  const job=view(node.id);if(!job)continue;
+  if(job.state==='failed'){
+   const observed=store.get('next-info-'+node.id)?.tcp,actual=observed?.job,expected=job.mode==='off'?'cubic':job.mode;
+   // A later verified repair supersedes the old failure, without changing its task receipt.
+   if(node.online&&actual?.state==='done'&&actual.target===job.mode&&Number.isFinite(actual.started)&&actual.started>=(job.finished||job.created)&&observed.effective===expected){
+    write({...job,state:'succeeded',phase:'done',label:'配置成功',effective:observed.effective,completed:tcpPhases.map(([id])=>id),finished:actual.finished||store.clock(),message:null,reason:null,recoveredBy:actual.id});
+   }
+   continue;
+  }
+  if(!['queued','running'].includes(job.state))continue;
   const task=coordinator.taskView(job.taskId),observed=store.get('next-info-'+node.id)?.tcp,recovered=task.status==='failed'&&task.result?.code==='INTERRUPTED'&&observed?.job?.id===job.taskId;
   if(['failed','expired'].includes(task.status)&&!recovered){write({...job,state:'failed',phase:'failed',label:'配置失败',message:task.result?.message||'服务器未在有效期内确认任务',finished:store.clock()});continue;}
   if(task.status!=='succeeded'&&!recovered){if(task.status==='running')write({...job,state:'running',phase:'checking',label:'正在检查内核与原有设置'});continue;}
