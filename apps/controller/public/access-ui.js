@@ -1,3 +1,4 @@
+import{onPanelResume}from'./ui-request.mjs';
 import{userMessage}from'./ui-messages.mjs';
 import{setControlBusy,actionFeedback}from'./ui-feedback.mjs';
 import{waitAccessChange}from'./ui-access-change.mjs';
@@ -29,8 +30,8 @@ export function mountControllerAccess(element,{api,action,dialog,feedback,next=f
    addresses({...networkState,origin,port:Number(port),allowedOrigins:origins});accessProgress(holder,'访问设置已生效，请从下方选择可用地址。','good');actionFeedback(owner,'访问设置已生效',{duration:5000});
   }catch(error){accessProgress(holder,error.message,'error');actionFeedback(owner,error.message,{kind:'error'});throw error;}
  }
- async function load(){
-  if(loading||changing||issuing||!element.isConnected)return;loading=true;if(!ready){status.textContent='正在读取访问设置…';setControlBusy(save,true);}
+ async function load(resume=false){
+  if(loading||(!resume&&changing)||issuing||!element.isConnected)return;loading=true;if(!ready){status.textContent='正在读取访问设置…';setControlBusy(save,true);}
   try{
    const [network,cert]=await Promise.all([api('panel-network'),api('certificate')]);if(!access.isConnected||element.querySelector('[data-access]')!==access)return;
    if(!ready){access.elements.port.value=network.port;access.elements.ipAccess.checked=network.ipAccess;const domain=cert.domain||cert.certificateDomain||'',field=certificate.elements.domain;if(field.tagName!=='SELECT'||domain&&[...field.options].some(option=>option.value===domain))field.value=domain;certificate.elements.email.value=cert.email||'';ready=true;}
@@ -39,9 +40,10 @@ export function mountControllerAccess(element,{api,action,dialog,feedback,next=f
    status.className='certificate-progress';status.innerHTML=badge(cert.job?'正在申请':busy?'正在应用证书':valid?'证书有效，自动续期':error?'申请未完成':'尚未申请',busy?'info':valid?'good':'warn')+(valid?`<p>有效期至 ${esc(new Date(cert.notAfter).toLocaleString('zh-CN',{hour12:false}))}</p>`:'')+(next&&!busy&&!error&&network.useDomainCertificate?badge('域名访问已启用','good'):'')+(error?`<p>${esc(error)}</p>`:'');
    button.disabled=busy;setControlBusy(button,busy);save.disabled=busy;use.disabled=!valid||busy||network.useDomainCertificate;if(next)certificate.elements.domain.disabled=busy;
    clearTimeout(timer);timer=null;if(busy&&element.open)timer=setTimeout(()=>{timer=null;void load();},2000);
-  }catch(e){status.textContent=userMessage(e.message);}
+  }catch(e){if(!e.cancelled)status.textContent=userMessage(e.message);}
   finally{loading=false;setControlBusy(save,false);}
  }
+ onPanelResume(async()=>{if(!element.open)return;while(loading&&element.isConnected)await new Promise(r=>setTimeout(r,50));if(element.isConnected)await load(true);},{element});
  element.addEventListener('toggle',()=>{clearTimeout(timer);timer=null;if(element.open)void load();});
  certificate.onsubmit=e=>{e.preventDefault();action(button,async()=>{
   issuing=true;let result;
