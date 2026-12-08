@@ -29,13 +29,15 @@ export function installMobile(ctx){
   const backdrop=document.createElement('button');backdrop.className='mobile-backdrop';backdrop.hidden=true;backdrop.setAttribute('aria-label','关闭菜单遮罩');root.append(backdrop);
   const bottom=document.createElement('nav');bottom.className='mobile-bottom-nav mobile-only';bottom.setAttribute('aria-label','常用功能');
   const definitions=ctx.mobileDefinitions||(ctx.state.meta.uiVersion>=2?[['overview','dashboard','首页'],...(ctx.state.meta.role==='exit'?[]:[['users','users','用户']]),['traffic','traffic','流量'],['services','network','配置'],['settings','settings','设置']]:[['overview','dashboard','首页'],['users','users',ctx.state.meta.role==='exit'?'中转机':'用户'],['traffic','traffic','流量'],['lines','network','线路']]);
+  bottom.dataset.items=String(definitions.length);
   for(const[id,symbol,label]of definitions){const b=document.createElement('button');b.type='button';b.dataset.page=id;b.dataset.mobileGo=id;b.innerHTML=icon(symbol)+'<span>'+label+'</span>';b.classList.toggle('active',ctx.state.page===id);bottom.append(b);}root.append(bottom);close({restoreFocus:false});
  }
  function tables(scope){
   const found=new Set();if(scope.matches?.('table'))found.add(scope);if(scope.closest?.('table'))found.add(scope.closest('table'));scope.querySelectorAll?.('table').forEach(t=>found.add(t));
   for(const table of found){
    if(!table.closest('#page,#cc-page,dialog'))continue;const headers=[...table.querySelectorAll('thead th')].map(th=>{const copy=th.cloneNode(true);copy.querySelectorAll('button').forEach(b=>b.remove());return copy.textContent.trim();});if(!headers.length)continue;
-   table.dataset.mobileTable='';for(const row of table.querySelectorAll('tbody tr'))[...row.children].forEach((cell,index)=>{cell.dataset.mobileLabel=headers[index]||'';if(index===row.children.length-1&&cell.querySelector('button:not(.help-trigger)'))cell.dataset.mobileActions='';});
+   const labels={'在线 / 最后在线':'在线状态','已用流量 / 额度':'已用流量','用户 / 已分配线路':'用户'};
+   table.dataset.mobileTable='';for(const row of table.querySelectorAll('tbody tr'))[...row.children].forEach((cell,index)=>{cell.dataset.mobileLabel=labels[headers[index]]||headers[index]||'';if(index===row.children.length-1&&cell.querySelector('button:not(.help-trigger)'))cell.dataset.mobileActions='';});
   }
  }
  new MutationObserver(setup).observe(root,{childList:true});

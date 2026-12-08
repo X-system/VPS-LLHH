@@ -140,6 +140,24 @@ dialog.panel-dialog.user-editor {
   .user-editor .user-detail-fields small { line-height: 1.4; }
 }
 @media (max-width: 500px) {
+  dialog.panel-dialog.user-editor{--dialog-gutter:16px;max-width:calc(100% - 24px)}
+  .user-editor .panel-dialog-body{min-width:0;overflow-x:hidden}
+  .user-editor .panel-dialog-body form,.user-editor [data-editor-panel]{min-width:0;max-width:100%;width:100%;box-sizing:border-box}
+  .user-editor .editor-identity{grid-template-columns:minmax(0,1fr);gap:10px}
+  .user-editor .editor-identity>label:last-child{justify-self:start;border:0;padding:0;background:transparent;min-height:36px}
+  .user-editor .user-detail-fields{grid-template-columns:minmax(0,1fr);gap:16px;margin-block:16px 20px}
+  .user-editor .field{display:block}
+  .user-editor .field input:not([type=checkbox]),.user-editor .field select{box-sizing:border-box;width:100%;max-width:100%;min-width:0;min-inline-size:0;min-height:44px}
+  .user-editor input[type=datetime-local]::-webkit-date-and-time-value{text-align:left;min-width:0;min-height:1.5em}
+  .user-editor .editor-usage{padding:12px;margin-bottom:18px}
+  .user-editor .editor-usage .usage-numbers{justify-content:flex-start;gap:8px}
+  .user-editor .editor-usage .traffic-directions{justify-content:space-between;gap:12px}
+  .user-editor .panel-dialog-close:focus-visible{outline:2px solid #8eb5ff;outline-offset:2px}
+  .user-editor .cc-grants fieldset{padding:10px}
+  .user-editor .cc-grants .cc-check{padding:10px 8px}
+  .user-editor .editor-line-name{flex:1;min-width:0;gap:6px;justify-content:space-between}
+  .user-editor .editor-line-name strong{min-width:0;overflow-wrap:anywhere}
+  .user-editor .editor-line-name .badge{white-space:nowrap;flex-shrink:0}
   .user-editor :is(.editor-lines, .cc-grants) { grid-template-columns: 1fr; }
   .user-editor .editor-line-name > [data-line-detail] { flex-basis: auto; }
   .user-editor .panel-dialog-footer > .actions { gap: 6px; }

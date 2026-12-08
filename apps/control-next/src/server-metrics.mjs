@@ -22,18 +22,19 @@ export function serverMetrics({store,model}){
   store.set('next-measurements-'+id,{at,host:h&&Number.isSafeInteger(h.at)&&h.at<=raw.at&&h.at>=0&&finite(h.up)&&finite(h.down)?{at:Math.min(h.at,at),up:h.up,down:h.down}:null,connections});
  }
  const fresh=value=>value&&store.clock()>=value.at&&store.clock()-value.at<=FRESH;
+ const currentUsers=id=>store.db.prepare('SELECT DISTINCT p.user_id FROM cc_presence p JOIN cc_users u ON u.id=p.user_id JOIN cc_nodes n ON n.id=p.node_id WHERE p.node_id=? AND u.deleted IS NULL AND u.enabled=1 AND (u.expires IS NULL OR u.expires>?) AND p.online=1 AND p.at>? AND p.at<=? AND n.removed IS NULL AND n.contact>? AND EXISTS(SELECT 1 FROM cc_grants g WHERE g.node_id=p.node_id AND g.user_id=p.user_id AND g.enabled=1)').all(id,store.clock(),store.clock()-15000,store.clock(),store.clock()-20000);
  function view(id){
   const nodes=model.nodes(),node=nodes.find(n=>n.id===id),sample=store.get('next-measurements-'+id),h=fresh(sample)&&fresh(sample.host)?sample.host:null,cfg=config(id);let connectedUsers=null;
   if(node?.online&&node.role==='relay'){
-   connectedUsers=store.db.prepare('SELECT COUNT(*) n FROM cc_presence WHERE node_id=? AND online=1 AND at>? AND at<=?').get(id,store.clock()-15000,store.clock()).n;
+   connectedUsers=currentUsers(id).length;
   }else if(node?.online&&node.role==='exit'){
    const relays=nodes.filter(n=>n.role==='relay'&&(store.get('next-exit-attachments')?.[n.id]||store.get('next-job-'+n.id)?.exitNodeId)===id),ids=new Set();let complete=true;
    for(const relay of relays){const r=store.get('next-measurements-'+relay.id);if(!relay.online){complete=false;continue;}if(!fresh(r)){
     // An older, unchanged node can still prove zero users or an ATT-only user.
     // Never count a mixed direct/ATT user's connection twice or guess its route.
-    for(const p of store.db.prepare('SELECT user_id FROM cc_presence WHERE node_id=? AND online=1 AND at>? AND at<=?').all(relay.id,store.clock()-15000,store.clock())){const grants=store.db.prepare('SELECT stream FROM cc_grants WHERE node_id=? AND user_id=? AND enabled=1').all(relay.id,p.user_id);if(grants.some(g=>g.stream.endsWith('.att'))){if(grants.every(g=>g.stream.endsWith('.att')))ids.add(p.user_id);else complete=false;}}
+    for(const p of currentUsers(relay.id)){const grants=store.db.prepare('SELECT stream FROM cc_grants WHERE node_id=? AND user_id=? AND enabled=1').all(relay.id,p.user_id);if(grants.some(g=>g.stream.endsWith('.att'))){if(grants.every(g=>g.stream.endsWith('.att')))ids.add(p.user_id);else complete=false;}}
     if(r)complete=false;continue;
-   }for(const c of r.connections)if(c.lines.some(s=>s.endsWith('.att')))ids.add(c.userId);}
+   }const online=new Set(currentUsers(relay.id).map(p=>p.user_id));for(const c of r.connections)if(online.has(c.userId)&&c.lines.some(s=>s.endsWith('.att')))ids.add(c.userId);}
    connectedUsers=complete?ids.size:null;
   }
   return{at:h?.at??null,upload:h?.up??null,download:h?.down??null,connectedUsers,bandwidth:cfg,utilizationPercent:h&&cfg.bandwidthMbps?Math.max(h.up,h.down)*8/1e4/cfg.bandwidthMbps:null};

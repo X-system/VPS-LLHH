@@ -19,6 +19,11 @@ test('真实网卡方向不反转；连接用户跨线路和中转去重，出�
  f.advance(20001);assert.equal(f.metrics.view(a.id).upload,null);assert.equal(f.metrics.view(exit.id).connectedUsers,null);
  f.report(a,{online:[]});f.report(b,{online:[]});f.report(exit);assert.equal(f.metrics.view(exit.id).connectedUsers,0);
 });
+
+test('服务器在线人数忽略已删除、停用和撤销授权的旧会话；同一用户跨服务器不冒充两位全局用户',async t=>{
+ const f=await fixture(t),a=f.add('relay-a'),b=f.add('relay-b');const u=f.model.saveUser({name:'同一个用户',grants:[{nodeId:a.id,stream:'hy2.direct'},{nodeId:b.id,stream:'hy2.direct'}]});f.report(a,{online:[u.id]});f.report(b,{online:[u.id]});assert.equal(f.metrics.view(a.id).connectedUsers,1);assert.equal(f.metrics.view(b.id).connectedUsers,1);assert.equal(f.model.users().filter(u=>u.online).length,1);
+ f.model.saveUser({name:u.name,enabled:false,grants:u.grants},u.id);assert.equal(f.metrics.view(a.id).connectedUsers,0);assert.equal(f.metrics.view(b.id).connectedUsers,0);f.model.deleteUser(u.id);assert.equal(f.metrics.view(a.id).connectedUsers,0);
+});
 test('带宽按单方向峰值计算：持续达标后一次报警，恢复闭环，缺测不累计且不误报恢复',async t=>{
  const f=await fixture(t),n=f.add('relay');f.report(n);f.metrics.save(n.id,{enabled:true,bandwidthMbps:100,thresholdPercent:80,durationMinutes:1});
  assert.equal(f.metrics.view(n.id).utilizationPercent,16);

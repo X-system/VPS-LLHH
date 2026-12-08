@@ -86,6 +86,7 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
     if(bandwidth&&metrics&&method==='PUT')return metrics.save(bandwidth[1],input);
     const server=/^nodes\/([A-Za-z0-9_-]{1,80})(?:\/(service))?$/.exec(path);
     if(server&&controls&&method==='PUT'){if(['queued','running'].includes(disconnectView(server[1])?.status))throw new HttpError(409,'服务器正在断开');if(server[2])return controls.pause(server[1],input.paused);return controls.rename(server[1],input.name);}
+    const nodeCert=/^nodes\/([A-Za-z0-9_-]{1,80})\/certificate$/.exec(path);if(nodeCert&&method==='POST'){if(input.termsAccepted!==true)throw new HttpError(400,'请先同意证书服务条款');const old=store.get('next-job-'+nodeCert[1]);return jobs.start({nodeId:nodeCert[1],domain:input.domain,protocols:old?.protocols||['hy2'],exitNodeId:old?.exitNodeId||null,renewOnly:true,termsAccepted:true});}
     if(path==='configure'&&method==='POST'){if(['queued','running'].includes(disconnectView(input.nodeId)?.status)||input.exitNodeId&&['queued','running'].includes(disconnectView(input.exitNodeId)?.status))throw new HttpError(409,'服务器正在断开，请等待完成');if(controls?.view(input.nodeId).paused||model?.nodes().find(n=>n.id===input.nodeId)?.lines.some(l=>l.paused)||input.exitNodeId&&controls?.view(input.exitNodeId).paused)throw new HttpError(409,'请先恢复相关服务器服务');return jobs.start(input);}
     if (path === 'invites' && method === 'POST') {
       if (!tls?.cert || !origin?.startsWith('https://')) throw new HttpError(409, '请先为总控启用有效 HTTPS，再生成服务器安装接入信息');

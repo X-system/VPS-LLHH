@@ -90,7 +90,9 @@ export function createCertificateManager({directory=componentValue('/etc/vps-pan
   const accountPath=join(directory,settings.staging?'account-staging.pem':'account.pem');let account;
   try{account=await readFile(accountPath);}catch(error){if(error.code!=='ENOENT')throw error;account=await acme.crypto.createPrivateEcdsaKey();await atomicWrite(accountPath,account);}
   const client=new acme.Client({directoryUrl:settings.staging?acme.directory.letsencrypt.staging:acme.directory.letsencrypt.production,accountKey:account});
-  const[key,csr]=await acme.crypto.createCsr({commonName:settings.domain,altNames:[settings.domain]},await acme.crypto.createPrivateEcdsaKey());
+  // Management HTTPS must also work with RSA-only Windows TLS clients.
+  // Keep the ACME account key independent from the public certificate key.
+  const[key,csr]=await acme.crypto.createCsr({commonName:settings.domain,altNames:[settings.domain]},await acme.crypto.createPrivateKey(2048));
   const created=new Map();
   try{
    const certificate=await client.auto({csr,email:settings.email,termsOfServiceAgreed:true,challengePriority:['dns-01'],

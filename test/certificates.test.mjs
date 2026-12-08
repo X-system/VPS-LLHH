@@ -30,7 +30,7 @@ test('证书校验同时检查SAN、私钥匹配和有效期',async()=>{
 test('CF令牌加密落盘且状态不回显，签发失败仍清理本次验证记录',async t=>{
  const directory=mkdtempSync(join(tmpdir(),'vps-certificate-test-'));t.after(()=>rmSync(directory,{recursive:true,force:true}));
  const removed=[],token='mock-cf-token-private-123456';
- const fake={crypto:{createPrivateEcdsaKey:async()=>Buffer.from('mock-account'),createCsr:async()=>[Buffer.from('mock-key'),Buffer.from('mock-csr')]},directory:{letsencrypt:{production:'mock',staging:'mock-staging'}},Client:class{async auto(options){await options.challengeCreateFn({identifier:{value:'relay.example.test'}},{type:'dns-01',url:'challenge1'},'authorization');throw new Error('mock validation failure');}}};
+ const fake={crypto:{createPrivateKey:async()=>Buffer.from('mock-certificate-key'),createPrivateEcdsaKey:async()=>Buffer.from('mock-account'),createCsr:async()=>[Buffer.from('mock-key'),Buffer.from('mock-csr')]},directory:{letsencrypt:{production:'mock',staging:'mock-staging'}},Client:class{async auto(options){await options.challengeCreateFn({identifier:{value:'relay.example.test'}},{type:'dns-01',url:'challenge1'},'authorization');throw new Error('mock validation failure');}}};
  const manager=createCertificateManager({directory,acmeLoader:async()=>fake,fetchImpl:async(url,options)=>{if(options.method==='DELETE')removed.push(url);return{ok:true,json:async()=>({success:true,result:{id:'b'.repeat(32)}})};}});
  await manager.configure({domain:'relay.example.test',email:'test@example.test',zoneId:'a'.repeat(32),token,termsAccepted:true});
  assert.ok(!readFileSync(join(directory,'settings.enc'),'utf8').includes(token));assert.ok(!JSON.stringify(await manager.status()).includes(token));
@@ -38,7 +38,7 @@ test('CF令牌加密落盘且状态不回显，签发失败仍清理本次验证
 });
 test('完整签发以同一次版本发布证书与私钥，清理验证记录，保留自动续签配置',{skip:process.platform!=='linux'},async t=>{
  const directory=mkdtempSync(join(tmpdir(),'vps-certificate-test-'));t.after(()=>rmSync(directory,{recursive:true,force:true}));const f=await cert();let removed=0;
- const fake={crypto:{createPrivateEcdsaKey:async()=>Buffer.from(f.key),createCsr:async()=>[Buffer.from(f.key),Buffer.from('mock-csr')]},directory:{letsencrypt:{production:'mock',staging:'mock-staging'}},Client:class{async auto(options){const auth={identifier:{value:'relay.example.test'}},challenge={type:'dns-01',url:'challenge1'};await options.challengeCreateFn(auth,challenge,'authorization');await options.challengeRemoveFn(auth,challenge);return f.certificate;}}};
+ const fake={crypto:{createPrivateKey:async()=>Buffer.from('mock-certificate-key'),createPrivateEcdsaKey:async()=>Buffer.from(f.key),createCsr:async()=>[Buffer.from(f.key),Buffer.from('mock-csr')]},directory:{letsencrypt:{production:'mock',staging:'mock-staging'}},Client:class{async auto(options){const auth={identifier:{value:'relay.example.test'}},challenge={type:'dns-01',url:'challenge1'};await options.challengeCreateFn(auth,challenge,'authorization');await options.challengeRemoveFn(auth,challenge);return f.certificate;}}};
  const manager=createCertificateManager({directory,acmeLoader:async()=>fake,fetchImpl:async(url,options)=>{if(options.method==='DELETE')removed++;return{ok:true,json:async()=>({success:true,result:{id:'b'.repeat(32)}})};}});
  await manager.configure({domain:'relay.example.test',email:'test@example.test',zoneId:'a'.repeat(32),token:'mock-cf-token-private-123456',termsAccepted:true});
  await manager.start();await manager.wait();const status=await manager.status();assert.equal(status.ok,true);assert.equal(removed,1);
@@ -47,7 +47,7 @@ test('完整签发以同一次版本发布证书与私钥，清理验证记录�
 
 test('测试签发不覆盖正式续签配置或延后正式重试，并发申请只创建一个任务',async t=>{
  const directory=mkdtempSync(join(tmpdir(),'vps-renewal-test-'));t.after(()=>rmSync(directory,{recursive:true,force:true}));let now=1700000000000;const seen=[];
- const fake={crypto:{createPrivateEcdsaKey:async()=>Buffer.from('mock-account'),createCsr:async()=>[Buffer.from('mock-key'),Buffer.from('mock-csr')]},directory:{letsencrypt:{production:'mock-production',staging:'mock-staging'}},Client:class{constructor(options){this.url=options.directoryUrl;}async auto(){seen.push(this.url);throw new Error('simulated upstream failure');}}};
+ const fake={crypto:{createPrivateKey:async()=>Buffer.from('mock-certificate-key'),createPrivateEcdsaKey:async()=>Buffer.from('mock-account'),createCsr:async()=>[Buffer.from('mock-key'),Buffer.from('mock-csr')]},directory:{letsencrypt:{production:'mock-production',staging:'mock-staging'}},Client:class{constructor(options){this.url=options.directoryUrl;}async auto(){seen.push(this.url);throw new Error('simulated upstream failure');}}};
  const manager=createCertificateManager({directory,clock:()=>now,acmeLoader:async()=>fake,fetchImpl:async()=>({ok:true,json:async()=>({success:true,result:{id:'b'.repeat(32)}})})});
  const config={domain:'relay.example.test',email:'test@example.test',zoneId:'a'.repeat(32),token:'mock-cf-token-private-123456',termsAccepted:true};
  await manager.configure(config);await manager.configure({...config,staging:true});

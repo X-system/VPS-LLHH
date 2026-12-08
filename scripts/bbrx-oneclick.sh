@@ -312,6 +312,14 @@ done
 install -m 0755 "$work/core.sh" /usr/local/lib/bbrx-manager/core.sh
 install -m 0755 "$work/manager.sh" /usr/local/sbin/bbrx
 info '中文管理器已安装；开始检测、匹配旧内核 headers 与编译。'
+if [[ ! -r "/lib/modules/$(uname -r)/build/Makefile" ]]; then
+  helper="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/bbrx-headers.py"
+  if [[ -f "$helper" && ! -L "$helper" ]] && command -v python3 >/dev/null; then
+    if ! apt-get -o DPkg::Lock::Timeout=180 -o Acquire::Retries=2 install -y --no-remove --no-install-recommends --no-upgrade "linux-headers-$(uname -r)"; then
+      python3 "$helper" || { err '无法取得与运行内核完全匹配的编译头文件，已停止；原算法保持不变。'; exit 1; }
+    fi
+  fi
+fi
 if ! /usr/local/sbin/bbrx install; then
   err '部署尚未完成；当前内核不会被自动升级或重启。可执行 bbrx status / bbrx diagnose。'
   exit 1
