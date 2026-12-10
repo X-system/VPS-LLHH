@@ -58,7 +58,7 @@ export function createControllerService({store,origin,tls,transport=controllerRe
    return store.transaction(()=>{const saved=model.saveUser(basic,user[1]);if(proxy&&!wasEligible)proxy.touch(user[1]);return{user:saved,...(prepared?{proxy:proxy.beginApply(user[1],prepared)}:{})};});
   }
   if(user&&method==='DELETE'){if(input.confirmed!==true)throw new HttpError(409,'删除后订阅立即失效，请确认');const result=model.deleteUser(user[1]);observeIncident(store,'controller-quota:'+user[1],{failed:false,recoveryType:'monitor.closed',recoveryBody:'用户已删除，已结束该用户的流量额度监控。'});return result;}
-  if(subscription&&method==='GET'){const sub=model.subscription(subscription[1]),url=subscriptionAddress(requestOrigin,sub.token,store.get('cc-settings')?.subscriptionTitle||store.get('settings').serverName);return{url,qr:await QRCode.toDataURL(url,{width:280,margin:4,errorCorrectionLevel:'M'}),subscriptionAccess:model.users().find(u=>u.id===subscription[1]).subscriptionAccess};}
+  if(subscription&&method==='GET'){const sub=model.subscription(subscription[1]),user=model.users().find(u=>u.id===subscription[1]),url=subscriptionAddress(requestOrigin,sub.token,store.get('cc-settings')?.subscriptionTitle||store.get('settings').serverName);return{userName:user.name,url,qr:await QRCode.toDataURL(url,{width:280,margin:4,errorCorrectionLevel:'M'}),subscriptionAccess:user.subscriptionAccess};}
   if(path==='settings'&&method==='GET')return{subscriptionTitle:store.get('cc-settings')?.subscriptionTitle||store.get('settings').serverName};
   if(path==='settings'&&method==='PUT'){const subscriptionTitle=text(input.subscriptionTitle,'订阅名称',{max:64});store.set('cc-settings',{subscriptionTitle});store.audit('修改总控订阅名称');return{subscriptionTitle};}
   throw new HttpError(404,'该总控功能不存在');
