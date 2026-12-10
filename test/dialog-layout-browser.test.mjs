@@ -59,7 +59,7 @@ for (const role of ['relay', 'controller']) {
     await dialog.locator('[name=name]').fill('弹窗验收');
     await dialog.getByRole('button', {name: role === 'controller' ? '创建用户' : '保存', exact: true}).click();
     if (role === 'controller') {
-      await page.getByRole('heading', {name: '用户订阅'}).waitFor();
+      await page.getByRole('heading', {name: '弹窗验收的订阅'}).waitFor();
       await dialog.locator('.panel-dialog-close').click();
     }
     await page.getByRole('button', {name: '编辑', exact: true}).first().click();
