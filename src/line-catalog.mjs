@@ -2,9 +2,10 @@ import{ordered,checkedOrder}from'./display-order.mjs';
 import{lineIds}from'./line-permissions.mjs';
 import{HttpError,text}from'./validation.mjs';
 
+export const defaultLineName=(server,id)=>`${server}|${id.startsWith('hy2')?'Hy2':'TCP'}|${id.endsWith('att')?'ATT':'直出'}`;
 export function subscriptionSettings(store){
  const saved=store.get('subscription-settings')||{},server=store.get('settings').serverName;
- return{order:ordered(lineIds,store.get('line-display-order')||[],x=>x),title:saved.title||server,names:Object.fromEntries(lineIds.map(id=>[id,saved.names?.[id]||`${server} · ${id.startsWith('hy2')?'Hy2':'TCP'} · ${id.endsWith('att')?'ATT':'直出'}`]))};
+ return{order:ordered(lineIds,store.get('line-display-order')||[],x=>x),title:saved.title||server,names:Object.fromEntries(lineIds.map(id=>[id,saved.names?.[id]||defaultLineName(server,id)]))};
 }
 export function saveSubscriptionSettings(store,input){
  if(!input||Object.keys(input).some(k=>!['title','names','order'].includes(k))||!input.names||Array.isArray(input.names)||Object.keys(input.names).some(k=>!lineIds.includes(k)))throw new HttpError(400,'订阅名称或线路名称格式错误');
