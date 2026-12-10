@@ -2,7 +2,7 @@ import{ordered,checkedOrder}from'./display-order.mjs';
 import{lineIds}from'./line-permissions.mjs';
 import{HttpError,text}from'./validation.mjs';
 
-export const defaultLineName=(server,id)=>`${server}|${id.startsWith('hy2')?'Hy2':'TCP'}|${id.endsWith('att')?'ATT':'直出'}`;
+export const defaultLineName=(server,id)=>`${server}|${id.startsWith('hy2')?'Hy2':'TCP'}|${id.endsWith('att')?'家宽':'直出'}`;
 export function subscriptionSettings(store){
  const saved=store.get('subscription-settings')||{},server=store.get('settings').serverName;
  return{order:ordered(lineIds,store.get('line-display-order')||[],x=>x),title:saved.title||server,names:Object.fromEntries(lineIds.map(id=>[id,saved.names?.[id]||defaultLineName(server,id)]))};
