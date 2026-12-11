@@ -8,7 +8,7 @@ export function hy2SourceJournal({run,status,unitFor,clock=Date.now}){
   if(!/^[a-f0-9]{32}$/.test(profile.epoch||''))return{stream,complete:false,users:[]};
   const args=['--no-pager','--output=json','--show-cursor','-u',unitFor(stream),'_SYSTEMD_INVOCATION_ID='+profile.epoch,'--grep=client connected|client disconnected',...(state.cursor?['--after-cursor='+state.cursor]:[]),'-n','20001'];
   try{
-   let output;try{output=(await run(args)).stdout;}catch(error){if(error.code===1&&!error.stdout?.trim()&&!error.stderr?.trim())output='';else throw error;}
+   let output;try{output=(await run(args)).stdout;}catch(error){if(error.code===1&&!error.stderr?.trim()&&String(error.stdout||'').split('\\n').every(line=>!line.trim()||line.startsWith('-- cursor: ')||line==='-- No entries --'))output=error.stdout||'';else throw error;}
    if(!state.cursor){state.complete=true;state.peers.clear();}const lines=output.split('\n').filter(Boolean);if(lines.length>=20001)state.complete=false;
    for(const line of lines){if(line==='-- No entries --')continue;if(line.startsWith('-- cursor: ')){state.cursor=line.slice(11);continue;}const row=JSON.parse(line);if(row._SYSTEMD_INVOCATION_ID!==profile.epoch)continue;state.cursor=row.__CURSOR||state.cursor;
     const message=Array.isArray(row.MESSAGE)&&row.MESSAGE.every(n=>Number.isInteger(n)&&n>=0&&n<=255)?Buffer.from(row.MESSAGE).toString('utf8'):row.MESSAGE;if(typeof message!=='string')continue;const offset=message.indexOf('{');if(offset<0)continue;let detail;try{detail=JSON.parse(message.slice(offset));}catch{state.complete=false;continue;}
