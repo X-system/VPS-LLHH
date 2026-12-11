@@ -15,7 +15,7 @@ for(const engine of process.env.LLHH_TEST_WEBKIT?['chromium','webkit']:['chromiu
  t.after(async()=>{await browser.close();await app.close();rmSync(directory,{recursive:true,force:true});});
  const context=await browser.newContext({viewport:{width:393,height:680},isMobile:true,hasTouch:true}),page=await context.newPage();
  const scriptErrors=[];page.on('pageerror',error=>scriptErrors.push(error.message));
- async function expandUser(id){await page.evaluate(id=>{const b=document.querySelector('[data-user-fold="'+id+'"]');if(matchMedia('(max-width:820px)').matches&&b?.getAttribute('aria-expanded')==='false')b.click();},id);await page.waitForFunction(()=>!document.querySelector('[data-user-folding]'),{},{polling:30});}
+ async function expandUser(id){await page.evaluate(id=>{const b=document.querySelector('[data-user-fold="'+id+'"]');if(matchMedia('(max-width:820px), (max-width:1000px) and (hover:none)').matches&&b?.getAttribute('aria-expanded')==='false')b.click();},id);await page.waitForFunction(()=>!document.querySelector('[data-user-folding]'),{},{polling:30});}
  async function openSubscription(id){await expandUser(id);await page.evaluate(id=>document.querySelector('[data-sub="'+id+'"]').click(),id);}
  await page.goto('http://127.0.0.1:'+app.server.address().port+'/'+app.store.get('entrance').value+'/');
  await page.locator('[name=username]').fill('admin');await page.locator('[name=password]').fill('fixture-only');await page.getByRole('button',{name:'登录',exact:true}).click();
