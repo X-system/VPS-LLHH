@@ -2,7 +2,7 @@ import test from'node:test';import assert from'node:assert/strict';import{random
 import{hy2SourceJournal}from'../src/hy2-sources.mjs';import{normalizeXrayIPs,createIPCollector}from'../src/online-ip-collector.mjs';
 const id=randomUUID(),epoch='a'.repeat(32);
 test('Hy2认证连接保持在线直到断开；同IP多个连接保留引用，重启清空旧连接，日志失败标未知',async()=>{
- let current=epoch,output='',failed=false,at=1800000000000;const args=[],row=(kind,addr,cursor)=>JSON.stringify({_SYSTEMD_INVOCATION_ID:current,__CURSOR:cursor,__REALTIME_TIMESTAMP:String(at*1000),MESSAGE:kind+' '+JSON.stringify({id,addr})});
+ let current=epoch,output='',failed=false,at=1800000000000;const args=[],row=(kind,addr,cursor)=>JSON.stringify({_SYSTEMD_INVOCATION_ID:current,__CURSOR:cursor,__REALTIME_TIMESTAMP:String(at*1000),MESSAGE:kind==='client connected'?[...Buffer.from('\\x1b[34m'+kind+' '+JSON.stringify({id,addr}))]:kind+' '+JSON.stringify({id,addr})});
  const collect=hy2SourceJournal({clock:()=>at,status:async stream=>({active:stream==='hy2.direct',epoch:current}),unitFor:s=>s,run:async a=>{args.push(a);if(failed)throw Error();return{stdout:output};}});
  output=[row('client connected','203.0.113.1:1111','c1'),row('client connected','203.0.113.1:2222','c2')].join('\n');let sample=(await collect()).find(l=>l.stream==='hy2.direct');assert.equal(sample.complete,true);assert.equal(sample.users[0].connections,2);
  at+=60000;output='';sample=(await collect()).find(l=>l.stream==='hy2.direct');assert.equal(sample.users[0].connections,2,'空闲不判离线');assert.ok(args.at(-1).includes('--after-cursor=c2'));
