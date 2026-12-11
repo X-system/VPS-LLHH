@@ -25,6 +25,7 @@ jobs:
       - run: npm run check
       - name: Prepare official core fixtures
         run: |
+          sudo apt-get install -y nftables
           python -m pip install cryptography
           python scripts/prepare_core_test_tools.py "${{ runner.temp }}/llhh-test-cores"
       - run: node --test --test-concurrency=4 test/*.test.mjs
@@ -32,6 +33,7 @@ jobs:
           XRAY_TEST_BINARY: ${{ runner.temp }}/llhh-test-cores/xray
           HYSTERIA_TEST_BINARY: ${{ runner.temp }}/llhh-test-cores/hysteria
           MTPROTO_TEST_ENGINE: ${{ runner.temp }}/llhh-test-cores/mtprotoproxy.py
+          NFT_TEST_BINARY: /usr/sbin/nft
       - run: for script in install.sh apps/control-next/bootstrap-node.sh apps/control-next/bootstrap-control.sh apps/control-next/install-node.sh apps/control-next/install-control.sh apps/control-next/repair-node.sh apps/control-next/ssh-menu.sh; do bash -n "$script"; done
       - run: python scripts/build_next_release.py
       - name: Publish independent preview
