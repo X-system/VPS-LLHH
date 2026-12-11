@@ -68,7 +68,7 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
    const config=decode();if(!config){store.set('worker-health',{at:store.clock(),ok:true});return;}
    for(const stream of streams){
     const profile=profiles[stream];
-    if(!desired[stream]||!profile||profile.active||['activating','deactivating'].includes(profile.state))continue;
+    if(protectiveStops.some(f=>f.stream===stream)||!desired[stream]||!profile||profile.active||['activating','deactivating'].includes(profile.state))continue;
     const line=subscriptionSettings(store).names[stream];
     if(!autoRepair)continue;
     repairNotice(store,'line:'+stream,'repair.started',{stream,line,body:`正在自动修复“${line}”。`});
