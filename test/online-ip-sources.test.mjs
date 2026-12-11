@@ -1,6 +1,7 @@
 import test from'node:test';import assert from'node:assert/strict';import{randomUUID}from'node:crypto';
 import{hy2SourceJournal}from'../src/hy2-sources.mjs';import{normalizeXrayIPs,createIPCollector}from'../src/online-ip-collector.mjs';
 const id=randomUUID(),epoch='a'.repeat(32);
+test('journalctl空结果返回1并携带游标，仍是完整的零连接快照',async()=>{const collect=hy2SourceJournal({status:async()=>({active:true,epoch}),unitFor:s=>s,run:async()=>{throw Object.assign(Error('empty'),{code:1,stdout:'\n-- cursor: fixture-cursor\n',stderr:''});}});assert.ok((await collect()).every(l=>l.complete&&l.users.length===0));});
 test('Hy2认证连接保持在线直到断开；同IP多个连接保留引用，重启清空旧连接，日志失败标未知',async()=>{
  let current=epoch,output='',failed=false,at=1800000000000;const args=[],row=(kind,addr,cursor)=>JSON.stringify({_SYSTEMD_INVOCATION_ID:current,__CURSOR:cursor,__REALTIME_TIMESTAMP:String(at*1000),MESSAGE:kind==='client connected'?[...Buffer.from('\\x1b[34m'+kind+' '+JSON.stringify({id,addr}))]:kind+' '+JSON.stringify({id,addr})});
  const collect=hy2SourceJournal({clock:()=>at,status:async stream=>({active:stream==='hy2.direct',epoch:current}),unitFor:s=>s,run:async a=>{args.push(a);if(failed)throw Error();return{stdout:output};}});
