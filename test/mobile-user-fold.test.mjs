@@ -1,0 +1,46 @@
+import test from'node:test';import assert from'node:assert/strict';
+import{mkdtempSync,rmSync,mkdirSync}from'node:fs';import{join}from'node:path';import{tmpdir}from'node:os';
+import{chromium}from'playwright';import{createApp}from'../src/server.mjs';
+
+test('手机用户卡片默认折叠：摘要迁移、独立展开、刷新保留、快速反向、编辑启停与桌面兼容',{timeout:60000},async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'llhh-fold-')),app=await createApp({directory:dir,controller:true,controlNext:true,password:'fixture-only',healthEnabled:false});app.store.set('onboarded',true);
+ const model=app.controller.model,nodeId='fold-node',snapshot={nodeId,role:'relay',serverName:'测试节点',lines:[{id:'hy2.direct',host:'node.example.com',port:40000,name:'测试线路',state:'available'}]};model.addNode({snapshot,pull:true,reportToken:'r'.repeat(43)});
+ for(let n=0;n<21;n++)model.saveUser({name:n===20?'很长的用户名用于检查卡片边界':'用户'+n,quota:10*1024**3,grants:[{nodeId,stream:'hy2.direct'}]});
+ const user=model.users()[0];let sequence=0;
+ const report=(up,down)=>model.report(nodeId,'r'.repeat(43),{sequence:++sequence,appliedRevision:model.command(nodeId).revision,snapshot,counters:[{userId:user.id,stream:'hy2.direct',epoch:'epoch-1',up,down}],presence:[{userId:user.id,online:true,up:100,down:200}]});report(1048576,2097152);
+ await new Promise(r=>app.server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({headless:true,args:process.platform==='win32'?['--disable-gpu','--disable-gpu-compositing']:[],...(process.platform==='win32'?{executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'}:{})});
+ t.after(async()=>{await browser.close();await app.close();rmSync(dir,{recursive:true,force:true});});
+ const context=await browser.newContext({viewport:{width:393,height:680},isMobile:true,hasTouch:true}),page=await context.newPage(),errors=[],writes=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('http://127.0.0.1:'+app.server.address().port+'/'+app.store.get('entrance').value+'/');await page.locator('[name=username]').fill('admin');await page.locator('[name=password]').fill('fixture-only');await page.getByRole('button',{name:'登录',exact:true}).click();
+ async function ready(){await page.waitForFunction(()=>document.querySelector('.cc-users-full')&&!document.querySelector('[data-page-loading]'),{},{polling:50});}
+ await page.waitForFunction(()=>document.querySelector('.sidebar [data-page=users]')&&!document.querySelector('[data-page-loading]'),{},{polling:50});await page.evaluate(()=>document.querySelector('.sidebar [data-page=users]').click());await ready();
+ page.on('request',r=>{if(['POST','PUT','PATCH','DELETE'].includes(r.method()))writes.push(r.url());});
+ const selector='tr[data-key="'+user.id+'"]',row=page.locator(selector);
+ assert.equal(await page.locator('.cc-users-full [data-user-fold][aria-expanded=false]').count(),20);
+ assert.equal(await row.locator('[data-user-enable]').isVisible(),false);assert.equal(await row.locator('[data-user-fold]').isVisible(),true);
+ assert.equal(await row.locator('[data-user-fold]').evaluate(b=>b.getAttribute('aria-controls').split(' ').every(id=>document.getElementById(id))),true);
+ assert.equal(await row.locator('.cc-user-actions').isVisible(),false);assert.match(await row.locator('.cc-mobile-user-summary').innerText(),/在线/);
+ for(const width of[320,360,393,430,768]){await page.setViewportSize({width,height:680});const layout=await row.evaluate(n=>{const r=n.getBoundingClientRect();return{height:r.height,overflow:document.documentElement.scrollWidth>innerWidth+1,summary:n.querySelector('.cc-mobile-user-summary').getBoundingClientRect().right,toggle:n.querySelector('[data-user-fold]').getBoundingClientRect().left};});assert.ok(layout.height<=110,JSON.stringify({width,...layout}));assert.equal(layout.overflow,false);assert.ok(layout.summary<=layout.toggle+1,JSON.stringify(layout));}
+ await page.setViewportSize({width:393,height:680});
+ async function toggle(){await page.evaluate(id=>document.querySelector('[data-user-fold="'+id+'"]').click(),user.id);await page.waitForFunction(()=>!document.querySelector('[data-user-folding]'),{},{polling:30});}
+ await toggle();assert.equal(await row.locator('[data-user-fold]').getAttribute('aria-expanded'),'true');assert.equal(await row.locator('.cc-user-actions').isVisible(),true);
+ assert.equal(await row.locator('.cc-mobile-user-summary').evaluate(n=>getComputedStyle(n).opacity),'0');assert.equal(await row.locator('td:nth-child(3) .presence').isVisible(),true);
+ report(2097152,3145728);await page.evaluate(()=>document.querySelector('#refresh').click());await page.waitForFunction(id=>document.querySelector('tr[data-key="'+id+'"] .cc-usage-cell')?.textContent.includes('5.0 MB'),user.id,{polling:100});
+ assert.equal(await row.locator('[data-user-fold]').getAttribute('aria-expanded'),'true');assert.match(await row.locator('.cc-mobile-user-summary').textContent(),/5.0 MB/);
+ await page.evaluate(id=>{for(let n=0;n<5;n++)document.querySelector('[data-user-fold="'+id+'"]').click();},user.id);await page.waitForFunction(()=>!document.querySelector('[data-user-folding]'),{},{polling:30});
+ assert.equal(await row.locator('[data-user-fold]').getAttribute('aria-expanded'),'false');assert.equal(await row.locator('.cc-user-actions').isVisible(),false);assert.equal(await row.locator('.cc-mobile-user-summary').evaluate(n=>getComputedStyle(n).opacity),'1');
+ await toggle();await page.locator('[data-search]').fill(user.name);await ready();await page.locator('[data-search]').fill('');await ready();assert.equal(await row.locator('[data-user-fold]').getAttribute('aria-expanded'),'true');assert.deepEqual(writes,[]);
+ await page.evaluate(()=>document.querySelector('[data-user-page=next]').click());assert.equal(await page.locator('.cc-users-full [data-user-fold][aria-expanded=false]').count(),1);await page.evaluate(()=>document.querySelector('[data-user-page=previous]').click());assert.equal(await row.locator('[data-user-fold]').getAttribute('aria-expanded'),'true');
+ // The list's mobile enable switch moved into the existing editor.
+ await page.evaluate(id=>document.querySelector('[data-user="'+id+'"]').click(),user.id);await page.waitForFunction(()=>document.querySelector('dialog[open] [name=enabled]'),{},{polling:50});assert.equal(await page.locator('dialog[open] [name=enabled]').isChecked(),true);
+ await page.locator('dialog[open] [name=enabled]').uncheck();await page.evaluate(()=>document.querySelector('dialog[open] [type=submit]').click());await page.waitForFunction(()=>!document.querySelector('dialog[open]'),{},{polling:50});assert.equal(model.users().find(u=>u.id===user.id).enabled,false);assert.equal(writes.length,1);
+ await page.setViewportSize({width:1280,height:800});assert.equal(await row.locator('[data-user-enable]').isVisible(),true);assert.equal(await row.locator('[data-user-fold]').isVisible(),false);assert.equal(await row.locator('.cc-user-actions').isVisible(),true);
+ await page.setViewportSize({width:393,height:680});
+ // A background tab may not resolve Animation.finished. The fallback must
+ // release the refresh guard and restore the requested final state anyway.
+ await page.evaluate(()=>{window.restoreFoldAnimate=Element.prototype.animate;Element.prototype.animate=function(){return{cancel(){},finished:new Promise(()=>{})};};});
+ await toggle();assert.equal(await row.locator('[data-user-fold]').getAttribute('aria-expanded'),'false');await page.evaluate(()=>{Element.prototype.animate=window.restoreFoldAnimate;delete window.restoreFoldAnimate;});
+ await page.emulateMedia({reducedMotion:'reduce'});await toggle();assert.equal(await row.locator('[data-user-fold]').getAttribute('aria-expanded'),'true');await toggle();
+ if(process.platform!=='win32'||process.env.LLHH_FOLD_PREVIEW){mkdirSync('data/next-preview',{recursive:true});await row.evaluate(n=>{n.scrollIntoView({block:'start'});scrollBy(0,-72);});await page.screenshot({path:'data/next-preview/mobile-user-fold.png',timeout:5000});}
+ assert.deepEqual(errors,[]);
+});

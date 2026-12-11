@@ -15,14 +15,15 @@ for(const engine of process.env.LLHH_TEST_WEBKIT?['chromium','webkit']:['chromiu
  t.after(async()=>{await browser.close();await app.close();rmSync(directory,{recursive:true,force:true});});
  const context=await browser.newContext({viewport:{width:393,height:680},isMobile:true,hasTouch:true}),page=await context.newPage();
  const scriptErrors=[];page.on('pageerror',error=>scriptErrors.push(error.message));
- async function openSubscription(id){await page.evaluate(id=>document.querySelector('[data-sub="'+id+'"]').click(),id);}
+ async function expandUser(id){await page.evaluate(id=>{const b=document.querySelector('[data-user-fold="'+id+'"]');if(matchMedia('(max-width:820px)').matches&&b?.getAttribute('aria-expanded')==='false')b.click();},id);await page.waitForFunction(()=>!document.querySelector('[data-user-folding]'),{},{polling:30});}
+ async function openSubscription(id){await expandUser(id);await page.evaluate(id=>document.querySelector('[data-sub="'+id+'"]').click(),id);}
  await page.goto('http://127.0.0.1:'+app.server.address().port+'/'+app.store.get('entrance').value+'/');
  await page.locator('[name=username]').fill('admin');await page.locator('[name=password]').fill('fixture-only');await page.getByRole('button',{name:'登录',exact:true}).click();
  await page.locator('.mobile-bottom-nav').waitFor();await page.waitForFunction(()=>!document.querySelector('#cc-page')?.hasAttribute('data-page-loading'),{},{polling:100});
  await page.evaluate(()=>document.querySelector('.sidebar [data-page=users]').click());await page.waitForFunction(()=>document.querySelector('.cc-users-full[data-mobile-table]')&&!document.querySelector('#cc-page').hasAttribute('data-page-loading'),{},{timeout:5000,polling:100});
  const rows=page.locator('.cc-users-full tbody>tr[data-key]');
  const colors=await rows.evaluateAll(ns=>ns.map(n=>getComputedStyle(n).backgroundColor));assert.equal(colors.length,3);assert.notEqual(colors[0],colors[1]);assert.equal(colors[0],colors[2]);
- const quotaGap=await page.locator('.cc-users-full .usage-numbers').first().evaluate(el=>{const [used,quota]=el.children;return quota.getBoundingClientRect().left-used.getBoundingClientRect().right;});assert.ok(quotaGap>=0&&quotaGap<=8,'已用流量与额度应紧邻显示');
+ await expandUser(users[2].id);const quotaGap=await page.locator('.cc-users-full tr[data-key="'+users[2].id+'"] .cc-usage-cell .usage-numbers').evaluate(el=>{const [used,quota]=el.children;return quota.getBoundingClientRect().left-used.getBoundingClientRect().right;});assert.ok(quotaGap>=0&&quotaGap<=8,'已用流量与额度应紧邻显示');
  for(const user of[users[0],users[2]]){
   await openSubscription(user.id);const dialog=page.locator('dialog.cc-subscription-dialog[open]');
   await page.waitForFunction(title=>document.querySelector('dialog.cc-subscription-dialog[open] .panel-dialog-header h2')?.textContent===title,user.name+'的订阅',{timeout:5000,polling:100});
