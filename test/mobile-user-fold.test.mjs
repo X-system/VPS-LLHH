@@ -18,6 +18,7 @@ test('手机用户卡片默认折叠：摘要迁移、独立展开、刷新保�
  const selector='tr[data-key="'+user.id+'"]',row=page.locator(selector);
  assert.equal(await page.locator('.cc-users-full [data-user-fold][aria-expanded=false]').count(),20);
  assert.equal(await row.locator('[data-user-enable]').isVisible(),false);assert.equal(await row.locator('[data-user-fold]').isVisible(),true);
+ assert.ok((await row.locator('[data-user-fold]').boundingBox()).height>=44);
  assert.equal(await row.locator('[data-user-fold]').evaluate(b=>b.getAttribute('aria-controls').split(' ').every(id=>document.getElementById(id))),true);
  assert.equal(await row.locator('.cc-user-actions').isVisible(),false);assert.match(await row.locator('.cc-mobile-user-summary').innerText(),/在线/);
  for(const width of[320,360,393,430,768]){await page.setViewportSize({width,height:680});const layout=await row.evaluate(n=>{const r=n.getBoundingClientRect();return{height:r.height,overflow:document.documentElement.scrollWidth>innerWidth+1,summary:n.querySelector('.cc-mobile-user-summary').getBoundingClientRect().right,toggle:n.querySelector('[data-user-fold]').getBoundingClientRect().left};});assert.ok(layout.height<=110,JSON.stringify({width,...layout}));assert.equal(layout.overflow,false);assert.ok(layout.summary<=layout.toggle+1,JSON.stringify(layout));}
