@@ -1,0 +1,36 @@
+import{createHash}from'node:crypto';
+import{createIPGateway}from'../../../src/ip-gateway.mjs';
+import{createIPCollector}from'../../../src/online-ip-collector.mjs';
+import{normalizeIP}from'../../../src/online-ip.mjs';
+import{controllerAuthorizationValid}from'../../../src/controller-mode.mjs';
+import{linePermissions}from'../../../src/line-permissions.mjs';
+import{nodeIPAdmission}from'./ip-admission.mjs';
+
+export function createNodeIPMonitor({store,request,transport}){
+ const remote=nodeIPAdmission({store,transport});let gateway=null,collector=null,timer=null,starting=false,closed=false,latest=null,sending=false,lastSent=0,setup=null;
+ const internal=ip=>!ip||(store.get('online-ip-internal')||[]).includes(normalizeIP(ip));
+ const config=()=>{const raw=store.get('relay-config');return raw?JSON.parse(store.unseal(raw)):null;};
+ async function publish(snapshot){latest=snapshot;if(sending||closed)return;sending=true;try{while(latest&&!closed){const value=latest;latest=null;lastSent=store.clock();await remote({operation:'snapshot',snapshot:value,leases:gateway?.activeLeases()||[]});}}finally{sending=false;}}
+ async function finishSetup(){if(!setup)return;const{prepared,digest}=setup;try{const status=await request('status');store.set('service-status',{at:store.clock(),profiles:status.profiles,desired:status.desired});if(store.get('online-ip-tcp-installed')!==digest){const access=store.get('access-applied')||{};for(const stream of['vmess.att','vmess.direct'])delete access[stream];store.set('access-applied',access);store.set('online-ip-tcp-installed',digest);}const applied=store.get('online-ip-hy2-installed')||{};for(const stream of['hy2.att','hy2.direct'])if(status.profiles[stream]?.active&&applied[stream]!==digest){await request('reload-hy2-access',{stream});applied[stream]=digest;store.set('online-ip-hy2-installed',applied);}store.set('online-ip-installed',digest);store.set('online-ip-support',{version:1,gateway:true,at:store.clock()});setup=null;}catch{store.set('online-ip-support',{version:1,gateway:false,at:store.clock()});}}
+ async function ensure(){if(starting||closed||store.get('settings').role!=='relay'||!config())return;if(gateway){await finishSetup();return;}starting=true;let prepared;
+  try{
+   let relay=config();prepared=await request('online-ip-prepare');const secret=prepared.secret;
+   const validate=(id,stream)=>{const runtime=store.get('runtime'),user=store.db.prepare('SELECT enabled,expires FROM users WHERE id=?').get(id);return!!user?.enabled&&(user.expires===null||user.expires>store.clock())&&!runtime?.maintenance&&!runtime?.emergencyStop&&controllerAuthorizationValid(store)&&linePermissions(store,id).includes(stream);};
+   gateway=createIPGateway({port:prepared.port,secret,clock:store.clock,internalIP:internal,authenticate:validate,
+    admit:value=>{const policy=store.get('online-ip-policies')?.[value.userId];return policy?.action==='block'&&policy.threshold>0?remote(value):Promise.resolve({allowed:true});},
+    returnProfile:stream=>({host:'127.0.0.1',port:prepared.socksPorts[stream],credentials:{username:'ip-monitor',password:secret}}),
+    hy2Authenticate:async(path,input)=>{const match=/^\/hy2\/(att|direct)\/([A-Za-z0-9_-]{32,128})$/.exec(path||'');if(!match||match[2]!==relay.authServices?.secrets?.['hy2.'+match[1]])return{ok:false};const response=await fetch('http://127.0.0.1:'+relay.authServices.port+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input),redirect:'error',signal:AbortSignal.timeout(3000)});const result=await response.json();return result?.ok&&typeof result.id==='string'?{ok:true,id:result.id}:{ok:false};},
+    onChange:()=>{if(collector)void collector.tick().catch(()=>{});}
+   });
+   await gateway.listen();prepared=await request('online-ip-state',{secret,ready:true});relay={...relay,onlineIp:prepared};store.set('relay-config',store.seal(JSON.stringify(relay)));
+   const digest=createHash('sha256').update(JSON.stringify(prepared)).digest('hex');if(store.get('online-ip-installed')!==digest)setup={prepared,digest};
+   collector=createIPCollector({store,request,gateway,internalIP:internal,onChange:value=>void publish(value)});
+   timer=setInterval(async()=>{try{const value=await collector.tick();if(value&&store.clock()-lastSent>=5000)void publish(value);}catch{}},1000);timer.unref();
+   store.set('online-ip-support',{version:1,gateway:!setup,at:store.clock()});await finishSetup();await collector.tick().catch(()=>{});
+  }catch{
+   clearInterval(timer);collector?.close();collector=null;if(gateway){await gateway.close().catch(()=>{});gateway=null;}if(prepared?.secret)try{const inactive=await request('online-ip-state',{secret:prepared.secret,ready:false}),relay=config();if(relay)store.set('relay-config',store.seal(JSON.stringify({...relay,onlineIp:inactive})));}catch{}
+   store.set('online-ip-support',{version:1,gateway:false,at:store.clock()});
+  }finally{starting=false;}
+ }
+ return{ensure,async close(){closed=true;clearInterval(timer);collector?.close();await gateway?.close();}};
+}

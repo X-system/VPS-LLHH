@@ -8,6 +8,8 @@ import {lineIds} from '../../../src/line-permissions.mjs';
 import {usageDay} from '../../../src/user-ledger.mjs';
 import{userDelta,userPresence}from'../../control-next/src/traffic-perspective.mjs';
 import{createSubscriptionAccess,checkedSubscriptionAccess}from'./subscription-access.mjs';
+import{createOnlineIPMonitor}from'./online-ip.mjs';
+import{checkedIPPolicy}from'../../../src/online-ip.mjs';
 import {checkedControllerTarget} from './transport.mjs';
 
 const integer=(v,name)=>{if(!Number.isSafeInteger(v)||v<0)throw new HttpError(400,name+'格式不正确');return v;};
@@ -38,6 +40,7 @@ export function createControllerModel(store){
  CREATE TABLE IF NOT EXISTS cc_presence(node_id TEXT NOT NULL,user_id TEXT NOT NULL,at INTEGER NOT NULL,online INTEGER NOT NULL,up REAL NOT NULL,down REAL NOT NULL,last_seen INTEGER,PRIMARY KEY(node_id,user_id));`);
  if(!db.prepare('PRAGMA table_info(cc_nodes)').all().some(x=>x.name==='removed'))db.exec('ALTER TABLE cc_nodes ADD COLUMN removed INTEGER');
  return createSubscriptionAccess(store);});
+ const onlineIPs=createOnlineIPMonitor(store);if(store.get('online-ip-command-generation')!==1)store.transaction(()=>{db.exec('UPDATE cc_nodes SET revision=revision+1');store.set('online-ip-command-generation',1);});
  function node(id){const row=db.prepare('SELECT * FROM cc_nodes WHERE id=?').get(id);if(!row)throw new HttpError(404,'服务器不存在');return row;}
  function authorizeReport(id,bearer){if(!identifier(id)||typeof bearer!=='string')throw new HttpError(401,'服务器上报验证失败');const n=node(id);if(digest(bearer)!==n.report_hash)throw new HttpError(401,'服务器上报验证失败');return n;}
  function account(id){const row=db.prepare('SELECT * FROM cc_users WHERE id=? AND deleted IS NULL').get(id);if(!row)throw new HttpError(404,'用户不存在');return row;}
@@ -58,31 +61,34 @@ export function createControllerModel(store){
  function presence(id){const rows=db.prepare('SELECT p.*,n.contact,n.removed FROM cc_presence p JOIN cc_nodes n ON n.id=p.node_id WHERE user_id=?').all(id),fresh=rows.filter(x=>x.removed===null&&x.contact!==null&&now()>=x.at&&now()-x.at<15000&&now()-x.contact<20000),lastSeen=Math.max(store.db.prepare('SELECT at FROM cc_last_seen WHERE user_id=?').get(id)?.at||0,...rows.map(x=>x.last_seen||0))||null;return{online:fresh.some(x=>x.online===1),lastOnline:lastSeen,speedUp:fresh.reduce((s,x)=>s+x.up,0),speedDown:fresh.reduce((s,x)=>s+x.down,0)};}
  function grants(id){return db.prepare('SELECT node_id nodeId,stream FROM cc_grants WHERE user_id=? AND enabled=1 ORDER BY node_id,stream').all(id);}
  function assignedNodes(id){return db.prepare('SELECT DISTINCT node_id FROM cc_grants WHERE user_id=?').all(id).map(row=>row.node_id);}
- function users(){return db.prepare('SELECT id,name,enabled,quota,expires,created FROM cc_users WHERE deleted IS NULL ORDER BY created DESC,id').all().map(row=>({...row,enabled:!!row.enabled,subscriptionAccess:subscriptionAccess.view(row.id),grants:grants(row.id),usage:usage(row.id),...presence(row.id)}));}
+ function users(){return db.prepare('SELECT id,name,enabled,quota,expires,created FROM cc_users WHERE deleted IS NULL ORDER BY created DESC,id').all().map(row=>{const onlineIp=onlineIPs.view(row.id);return{...row,enabled:!!row.enabled,subscriptionAccess:subscriptionAccess.view(row.id),onlineIp,grants:grants(row.id),usage:usage(row.id),...presence(row.id),...(onlineIp.observed?{online:onlineIp.online}:{})};});}
  function checkedUser(input){
-  if(!input||Object.keys(input).some(k=>!['name','enabled','quota','expires','grants','subscriptionAccess'].includes(k)))throw new HttpError(400,'用户设置格式不正确');
+  if(!input||Object.keys(input).some(k=>!['name','enabled','quota','expires','grants','subscriptionAccess','onlineIpPolicy'].includes(k)))throw new HttpError(400,'用户设置格式不正确');
+  if(input.onlineIpPolicy!==undefined)checkedIPPolicy(input.onlineIpPolicy);
   const name=text(input.name,'用户名称',{max:48}),enabled=input.enabled??true,quota=input.quota??null,expires=input.expires??null;
   if(typeof enabled!=='boolean')throw new HttpError(400,'启用状态不正确');if(expires!==null&&expires>253402300799999)throw new HttpError(400,'年份最多输入4位');for(const v of[quota,expires])if(v!==null)integer(v,'流量或到期时间');
   if(!Array.isArray(input.grants)||input.grants.length>1000)throw new HttpError(400,'请选择用户可用线路');const seen=new Set();
   const checked=input.grants.map(g=>{const key=g?.nodeId+':'+g?.stream;if(seen.has(key)||!identifier(g?.nodeId)||!lineIds.includes(g?.stream))throw new HttpError(400,'分配的线路重复或格式错误');seen.add(key);const n=node(g.nodeId);if(n.removed!==null||n.role!=='relay'||!JSON.parse(n.snapshot).lines.some(x=>x.id===g.stream&&x.state!=='stopped'))throw new HttpError(400,'所选线路不存在，请刷新线路列表');return{nodeId:g.nodeId,stream:g.stream};});
+  if(input.onlineIpPolicy?.action==='block'&&input.onlineIpPolicy.threshold>0){const pending=[...new Set(checked.map(g=>g.nodeId))].filter(id=>store.get('next-info-'+id)?.onlineIp?.gateway!==true);if(pending.length)throw new HttpError(409,'这些服务器尚未准备好在线IP阻断，请先更新或等待同步：'+pending.map(id=>node(id).name).join('、'));}
   return{name,enabled,quota,expires,grants:checked,...(input.subscriptionAccess===undefined?{}:{subscriptionAccess:checkedSubscriptionAccess(input.subscriptionAccess)})};
  }
- function saveUser(input,id){const next=checkedUser(input);return store.transaction(()=>{
+ function saveUser(input,id){const next=checkedUser({...input,onlineIpPolicy:input.onlineIpPolicy??(id?onlineIPs.policy(id):undefined)});return store.transaction(()=>{
   const old=id?account(id):null,idValue=id||randomUUID();
   if(db.prepare('SELECT id FROM cc_users WHERE name=? AND id<>?').get(next.name,idValue))throw new HttpError(409,'用户名称已存在');
   const touched=new Set([...assignedNodes(idValue),...next.grants.map(g=>g.nodeId)]);
   if(old)db.prepare('UPDATE cc_users SET name=?,enabled=?,quota=?,expires=? WHERE id=?').run(next.name,Number(next.enabled),next.quota,next.expires,idValue);
   else db.prepare('INSERT INTO cc_users VALUES(?,?,?,?,?,?,?,?,?)').run(idValue,next.name,Number(next.enabled),next.quota,next.expires,store.seal(JSON.stringify({vmess:randomUUID(),hy2:token()})),digest(token()),null,now());
   if(next.subscriptionAccess)subscriptionAccess.set(idValue,next.subscriptionAccess);
+  if(input.onlineIpPolicy!==undefined)onlineIPs.save(idValue,input.onlineIpPolicy,{touch:false});
   db.prepare('UPDATE cc_grants SET enabled=0 WHERE user_id=?').run(idValue);
   for(const g of next.grants)db.prepare('INSERT INTO cc_grants VALUES(?,?,?,1) ON CONFLICT(user_id,node_id,stream) DO UPDATE SET enabled=1').run(idValue,g.nodeId,g.stream);
   for(const n of touched)db.prepare('UPDATE cc_nodes SET revision=revision+1 WHERE id=?').run(n);
-  store.audit(old?'总控修改用户':'总控创建用户',{id:idValue});return users().find(x=>x.id===idValue);
+  onlineIPs.alert(idValue);store.audit(old?'总控修改用户':'总控创建用户',{id:idValue});return users().find(x=>x.id===idValue);
  });}
  function deleteUser(id){return store.transaction(()=>{account(id);for(const nodeId of assignedNodes(id))db.prepare('UPDATE cc_nodes SET revision=revision+1 WHERE id=?').run(nodeId);db.prepare('UPDATE cc_users SET enabled=0,deleted=?,subscription=?,name=? WHERE id=?').run(now(),digest(token()),'deleted-'+id,id);db.prepare('UPDATE cc_grants SET enabled=0 WHERE user_id=?').run(id);db.prepare('DELETE FROM cc_suspended_grants WHERE user_id=?').run(id);store.audit('总控删除用户',{id});return{ok:true};});}
  function deletedUsage(){return db.prepare('SELECT COALESCE(SUM(d.up),0) up,COALESCE(SUM(d.down),0) down FROM cc_days d JOIN cc_users u ON u.id=d.user_id WHERE u.deleted IS NOT NULL AND substr(d.day,1,7)=?').get(period(now()));}
  function refreshQuotas(){for(const u of db.prepare('SELECT id,quota FROM cc_users WHERE enabled=1 AND deleted IS NULL AND quota IS NOT NULL').all()){const used=usage(u.id).month,blocked=used.up+used.down>=u.quota,key='cc-quota-'+u.id;if(store.get(key)!==blocked){store.set(key,blocked);for(const n of assignedNodes(u.id))db.prepare('UPDATE cc_nodes SET revision=revision+1 WHERE id=?').run(n);}}}
- function command(id){refreshQuotas();const n=node(id);return{controllerId:store.get('identity'),nodeId:id,revision:n.revision,offlinePolicy:'keep-last',users:db.prepare('SELECT DISTINCT u.* FROM cc_users u JOIN cc_grants g ON g.user_id=u.id WHERE g.node_id=? ORDER BY u.id').all(id).map(u=>{const current=usage(u.id).month;return{id:u.id,name:u.name,enabled:!store.get('next-service-controls')?.[id]?.desiredPaused&&n.removed===null&&!u.deleted&&!!u.enabled&&(u.quota===null||current.up+current.down<u.quota),expires:u.expires,credentials:JSON.parse(store.unseal(u.credentials)),lines:u.deleted?[]:grants(u.id).filter(g=>g.nodeId===id&&!servicePaused(id,{id:g.stream},true)).map(g=>g.stream)};})};}
+ function command(id){refreshQuotas();const n=node(id);return{controllerId:store.get('identity'),nodeId:id,revision:n.revision,offlinePolicy:'keep-last',onlineIpInternal:db.prepare("SELECT snapshot FROM cc_nodes WHERE removed IS NULL").all().flatMap(r=>{const s=JSON.parse(r.snapshot);return s.publicIPv4?[s.publicIPv4]:[]}).concat(store.get('online-ip-server-addresses')||[]),users:db.prepare('SELECT DISTINCT u.* FROM cc_users u JOIN cc_grants g ON g.user_id=u.id WHERE g.node_id=? ORDER BY u.id').all(id).map(u=>{const current=usage(u.id).month;return{id:u.id,name:u.name,enabled:!store.get('next-service-controls')?.[id]?.desiredPaused&&n.removed===null&&!u.deleted&&!!u.enabled&&(u.quota===null||current.up+current.down<u.quota),expires:u.expires,onlineIpPolicy:onlineIPs.policy(u.id),credentials:JSON.parse(store.unseal(u.credentials)),lines:u.deleted?[]:grants(u.id).filter(g=>g.nodeId===id&&!servicePaused(id,{id:g.stream},true)).map(g=>g.stream)};})};}
  function portChange(id,bearer,input){
   const n=authorizeReport(id,bearer);if(n.removed!==null)throw new HttpError(401,'服务器上报验证失败');
   const snapshot=JSON.parse(n.snapshot);if(!snapshot.lines.some(l=>l.id===input.stream))throw new HttpError(409,'线路不存在');
@@ -124,6 +130,7 @@ export function createControllerModel(store){
     // One aggregate interval per user, even if multiple nodes report simultaneously.
     const key='cc-online-'+p.userId,last=store.get(key);if(presence(p.userId).online&&at>=sampleObservedAt&&at-sampleObservedAt<15000&&before.get(p.userId)?.online&&last!==undefined){const elapsed=Math.max(0,Math.min(15000,at-last,at-Date.parse(day+'T00:00:00+08:00')));db.prepare('INSERT INTO cc_days VALUES(?,?,0,0,?) ON CONFLICT(user_id,day) DO UPDATE SET online_ms=online_ms+excluded.online_ms').run(p.userId,day,elapsed);}if(at>=sampleObservedAt&&at-sampleObservedAt<15000)store.set(key,at);
    }
+   onlineIPs.accept(id,input);onlineIPs.renew(id,input.onlineIpLeases||[],input.sampledAt??now());for(const p of input.presence)onlineIPs.alert(p.userId);
    const samples=users();db.prepare('INSERT INTO cc_history VALUES(?,?,?) ON CONFLICT(at) DO UPDATE SET up=excluded.up,down=excluded.down').run(Math.floor(at/5000)*5000,samples.reduce((s,u)=>s+u.speedUp,0),samples.reduce((s,u)=>s+u.speedDown,0));db.prepare('DELETE FROM cc_history WHERE at<?').run(at-86400000);
    return{ack:input.sequence,command:command(id)};
   });
@@ -151,5 +158,5 @@ export function createControllerModel(store){
   checkedOrder(Object.keys(values),groups.map(n=>n.id));const lines={...store.get('cc-line-order')};for(const n of groups)lines[n.id]=checkedOrder(values[n.id],n.lines.map(l=>l.id));
   store.transaction(()=>{store.set('cc-node-order',order);store.set('cc-line-order',lines);store.audit('调整总控线路显示与订阅顺序');});return{ok:true};
  }if(input.nodeId){const n=list.find(n=>n.id===input.nodeId);if(!n)throw new HttpError(409,'服务器已变化');store.set('cc-line-order',{...store.get('cc-line-order'),[n.id]:checkedOrder(input.order,n.lines.map(l=>l.id))});}else store.set('cc-node-order',checkedOrder(input.order,list.map(n=>n.id)));store.audit('调整总控线路显示与订阅顺序');return{ok:true};}
- return{authorizeReport,renameNode,saveOrder,enrollmentPlan,removeNode,history,renameLine,renameLines,nodes,addNode,users,saveUser,deleteUser,setSubscriptionAccess,resetSubscription,deletedUsage,command,report,portChange,subscription,resolveSubscription,usage,nodeTarget:id=>{const value=JSON.parse(store.unseal(node(id).target));if(!value)throw new HttpError(409,'该服务器尚未重新接入');return value;}};
+ return{onlineIPs,authorizeReport,renameNode,saveOrder,enrollmentPlan,removeNode,history,renameLine,renameLines,nodes,addNode,users,saveUser,deleteUser,setSubscriptionAccess,resetSubscription,deletedUsage,command,report,portChange,subscription,resolveSubscription,usage,nodeTarget:id=>{const value=JSON.parse(store.unseal(node(id).target));if(!value)throw new HttpError(409,'该服务器尚未重新接入');return value;}};
 }

@@ -20,9 +20,10 @@ import{enableUserPerspective}from'./traffic-perspective.mjs';
 export function createControlNextService({store, origin, tls, fetch,model,request}) {
   if(model)enableUserPerspective(store);
   let origins=origin?.startsWith('https://')?[origin]:[],lastAddressCheck=0,checkingAddress=null;
+  function internalAddresses(){const addresses=[...new Set([...coordinator.nodes().map(n=>n.ipv4),store.get('online-ip-controller-address')].filter(ip=>isIP(ip)===4))].sort();if(JSON.stringify(addresses)!==JSON.stringify(store.get('online-ip-server-addresses')||[]))store.transaction(()=>{store.set('online-ip-server-addresses',addresses);store.db.exec('UPDATE cc_nodes SET revision=revision+1');});}
   const coordinator = createCoordinator(store,{
     onEnroll(node){if(!model)return;const secret=token();store.set('next-report-'+node.id,store.seal(secret));store.set('next-joined-'+node.id,store.clock());model.addNode({snapshot:{nodeId:node.id,serverName:node.name,role:node.role,lines:[]},reportToken:secret,pull:true});store.db.prepare('UPDATE cc_nodes SET contact=? WHERE id=?').run(store.clock(),node.id);},
-    onReport(id,input){if(store.get('next-disconnected-'+id))return{disconnected:true};if(!model)return null;const encoded=store.get('next-report-'+id);if(!encoded)throw new HttpError(401,'服务器报告身份缺失');const result=model.report(id,store.unseal(encoded),input);if(input.next&&typeof input.next==='object'){const{measurements,ports,...info}=input.next;store.set('next-info-'+id,info);}metrics?.accept(id,input);controls?.reconcile();return{...result,origins,serverName:coordinator.nodes().find(n=>n.id===id)?.name};},
+    onReport(id,input){if(model)internalAddresses();if(store.get('next-disconnected-'+id))return{disconnected:true};if(!model)return null;const encoded=store.get('next-report-'+id);if(!encoded)throw new HttpError(401,'服务器报告身份缺失');const result=model.report(id,store.unseal(encoded),input);if(input.next&&typeof input.next==='object'){const{measurements,ports,...info}=input.next;store.set('next-info-'+id,info);}metrics?.accept(id,input);controls?.reconcile();return{...result,origins,serverName:coordinator.nodes().find(n=>n.id===id)?.name};},
     onResult(task,receipt){
       if(task.operation==='node.disconnect'&&receipt.status==='succeeded'){store.set('next-disconnected-'+task.node_id,true);if(model){const values=store.get('next-service-controls')||{};values[task.node_id]={desiredPaused:true,effectivePaused:true,pending:false,at:store.clock(),targets:[]};store.set('next-service-controls',values);for(const n of model.nodes())if(store.get('next-job-'+n.id)?.exitNodeId===task.node_id)store.db.prepare('UPDATE cc_nodes SET revision=revision+1 WHERE id=?').run(n.id);model.removeNode(task.node_id);}coordinator.revoke(task.node_id);store.audit('服务器已断开并确认停服',{id:task.node_id});return;}
       if(!model||!task.operation.startsWith('line.')||store.clock()-(store.get('next-joined-'+task.node_id)||0)<300000)return;
@@ -33,7 +34,7 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
   });
   const controls=model?serverControls({store,model,coordinator}):null;
   const metrics=model?serverMetrics({store,model}):null;
-  const paths = new Set([machinePath, enrollmentPath,'/machine/v2/update']);
+  const paths = new Set([machinePath, enrollmentPath,'/machine/v2/update','/machine/v2/ip-admission']);
   const tcp=tcpJobs({store,coordinator});
   const jobs=configurationJobs({store,coordinator,fetch,tcp});
   function download(req,res,path){
@@ -50,6 +51,7 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
   }
   function machine(path, envelope) {
     try {
+      if(path==='/machine/v2/ip-admission')return coordinator.ipAdmission(envelope,input=>{if(!model)throw new HttpError(501,'当前实例不支持在线IP监控');if(input.operation==='snapshot'){model.onlineIPs.accept(input.nodeId,{sampledAt:input.at,onlineIps:input.snapshot});model.onlineIPs.renew(input.nodeId,input.leases||[],input.at);for(const u of model.users())model.onlineIPs.alert(u.id);return{allowed:true};}const granted=store.db.prepare('SELECT 1 FROM cc_grants g JOIN cc_users u ON u.id=g.user_id WHERE g.node_id=? AND g.user_id=? AND g.stream=? AND g.enabled=1 AND u.deleted IS NULL AND u.enabled=1').get(input.nodeId,input.userId,input.stream);if(!granted&&!input.release)return{allowed:false,reason:'用户或线路未授权'};return model.onlineIPs.admit(input);});
       if(path==='/machine/v2/update'){
         let bundle;
         // Authenticate before accessing the installation cache, including when it is missing.
@@ -125,7 +127,7 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
   }
   function tick(){
     controls?.reconcile();tcp.tick();jobs.tick();metrics?.tick();
-    if(request&&!checkingAddress&&store.clock()-lastAddressCheck>60000){lastAddressCheck=store.clock();checkingAddress=request('pairing-ip-certificate').then(value=>{const candidates=[];if(value?.ip&&isIP(value.ip)===4&&value.notAfter>store.clock()){const url=new URL(origin);url.hostname=value.ip;url.protocol='https:';candidates.push(url.origin);}if(origin?.startsWith('https://'))candidates.push(origin);origins=[...new Set(candidates)];}).catch(()=>{}).finally(()=>{checkingAddress=null;});}
+    if(request&&!checkingAddress&&store.clock()-lastAddressCheck>60000){lastAddressCheck=store.clock();checkingAddress=Promise.allSettled([request('inspect').then(info=>{if(model&&isIP(info?.publicIPv4)===4){store.set('online-ip-controller-address',info.publicIPv4);internalAddresses();}}),request('pairing-ip-certificate').then(value=>{const candidates=[];if(value?.ip&&isIP(value.ip)===4&&value.notAfter>store.clock()){const url=new URL(origin);url.hostname=value.ip;url.protocol='https:';candidates.push(url.origin);}if(origin?.startsWith('https://'))candidates.push(origin);origins=[...new Set(candidates)];})]).finally(()=>{checkingAddress=null;});}
     for(const node of model?.nodes()||[]){
       if(!node.online||store.clock()-(store.get('next-joined-'+node.id)||0)<300000||store.get('next-job-'+node.id)?.state==='running')continue;
       for(const line of node.lines)observeIncident(store,'next-line:'+node.id+':'+line.id,{failed:line.state==='unavailable'&&!line.paused,type:'service.failed',line:line.name,body:`“${line.name}”运行异常，请检查线路。`,recoveryType:line.state==='stopped'||line.paused?'monitor.closed':'monitor.recovered',recoveryBody:line.paused?`“${line.name}”服务已暂停，本次异常监控结束。`:line.state==='stopped'?`“${line.name}”已主动停止，本次异常监控结束。`:`“${line.name}”已恢复正常。`,graceMs:15000});

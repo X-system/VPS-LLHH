@@ -7,6 +7,7 @@ import {openControlState} from '../apps/control-next/src/state.mjs';
 import {createCoordinator} from '../apps/control-next/src/coordinator.mjs';
 import {createWorker} from '../apps/control-next/src/worker.mjs';
 import {signed, identity} from '../apps/control-next/src/protocol.mjs';
+import{nodeIPAdmission}from'../apps/control-next/src/ip-admission.mjs';
 import {cloudflareDomains} from '../apps/control-next/src/cloudflare.mjs';
 import {fixedExecutor} from '../apps/control-next/src/executor.mjs';
 
@@ -210,3 +211,5 @@ test('断开请求离线超过一小时仍排队，重新上线时领取新有�
  const f=fixture(t),task=f.coordinator.queue(f.worker.nodeId,'node.disconnect',{}, {ttl:3600000});
  f.advance(7200000);await f.tick();await f.tick();assert.equal(f.coordinator.taskView(task.id).status,'succeeded');assert.equal(f.count,1);
 });
+
+test('在线IP请求签名、身份与时效校验；重复请求仅执行一次，失联不影响数据面',async t=>{const f=fixture(t),self=f.agent.get('agent-identity'),input={nodeId:f.worker.nodeId,at:f.agent.clock(),nonce:'11111111-1111-4111-8111-111111111111',userId:'fixture',ip:'203.0.113.1',connection:'fixture'};let decisions=0;const envelope=signed('ip-admission-request',input,f.agent.unseal(self.secret)),decide=()=>{decisions++;return{allowed:false};};const first=f.coordinator.ipAdmission(envelope,decide);assert.equal(first.value.allowed,false);assert.deepEqual(f.coordinator.ipAdmission(envelope,decide),first);assert.equal(decisions,1);assert.throws(()=>f.coordinator.ipAdmission({...envelope,value:{...input,ip:'203.0.113.2'}},decide),/验证失败/);f.advance(60001);assert.throws(()=>f.coordinator.ipAdmission(envelope,decide),/已失效/);f.agent.set('next-origin','https://controller.example.com');const admit=nodeIPAdmission({store:f.agent,transport:async()=>{throw Error('offline');}});assert.equal((await admit({userId:'fixture',ip:'203.0.113.1'})).allowed,true);});

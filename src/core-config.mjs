@@ -2,6 +2,7 @@ import{componentValue}from'./component.mjs';
 import { isIP } from 'node:net';
 import { HttpError } from './validation.mjs';
 import{allowsLine}from'./line-permissions.mjs';
+import{gatewayCredential}from'./ip-gateway.mjs';
 
 function requireValue(condition,message){if(!condition)throw new HttpError(400,message);}
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -32,6 +33,7 @@ export function validateRelay(input){
   requireValue(new Set(Object.values(input.uids)).size===4,'四个服务必须使用独立UID');
   if(input.controlUid!==undefined)requireValue(Number.isInteger(input.controlUid)&&input.controlUid>=100&&input.controlUid<=60000&&!Object.values(input.uids).includes(input.controlUid),'管理服务UID错误');
   const statsPorts=Object.values(input.stats).map(item=>item.port);
+  if(input.onlineIp){const gateway=input.onlineIp;requireValue(typeof gateway.ready==='boolean','在线IP网关状态错误');port(gateway.port);if(typeof gateway.secret!=='string'||!/^[A-Za-z0-9_-]{32,128}$/.test(gateway.secret))throw new HttpError(400,'在线IP网关密钥格式错误');const internal=[gateway.port,...['vmess.att','vmess.direct'].map(id=>port(gateway.socksPorts?.[id]))];requireValue(new Set([...statsPorts,...internal,input.authServices?.port].filter(Boolean)).size===statsPorts.length+internal.length+(input.authServices?1:0),'在线IP内部端口重复');requireValue(!internal.some(p=>Object.values(input.ports).some(group=>Object.values(group).includes(p))),'在线IP内部端口与线路冲突');}
   requireValue(new Set(statsPorts).size===4,'统计接口端口不能重复');
   requireValue(!statsPorts.some(value=>Object.values(input.ports).some(group=>Object.values(group).includes(value))),'统计端口不能与公网入口冲突');
   if(input.authServices){
@@ -52,7 +54,7 @@ export function buildRelayConfigs(raw,users,now=Date.now()){
     const stats=config.stats[name];
     if(protocol==='hy2'){
       result[name]={listen:`0.0.0.0:${config.ports.hy2[exit]}`,tls:{cert:componentValue('/etc/vps-panel/certs/fullchain.pem'),key:componentValue('/etc/vps-panel/certs/privkey.pem'),sniGuard:'strict'},
-        auth:config.authServices?{type:'http',http:{url:`http://127.0.0.1:${config.authServices.port}/hy2/${exit}/${config.authServices.secrets['hy2.'+exit]}`,insecure:false}}:{type:'userpass',userpass:Object.fromEntries(selected.map(user=>[user.id,user.credentials.hy2]))},
+        auth:config.authServices?{type:'http',http:{url:`http://127.0.0.1:${config.onlineIp?.ready?config.onlineIp.port:config.authServices.port}/hy2/${exit}/${config.authServices.secrets['hy2.'+exit]}`,insecure:false}}:{type:'userpass',userpass:Object.fromEntries(selected.map(user=>[user.id,user.credentials.hy2]))},
         ignoreClientBandwidth:true,resolver:{type:'udp',udp:{addr:'1.1.1.1:53',timeout:'4s'}},
         outbounds:[{name:'default',type:'direct',direct:{mode:'4',bindDevice:device}}],
         acl:{inline:['reject(0.0.0.0/8)','reject(127.0.0.0/8)','reject(10.0.0.0/8)','reject(100.64.0.0/10)','reject(172.16.0.0/12)','reject(192.168.0.0/16)','reject(169.254.0.0/16)','reject(198.18.0.0/15)','reject(224.0.0.0/3)','reject(::1/128)','reject(fc00::/7)','reject(fe80::/10)','default(all)']},
@@ -66,6 +68,15 @@ export function buildRelayConfigs(raw,users,now=Date.now()){
         outbounds:[{tag:'default',protocol:'freedom',settings:{domainStrategy:'UseIPv4'},streamSettings:{sockopt:{interface:device}}},{tag:'block',protocol:'blackhole'}],
         routing:{rules:[{type:'field',inboundTag:['api-in'],outboundTag:'api'},{type:'field',ip:['0.0.0.0/8','127.0.0.0/8','10.0.0.0/8','100.64.0.0/10','172.16.0.0/12','192.168.0.0/16','169.254.0.0/16','198.18.0.0/15','224.0.0.0/3','::/0'],outboundTag:'block'}]}};
     }
+    if(protocol==='vmess'&&config.onlineIp?.ready){
+      const gateway=config.onlineIp,core=result[name],blocked=selected.filter(u=>u.ipGatewayEnabled||u.onlineIpPolicy?.action==='block'&&u.onlineIpPolicy.threshold>0);
+      core.policy.levels['1']={statsUserUplink:false,statsUserDownlink:false,statsUserOnline:false};
+      core.inbounds.push({tag:'ip-monitor-return',listen:'127.0.0.1',port:gateway.socksPorts[name],protocol:'socks',settings:{auth:'password',accounts:[{user:'ip-monitor',pass:gateway.secret}],userLevel:1,udp:true,ip:'127.0.0.1'}});
+      core.routing.rules.splice(2,0,{type:'field',inboundTag:['ip-monitor-return'],outboundTag:'default'});
+      core.outbounds[0].settings.finalRules=[{action:'block',ip:['0.0.0.0/8','127.0.0.0/8','10.0.0.0/8','100.64.0.0/10','172.16.0.0/12','192.168.0.0/16','169.254.0.0/16','198.18.0.0/15','224.0.0.0/3','::/0']}];
+      core.outbounds.push({tag:'ip-source-header',protocol:'freedom',settings:{proxyProtocol:2,finalRules:[{action:'allow',ip:['127.0.0.1/32'],network:'tcp',port:String(gateway.port)},{action:'allow',ip:['127.0.0.0/8'],network:'udp',port:String(gateway.port)},{action:'block'}]}});
+      for(const user of blocked){const tag='ip-limit-'+user.id;core.outbounds.push({tag,protocol:'socks',settings:{servers:[{address:'127.0.0.1',port:gateway.port,users:[{user:user.id+'/'+name,pass:gatewayCredential(gateway.secret,user.id,name)}]}]},streamSettings:{network:'tcp',sockopt:{dialerProxy:'ip-source-header'}}});core.routing.rules.push({type:'field',user:[user.id],outboundTag:tag});}
+    }
   }
   return result;
 }
@@ -75,7 +86,7 @@ export function buildFailClosed(raw,{panelPort,panelPorts=[]}={}){
   const managementPorts=[...new Set([panelPort,...panelPorts].filter(value=>value!==undefined))].sort((a,b)=>a-b);
   for(const panelPort of managementPorts){
     port(panelPort);
-    requireValue(![...Object.values(config.stats).map(value=>value.port),config.authServices?.port,...Object.values(config.ports).flatMap(value=>Object.values(value))].includes(panelPort),'管理端口不能与协议或内部接口重叠');
+    requireValue(![...Object.values(config.stats).map(value=>value.port),config.authServices?.port,config.onlineIp?.port,...Object.values(config.onlineIp?.socksPorts||{}),...Object.values(config.ports).flatMap(value=>Object.values(value))].includes(panelPort),'管理端口不能与协议或内部接口重叠');
   }
   return componentValue(`table inet vps_panel_guard {
  chain reply_route {
@@ -84,8 +95,9 @@ ${['vmess','hy2'].map(protocol=>`  meta skuid ${config.uids[protocol+'.att']} ct
  }
  chain output {
   type filter hook output priority -5; policy accept;
-  oifname "lo" ip daddr 127.0.0.1 ct direction original tcp dport { ${Object.values(config.stats).map(stats=>stats.port).join(', ')} } meta skuid { ${[0,...(config.controlUid===undefined?[]:[config.controlUid])].join(', ')} } accept
-  oifname "lo" ip daddr 127.0.0.1 ct direction original tcp dport { ${Object.values(config.stats).map(stats=>stats.port).join(', ')} } counter reject
+  oifname "lo" ip daddr 127.0.0.1 ct direction original tcp dport { ${[...Object.values(config.stats).map(stats=>stats.port),...Object.values(config.onlineIp?.socksPorts||{})].join(', ')} } meta skuid { ${[0,...(config.controlUid===undefined?[]:[config.controlUid])].join(', ')} } accept
+  oifname "lo" ip daddr 127.0.0.1 ct direction original tcp dport { ${[...Object.values(config.stats).map(stats=>stats.port),...Object.values(config.onlineIp?.socksPorts||{})].join(', ')} } counter reject
+${config.onlineIp?`  oifname \"lo\" ip daddr 127.0.0.1 ct direction original tcp dport ${config.onlineIp.port} meta skuid { ${[0,...(config.controlUid===undefined?[]:[config.controlUid]),...Object.values(config.uids)].join(', ')} } accept\n  oifname \"lo\" ip daddr 127.0.0.1 ct direction original tcp dport ${config.onlineIp.port} counter reject`:''}
 ${config.authServices?`  oifname "lo" ip daddr 127.0.0.1 ct direction original tcp dport ${config.authServices.port} meta skuid { ${[0,...(config.controlUid===undefined?[]:[config.controlUid]),...Object.values(config.uids)].join(', ')} } accept\n  oifname "lo" ip daddr 127.0.0.1 ct direction original tcp dport ${config.authServices.port} counter reject`:''}
 ${config.attEnabled===false?'':`  meta mark 51820 oifname "${config.physicalInterface}" ip daddr ${config.endpointIPv4} udp dport ${config.endpointPort} accept`}
 ${['vmess','hy2'].flatMap(protocol=>['att','direct'].map(exit=>{
@@ -94,7 +106,8 @@ ${['vmess','hy2'].flatMap(protocol=>['att','direct'].map(exit=>{
   // Only direct profiles may reach this host's public management listener locally.
   // FIB lookup follows assigned addresses without trusting a stale configured public IP.
   const panel=exit==='direct'&&managementPorts.length?`  meta skuid ${uid} oifname "lo" fib daddr type local ct direction original tcp dport ${managementPorts.length===1?managementPorts[0]:'{ '+managementPorts.join(', ')+' }'} accept\n`:'';
-  return `${auth}  meta skuid ${uid} oifname "lo" ct direction reply tcp sport ${config.stats[protocol+'.'+exit].port} accept\n  meta skuid ${uid} ct direction reply ${transport} sport ${listen} accept\n  meta skuid ${uid} meta nfproto ipv6 counter reject\n  meta skuid ${uid} ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } counter reject\n${panel}  meta skuid ${uid} oifname "${exit==='att'?config.wireguardInterface:config.physicalInterface}" accept\n  meta skuid ${uid} counter reject`;
+  const ipGate=config.onlineIp?`  meta skuid ${uid} oifname \"lo\" ip daddr 127.0.0.1 tcp dport ${config.onlineIp.port} accept\n  meta skuid ${uid} oifname \"lo\" ip daddr 127.0.0.0/8 udp dport ${config.onlineIp.port} accept\n${protocol==='vmess'?`  meta skuid ${uid} oifname \"lo\" ct direction reply tcp sport ${config.onlineIp.socksPorts[protocol+'.'+exit]} accept\n  meta skuid ${uid} oifname \"lo\" ip daddr 127.0.0.1 ct direction reply udp accept\n`:''}`:'';
+  return `${ipGate}${auth}  meta skuid ${uid} oifname "lo" ct direction reply tcp sport ${config.stats[protocol+'.'+exit].port} accept\n  meta skuid ${uid} ct direction reply ${transport} sport ${listen} accept\n  meta skuid ${uid} meta nfproto ipv6 counter reject\n  meta skuid ${uid} ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } counter reject\n${panel}  meta skuid ${uid} oifname "${exit==='att'?config.wireguardInterface:config.physicalInterface}" accept\n  meta skuid ${uid} counter reject`;
 })).join('\n')}
  }
 }

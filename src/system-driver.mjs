@@ -1,3 +1,6 @@
+import{checkedIPPolicy}from'./online-ip.mjs';
+import{hy2SourceJournal}from'./hy2-sources.mjs';
+import{freeProxyPort}from'../apps/control-next/src/proxy-settings.mjs';
 import{listenPorts}from'./listen-ports.mjs';
 import{setTimeout as portWait}from'node:timers/promises';
 import{createLinePortDriver}from'./line-port-driver.mjs';
@@ -152,7 +155,7 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
    if(network.wireguardInterface!==config.wireguardInterface||network.physicalInterface!==config.physicalInterface||peer.endpointIPv4!==config.endpointIPv4||peer.endpointPort!==config.endpointPort||peer.publicKey!==config.endpointPublicKey)throw new Error('线路与已保存的WG配对不一致');
   }
   if(!Array.isArray(users)||users.length>10000)throw new Error('用户列表错误');
-  const clean=users.map(row=>({...validateUser({name:row.name,enabled:!!row.enabled,protocols:row.protocols,exits:row.exits,quota:row.quota,expires:row.expires,lines:row.lines}),id:row.id,credentials:row.credentials,up:row.up||0,down:row.down||0}));
+  const clean=users.map(row=>({...validateUser({name:row.name,enabled:!!row.enabled,protocols:row.protocols,exits:row.exits,quota:row.quota,expires:row.expires,lines:row.lines}),id:row.id,ipGatewayEnabled:row.ipGatewayEnabled===true,onlineIpPolicy:row.onlineIpPolicy?checkedIPPolicy(row.onlineIpPolicy):{threshold:0,action:'notify'},credentials:row.credentials,up:row.up||0,down:row.down||0}));
   const generated=buildRelayConfigs(config,clean);
   // Stop before changing routes/guards; no partially configured public proxy becomes usable.
   for(const stream of streams)await stop(stream);
@@ -298,7 +301,15 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
    return{uids,controlUid:accounts[componentValue('vps-panel')].uid,panelPort:Number(env.VPS_PORT),panelPorts:[Number(env.VPS_PORT),Number((await otherPanelEnvironment())?.VPS_PORT)].filter(Number.isInteger),publicIPv4,physicalInterface:iface||null,systemChangesEnabled:true,stopTokens:Object.fromEntries(['emergency','network','automation',...streams].map(name=>[name,readFuse(directory,name)]))};
  }
  const portChanges=createLinePortDriver({directory,coreDirectory,state,save,atomicWrite,call,runner,unitFor,firewall,inspect:actionInspect,status,validate:validateRelay,verifyListener:async(stream,port)=>{for(let attempt=0;attempt<8;attempt++){const profile=await status(stream),rows=listenPorts((await runner('/usr/bin/ss',['-H','-lntup'],{timeout:8000,maxBuffer:1024*1024,windowsHide:true})).stdout);if(profile.active&&rows.some(row=>row.port===port&&row.protocol===(stream.startsWith('hy2')?'udp':'tcp')&&row.pids.includes(profile.pid)))return true;await portWait(250);}return false;},guard:async config=>applyRules('guard',await guardRules(config),[['inet',componentValue('vps_panel_guard')]])});
+ const collectIPSource=hy2SourceJournal({run:args=>call('journalctl',args,{maxBuffer:16*1024*1024,timeout:5000}),status,unitFor});
  async function action(action,data={}){
+  if(action==='online-ip-sources')return collectIPSource();
+  if(action==='online-ip-state'){const current=await state();if(typeof data.ready!=='boolean'||data.secret!==current.relay?.onlineIp?.secret)throw new Error('在线IP网关配置已变化');await save({...current,relay:{...current.relay,onlineIp:{...current.relay.onlineIp,ready:data.ready}}});return{...current.relay.onlineIp,ready:data.ready};}
+  if(action==='online-ip-prepare'){
+   await assertMaintenanceIdle();const current=await state();if(!current.relay)throw new Error('请先配置线路');if(current.relay.onlineIp)return current.relay.onlineIp;
+   const info=await actionInspect(),reserved=[...info.panelPorts,...Object.values(current.relay.ports).flatMap(Object.values),...Object.values(current.relay.stats).map(s=>s.port),current.relay.authServices?.port,current.network?.listenPort].filter(Number.isInteger),port=await freeProxyPort(reserved);reserved.push(port);const socksPorts={};for(const stream of['vmess.att','vmess.direct']){socksPorts[stream]=await freeProxyPort(reserved);reserved.push(socksPorts[stream]);}
+   const onlineIp={port,socksPorts,ready:false,secret:randomBytes(32).toString('base64url')},relay=validateRelay({...current.relay,onlineIp});await save({...current,relay});try{await applyRules('guard',await guardRules(relay),[['inet',componentValue('vps_panel_guard')]]);}catch(error){await save(current);throw error;}return onlineIp;
+  }
   if(action==='sync-panel-guard'){await assertMaintenanceIdle();await syncPanelGuard();return{updated:true};}
   if(action==='tcp-acceleration-status')return tcpAcceleration.status();
   if(action==='tcp-acceleration-set'){if(!data||Object.keys(data).some(key=>!['mode','requestId'].includes(key))||data.requestId!==undefined&&!/^[a-f0-9-]{36}$/.test(data.requestId))throw new Error('TCP加速参数错误');await assertMaintenanceIdle();return tcpAcceleration.configure(data.mode,{requestId:data.requestId});}

@@ -21,7 +21,7 @@ export function createAgent({driver}){
    if(typeof payload.action!=='string'||!/^[a-z][a-z0-9-]{0,39}$/.test(payload.action)||!payload.data||typeof payload.data!=='object'||Array.isArray(payload.data))return answer(400,{error:'系统请求格式错误'});
    actionName=payload.action;
    const emergency=['stop','stop-all','network-down','emergency-stop'].includes(payload.action);
-   const readonly=['status','inspect','logs','certificate-status','pairing-certificate','pairing-ip-certificate','panel-status','tcp-acceleration-status','update-logs'].includes(payload.action)||payload.action==='update-status'&&payload.data.check!==true;
+   const readonly=['online-ip-sources','status','inspect','logs','certificate-status','pairing-certificate','pairing-ip-certificate','panel-status','tcp-acceleration-status','update-logs'].includes(payload.action)||payload.action==='update-status'&&payload.data.check!==true;
    if(!emergency&&!readonly&&(busy||urgent))return answer(409,{error:'系统正在执行上一项操作，请稍后重试'});
    if(readonly&&readers>=4)return answer(429,{error:'状态请求较多，请稍后重试'});
    if(emergency)urgent++;else if(readonly)readers++;else busy=true;

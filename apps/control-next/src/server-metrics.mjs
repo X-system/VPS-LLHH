@@ -26,10 +26,10 @@ export function serverMetrics({store,model}){
  function view(id){
   const nodes=model.nodes(),node=nodes.find(n=>n.id===id),sample=store.get('next-measurements-'+id),h=fresh(sample)&&fresh(sample.host)?sample.host:null,cfg=config(id);let connectedUsers=null;
   if(node?.online&&node.role==='relay'){
-   connectedUsers=currentUsers(id).length;
+   const source=model.onlineIPs?.nodeConnections(id);connectedUsers=source?source.complete?source.connections.length:null:currentUsers(id).length;
   }else if(node?.online&&node.role==='exit'){
    const relays=nodes.filter(n=>n.role==='relay'&&(store.get('next-exit-attachments')?.[n.id]||store.get('next-job-'+n.id)?.exitNodeId)===id),ids=new Set();let complete=true;
-   for(const relay of relays){const r=store.get('next-measurements-'+relay.id);if(!relay.online){complete=false;continue;}if(!fresh(r)){
+   for(const relay of relays){const source=model.onlineIPs?.nodeConnections(relay.id);if(source){if(!relay.online||!source.complete)complete=false;for(const item of source.connections)if(item.lines.some(s=>s.endsWith('.att')))ids.add(item.userId);continue;}const r=store.get('next-measurements-'+relay.id);if(!relay.online){complete=false;continue;}if(!fresh(r)){
     // An older, unchanged node can still prove zero users or an ATT-only user.
     // Never count a mixed direct/ATT user's connection twice or guess its route.
     for(const p of currentUsers(relay.id)){const grants=store.db.prepare('SELECT stream FROM cc_grants WHERE node_id=? AND user_id=? AND enabled=1').all(relay.id,p.user_id);if(grants.some(g=>g.stream.endsWith('.att'))){if(grants.every(g=>g.stream.endsWith('.att')))ids.add(p.user_id);else complete=false;}}

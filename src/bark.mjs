@@ -7,7 +7,7 @@ import{renderNotification}from'./alert-settings.mjs';
 export const eventTypes = {
   'monitor.recovered':'监控项目已恢复','monitor.unresolved':'异常超过一小时未恢复','monitor.closed':'异常监控已结束',
   'entrance.rotated':'安全入口已更新','panel.changed':'管理连接已变更','login.failures':'登录失败过于频繁','user.quota':'用户流量接近额度',
-  'user.spike':'用户流量异常消耗','user.bandwidth':'用户长期占用带宽','host.bandwidth':'线路持续高占用',
+  'user.online-ip':'在线 IP 异常提醒','user.spike':'用户流量异常消耗','user.bandwidth':'用户长期占用带宽','host.bandwidth':'线路持续高占用',
   'host.cpu':'CPU 持续高占用','host.memory':'内存持续高占用','host.disk':'磁盘空间不足',
   'service.failed':'服务异常','tunnel.failed':'隧道异常','certificate.failed':'证书续签失败',
   'repair.started':'正在尝试修复','repair.succeeded':'修复成功','repair.failed':'自动修复失败',
@@ -73,7 +73,7 @@ export function barkStatus(store) {
   return {initializationUntil:store.get('notification-ready-at')||0,configured:true,server:config.server,encrypted:!!config.encryptionKey,events:config.events,availableEvents:eventTypes};
 }
 export function enqueueEvent(store,type,data,{cooldown=30*60000,key=type}={}) {
-  if(store.clock()<(store.get('notification-ready-at')||0))return null;
+  if(type!=='user.online-ip'&&store.clock()<(store.get('notification-ready-at')||0))return null;
   if (!Object.hasOwn(eventTypes,type)) throw new Error('未知事件类型');
   data=notificationData(store,{status:notificationStatus(type),...data});
   if(store.get('notification-profiles')?.enabled===false)return null;
@@ -94,11 +94,11 @@ export function enqueueEvent(store,type,data,{cooldown=30*60000,key=type}={}) {
   });
 }
 export async function dispatchEvents(store,{fetchImpl=fetch,origin,max=5,eventId,delegate=event=>delegateNotification(store,event)}={}) {
-  if(store.clock()<(store.get('notification-ready-at')||0))return;
+  const initializing=store.clock()<(store.get('notification-ready-at')||0);
   if(store.get('notification-profiles')?.enabled===false)return;
   const encoded=store.get('bark');if(!encoded)return;
   const config=JSON.parse(store.unseal(encoded));
-  const rows=eventId?store.db.prepare("SELECT * FROM events WHERE id=? AND status='pending' AND attempts<5 AND next_at<=? LIMIT 1").all(eventId,store.clock()):store.db.prepare("SELECT * FROM events WHERE status='pending' AND attempts<5 AND next_at<=? ORDER BY at LIMIT ?").all(store.clock(),max);
+  const rows=eventId?store.db.prepare("SELECT * FROM events WHERE id=? AND status='pending' AND attempts<5 AND next_at<=? AND (?=0 OR type='user.online-ip') LIMIT 1").all(eventId,store.clock(),Number(initializing)):store.db.prepare("SELECT * FROM events WHERE status='pending' AND attempts<5 AND next_at<=? AND (?=0 OR type='user.online-ip') ORDER BY at LIMIT ?").all(store.clock(),Number(initializing),max);
   for (const row of rows) {
     if(store.get('notification-profiles')?.enabled===false)break;
     const rawData=JSON.parse(store.unseal(row.payload));
@@ -108,7 +108,7 @@ export async function dispatchEvents(store,{fetchImpl=fetch,origin,max=5,eventId
     if(row.type==='entrance.rotated'&&data.entrance!==store.get('entrance').value||row.type==='panel.changed'&&data.origin&&origin&&data.origin!==origin){store.db.prepare("UPDATE events SET status='superseded' WHERE id=?").run(row.id);continue;}
     const includeAddress=sensitive&&!!config.encryptionKey&&!!origin;
     const name=store.get('settings').serverName;
-    const message=renderNotification(store,row.type,data,{title:`【${name}】${notificationHeading(row.type)}`,body:sensitive?(includeAddress?(data.reason==='repeated-login-failures'?'解封后再次检测到异常登录，已自动更换安全入口并注销旧会话。点击打开新入口。':'管理入口已更新，点击打开新入口。'):(data.reason==='repeated-login-failures'?'解封后再次检测到异常登录，已自动更换安全入口。请通过SSH应急菜单查看新入口；配置Bark加密后可接收入口链接。':'管理入口已更新，请通过SSH应急菜单查看当前地址。')):String(data.body||'请登录面板查看详情。'),group:name,sensitive:includeAddress,
+    const message=renderNotification(store,row.type,data,{title:row.type==='user.online-ip'?'LLHH':`【${name}】${notificationHeading(row.type)}`,body:sensitive?(includeAddress?(data.reason==='repeated-login-failures'?'解封后再次检测到异常登录，已自动更换安全入口并注销旧会话。点击打开新入口。':'管理入口已更新，点击打开新入口。'):(data.reason==='repeated-login-failures'?'解封后再次检测到异常登录，已自动更换安全入口。请通过SSH应急菜单查看新入口；配置Bark加密后可接收入口链接。':'管理入口已更新，请通过SSH应急菜单查看当前地址。')):String(data.body||'请登录面板查看详情。'),group:name,sensitive:includeAddress,
       ...(includeAddress?{url:row.type==='entrance.rotated'?new URL('/'+data.entrance+'/',origin).href:new URL('/'+store.get('entrance').value+'/',data.origin).href}:{})});
     try {
       await sendBark(config,message,{fetchImpl});

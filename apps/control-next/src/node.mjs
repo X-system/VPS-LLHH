@@ -1,3 +1,4 @@
+import{createNodeIPMonitor}from'./online-ip-node.mjs';
 import {readFile,unlink} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -20,6 +21,7 @@ export async function createHeadlessNode({store,origin,request=agentRequest,tran
   worker.acceptEnrollment(await (transport||controlTransport(origin))(enrollmentPath,worker.beginEnrollment(joinInvite,info.publicIPv4)));
  }
  networkIdentity(store);
+ const ipMonitor=createNodeIPMonitor({store,request,transport});
  const runtime=createRuntimeWorker({...runtimeOptions,store,request,controllerTransport:async(_target,report)=>{
   const info=await request('inspect'),cert=await request('certificate-status');
   store.set('next-physical-interface',info.physicalInterface||null);
@@ -29,6 +31,7 @@ export async function createHeadlessNode({store,origin,request=agentRequest,tran
   if(!tcp||store.clock()-tcp.at>=(tcp.status?.job?.state==='running'?2500:15000)){
    try{const status=await request('tcp-acceleration-status',{}, {timeout:5000});tcp={at:store.clock(),status};store.set('next-tcp-observation',tcp);}catch{tcp={at:store.clock(),status:null};store.set('next-tcp-observation',tcp);}
   }
+  next.onlineIp=store.get('online-ip-support');
   next.tcp=tcp.status;next.tcpObservedAt=tcp.at;
   next.measurements=nodeMeasurements(store);
   const envelope=worker.request({...report,next}),cooldowns=store.get('next-address-cooldowns')||{};
@@ -48,7 +51,7 @@ export async function createHeadlessNode({store,origin,request=agentRequest,tran
   }
   throw new Error('总控通信暂时中断，继续沿用最后一次授权');
  }});
- return{async tick(){if(store.get('next-disconnected')||store.get('next-local-stopped'))return;await recoverNodePort({store,request});await runtime.tick();await runtime.close();},async close(){await runtime.close();}};
+ return{async tick(){if(store.get('next-disconnected')||store.get('next-local-stopped'))return;await recoverNodePort({store,request});await ipMonitor.ensure();await runtime.tick();await runtime.close();},async close(){await ipMonitor.close();await runtime.close();}};
 }
 
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){

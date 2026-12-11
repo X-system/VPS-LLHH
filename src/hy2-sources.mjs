@@ -1,0 +1,21 @@
+import{publicSourceIP}from'./online-ip.mjs';
+
+export function hy2SourceJournal({run,status,unitFor,clock=Date.now}){
+ const states=new Map();
+ return async function collect(){return Promise.all(['hy2.att','hy2.direct'].map(async stream=>{
+  const profile=await status(stream);if(!profile.active)return{stream,epoch:profile.epoch,complete:true,users:[]};
+  let state=states.get(stream);if(!state||state.epoch!==profile.epoch){state={epoch:profile.epoch,cursor:null,peers:new Map(),complete:true};states.set(stream,state);}
+  if(!/^[a-f0-9]{32}$/.test(profile.epoch||''))return{stream,complete:false,users:[]};
+  const args=['--no-pager','--output=json','--show-cursor','-u',unitFor(stream),'_SYSTEMD_INVOCATION_ID='+profile.epoch,'--grep=client connected|client disconnected',...(state.cursor?['--after-cursor='+state.cursor]:[]),'-n','20001'];
+  try{
+   let output;try{output=(await run(args)).stdout;}catch(error){if(error.code===1&&!error.stdout?.trim()&&!error.stderr?.trim())output='';else throw error;}
+   if(!state.cursor){state.complete=true;state.peers.clear();}const lines=output.split('\n').filter(Boolean);if(lines.length>=20001)state.complete=false;
+   for(const line of lines){if(line.startsWith('-- cursor: ')){state.cursor=line.slice(11);continue;}const row=JSON.parse(line);if(row._SYSTEMD_INVOCATION_ID!==profile.epoch)continue;state.cursor=row.__CURSOR||state.cursor;
+    const message=row.MESSAGE;if(typeof message!=='string')continue;const offset=message.indexOf('{');if(offset<0)continue;let detail;try{detail=JSON.parse(message.slice(offset));}catch{state.complete=false;continue;}
+    if(!/^[a-f0-9-]{36}$/.test(detail.id||'')||typeof detail.addr!=='string')continue;const ip=publicSourceIP(detail.addr),key=detail.id+'\0'+detail.addr;
+    if(message.includes('client disconnected'))state.peers.delete(key);else if(message.includes('client connected')){if(!ip){if(state.peers.size<20000)state.peers.set(key,{userId:detail.id,ip:null,seen:clock()});else state.complete=false;continue;}const seen=Math.min(clock(),Math.floor(Number(row.__REALTIME_TIMESTAMP)/1000)||clock());if(state.peers.size<20000)state.peers.set(key,{userId:detail.id,ip,seen});else state.complete=false;}
+   }
+   const users=new Map();for(const p of state.peers.values()){const entry=users.get(p.userId)||{userId:p.userId,connections:0,ips:[]};entry.connections++;if(p.ip)entry.ips.push({ip:p.ip,seen:p.seen});users.set(p.userId,entry);}return{stream,epoch:profile.epoch,complete:state.complete,users:[...users.values()]};
+  }catch{state.complete=false;state.cursor=null;state.peers.clear();return{stream,epoch:profile.epoch,complete:false,users:[]};}
+ }));};
+}

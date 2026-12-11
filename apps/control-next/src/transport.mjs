@@ -5,7 +5,7 @@ export function controlTransport(origin, {ca, timeout = 15000} = {}) {
   const base = new URL(origin);
   if (base.protocol !== 'https:' || base.origin !== origin || base.username || base.password) throw new Error('总控通信必须使用有效 HTTPS 地址');
   return function request(path, value) {
-    if (![machinePath, enrollmentPath,'/machine/v2/update'].includes(path)) throw new Error('不支持的通信接口');
+    if (![machinePath, enrollmentPath,'/machine/v2/update','/machine/v2/ip-admission'].includes(path)) throw new Error('不支持的通信接口');
     const body = Buffer.from(JSON.stringify(value));
     if (body.length > 1024 * 1024) throw new Error('通信请求过大');
     return new Promise((resolve, reject) => {

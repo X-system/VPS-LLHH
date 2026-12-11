@@ -39,7 +39,7 @@ export async function saveRelay(store,data,request){
  const authServices=previous?.authServices||{port:18444,secrets:{'hy2.att':token(),'hy2.direct':token()}};
  const stats=previous?.stats||{'vmess.att':{port:19001},'vmess.direct':{port:19002},'hy2.att':{port:19003,secret:token()},'hy2.direct':{port:19004,secret:token()}};
  const peer=network?.peers[0];
- const config=validateRelay({...data,physicalInterface:network?.physicalInterface||info.physicalInterface,wireguardInterface:network?.wireguardInterface||'vps-wg',endpointIPv4:peer?.endpointIPv4,endpointPort:peer?.endpointPort,endpointPublicKey:peer?.publicKey,uids:info.uids,controlUid:info.controlUid,stats,authServices});
+ const config=validateRelay({...data,...(previous?.onlineIp?{onlineIp:previous.onlineIp}:{}),physicalInterface:network?.physicalInterface||info.physicalInterface,wireguardInterface:network?.wireguardInterface||'vps-wg',endpointIPv4:peer?.endpointIPv4,endpointPort:peer?.endpointPort,endpointPublicKey:peer?.publicKey,uids:info.uids,controlUid:info.controlUid,stats,authServices});
  if(Object.values(config.ports).some(group=>Object.values(group).some(value=>[network?.listenPort,info.panelPort||18443].includes(value))))throw new HttpError(400,'协议入口不能占用管理或WG端口');
  store.set('runtime',{...store.get('runtime'),maintenance:true});
  // Controller revocations keep ledger rows with no grants. They are not proxy

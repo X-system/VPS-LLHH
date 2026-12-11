@@ -22,7 +22,8 @@ const key=readFileSync(join(data,'master.key'));
 try{
  const get=name=>{const row=db.prepare('SELECT value FROM config WHERE key=?').get(name);return row?JSON.parse(row.value):null;};
  const runtime=get('runtime');if(!runtime||runtime.maintenance||runtime.emergencyStop||get('settings')?.role!=='relay')throw new Error('维护或急停状态禁止启动');
- const users=db.prepare('SELECT u.*,l.lines AS line_permissions,COALESCE(t.up,0) AS up,COALESCE(t.down,0) AS down FROM users u LEFT JOIN totals t ON t.user_id=u.id LEFT JOIN user_lines l ON l.user_id=u.id').all().map(row=>({...row,enabled:!!row.enabled&&controllerAuthorizationValid({get,clock:Date.now}),protocols:JSON.parse(row.protocols),exits:JSON.parse(row.exits),lines:row.line_permissions===null?undefined:JSON.parse(row.line_permissions),credentials:JSON.parse(decrypt(row.credentials,key))}));
+ const ipPolicies=get('online-ip-policies')||{};
+ const users=db.prepare('SELECT u.*,l.lines AS line_permissions,COALESCE(t.up,0) AS up,COALESCE(t.down,0) AS down FROM users u LEFT JOIN totals t ON t.user_id=u.id LEFT JOIN user_lines l ON l.user_id=u.id').all().map(row=>({...row,ipGatewayEnabled:get('online-ip-gated-users')?.[row.id]===true,onlineIpPolicy:ipPolicies[row.id]||{threshold:0,action:'notify'},enabled:!!row.enabled&&controllerAuthorizationValid({get,clock:Date.now}),protocols:JSON.parse(row.protocols),exits:JSON.parse(row.exits),lines:row.line_permissions===null?undefined:JSON.parse(row.line_permissions),credentials:JSON.parse(decrypt(row.credentials,key))}));
  const generated=buildRelayConfigs(config.relay,users)[stream];
  if(stream.startsWith('hy2'))generated.tls={...generated.tls,cert:componentValue(`/run/credentials/vps-panel-${stream.replace('.','-')}.service/fullchain.pem`),key:componentValue(`/run/credentials/vps-panel-${stream.replace('.','-')}.service/privkey.pem`)};
  const identities=JSON.parse(readFileSync(join(directory,'identities.json'))),uid=identities[stream];
