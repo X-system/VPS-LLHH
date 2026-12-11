@@ -34,7 +34,7 @@ export function createAgent({driver}){
   }finally{pending--;}
  });
  server.requestTimeout=10000;server.headersTimeout=5000;
- return{server,close:()=>new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()))};
+ return{server,close:({timeout=15000}={})=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>server.closeAllConnections(),timeout);timer.unref();server.close(error=>{clearTimeout(timer);error?reject(error):resolve();});})};
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  if(process.platform!=='linux'||process.getuid()!==0)throw new Error('系统管理器必须在Linux中由root服务启动');
