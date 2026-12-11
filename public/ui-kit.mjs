@@ -13,9 +13,10 @@ export function tone(text){
  return'info';
 }
 export function badge(text,kind=tone(text)){return `<span class="badge status-badge ${kind}"><i aria-hidden="true"></i>${esc(text)}</span>`;}
-export function progress(used,quota){
+export function progress(used,quota,{compact=false}={}){
  const ratio=quota===null||quota===undefined?null:quota===0?100:Math.min(100,used/quota*100),color=ratio!==null&&ratio>=100?'bad':ratio!==null&&ratio>=80?'warn':'info';
- return `<div class="usage-cell"><div class="usage-numbers"><strong>${bytes(used)}</strong><span>/ ${quota===null||quota===undefined?'不限额':bytes(quota)}</span></div><div class="usage-track ${color}" role="progressbar" aria-label="流量额度使用比例" aria-valuemin="0" aria-valuemax="100" ${ratio===null?'aria-valuetext="未设置额度"':`aria-valuenow="${Math.round(ratio)}"`}><svg class="usage-fill" aria-hidden="true"><rect width="${ratio===null?0:ratio.toFixed(2)}%" height="100%" rx="2"/></svg></div></div>`;
+ const quotaText=quota===null||quota===undefined?'不限额':compact?bytes(quota).replace(/\.00(?=\s)/,''):bytes(quota);
+ return `<div class="usage-cell"><div class="usage-numbers"><strong>${bytes(used)}</strong><span>/ ${quotaText}</span></div><div class="usage-track ${color}" role="progressbar" aria-label="流量额度使用比例" aria-valuemin="0" aria-valuemax="100" ${ratio===null?'aria-valuetext="未设置额度"':`aria-valuenow="${Math.round(ratio)}"`}><svg class="usage-fill" aria-hidden="true"><rect width="${ratio===null?0:ratio.toFixed(2)}%" height="100%" rx="2"/></svg></div></div>`;
 }
 // Polls patch existing nodes; shell, focus, form values, open details and scroll containers survive.
 export function patchHTML(target,markup){

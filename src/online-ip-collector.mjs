@@ -14,18 +14,18 @@ export function createIPCollector({store,request,runner=execute,fetchImpl=fetch,
   const streams=Object.keys(config.stats).filter(s=>(!config.enabledProtocols||config.enabledProtocols.includes(s.split('.')[0]))&&(!s.endsWith('.att')||config.attEnabled!==false));
   const lines=await Promise.all(streams.map(async stream=>{
    if(status?.profiles?.[stream]?.active===false&&status.at<=at&&at-status.at<15000)return{stream,complete:true,users:[]};
-   try{const profile=config.stats[stream];let users,complete=true;
+   try{const profile=config.stats[stream];let users,complete=true,onlineComplete=false;
     if(stream.startsWith('vmess')){const output=await runner(componentValue('/usr/local/lib/vps-panel/xray'),['api','statsonlineiplist','--server=127.0.0.1:'+profile.port,'-all'],{windowsHide:true,timeout:3000,maxBuffer:4*1024*1024});users=normalizeXrayIPs(JSON.parse(output.stdout),at,internalIP);const policies=store.get('online-ip-policies')||{};for(const u of users)if(store.get('online-ip-gated-users')?.[u.userId]||policies[u.userId]?.action==='block'&&policies[u.userId].threshold>0){u.ips=[];if(!gateway)complete=false;}}
     else{const r=await fetchImpl('http://127.0.0.1:'+profile.port+'/online',{headers:{Authorization:profile.secret},signal:AbortSignal.timeout(2000),redirect:'error'});if(!r.ok)throw Error();const online=await r.json(),source=journal.find(l=>l.stream===stream);if(!online||Array.isArray(online)||typeof online!=='object')throw Error();complete=source?.complete===true&&source.epoch===status?.profiles?.[stream]?.epoch;users=[];
-     for(const[id,count]of Object.entries(online)){if(!/^[a-f0-9-]{36}$/.test(id)||!Number.isSafeInteger(count)||count<0)throw Error();const peer=source?.users.find(u=>u.userId===id);if(count>0&&peer?.connections!==count)complete=false;const ips=count>0?(peer?.ips||[]).filter(p=>!internalIP(p.ip)):[];users.push({userId:id,ips});}
+     const sourceComplete=complete;for(const[id,count]of Object.entries(online)){if(!/^[a-f0-9-]{36}$/.test(id)||!Number.isSafeInteger(count)||count<0)throw Error();const peer=source?.users.find(u=>u.userId===id);const userComplete=count===0||sourceComplete&&peer?.connections===count;if(!userComplete)complete=false;const ips=count>0?(peer?.ips||[]).filter(p=>!internalIP(p.ip)):[];users.push({userId:id,ips,online:count>0,complete:userComplete});}onlineComplete=true;
     }
-    return{stream,complete,users:users.filter(u=>ids.has(u.userId))};
+    return{stream,complete,onlineComplete,users:users.filter(u=>ids.has(u.userId))};
    }catch{return{stream,complete:false,users:[]};}
   }));
   gateway?.synchronizeHy2(lines.filter(l=>l.stream.startsWith('hy2.')));
   // The core tracks the gateway's internal return legs too. Only the external
   // gateway-side source belongs to the user; merge that source once.
-  for(const source of gateway?.sources()||[]){const line=lines.find(l=>l.stream===source.stream);if(!line)continue;let user=line.users.find(u=>u.userId===source.userId);if(!user){user={userId:source.userId,ips:[]};line.users.push(user);}if(!user.ips.some(p=>p.ip===source.ip))user.ips.push({ip:source.ip,seen:source.seen});}
+  for(const source of gateway?.sources()||[]){const line=lines.find(l=>l.stream===source.stream);if(!line)continue;let user=line.users.find(u=>u.userId===source.userId);if(!user){user={userId:source.userId,ips:[]};line.users.push(user);}user.online=true;if(!user.ips.some(p=>p.ip===source.ip))user.ips.push({ip:source.ip,seen:source.seen});}
   const snapshot={version:1,at,lines};store.set('online-ip-local',store.seal(JSON.stringify(snapshot)));store.set('online-ip-leases',gateway?.activeLeases()||[]);
   const fingerprint=JSON.stringify(lines.map(l=>[l.stream,l.complete,l.users.map(u=>[u.userId,u.ips.map(p=>p.ip).sort()]).sort()]));if(fingerprint!==last){last=fingerprint;onChange(snapshot);}return snapshot;
  }finally{busy=false;}}

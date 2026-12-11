@@ -32,6 +32,7 @@ export async function createHeadlessNode({store,origin,request=agentRequest,tran
    try{const status=await request('tcp-acceleration-status',{}, {timeout:5000});tcp={at:store.clock(),status};store.set('next-tcp-observation',tcp);}catch{tcp={at:store.clock(),status:null};store.set('next-tcp-observation',tcp);}
   }
   next.onlineIp=store.get('online-ip-support');
+  next.protectiveStops=store.get('protective-stops')||[];
   next.tcp=tcp.status;next.tcpObservedAt=tcp.at;
   next.measurements=nodeMeasurements(store);
   const envelope=worker.request({...report,next}),cooldowns=store.get('next-address-cooldowns')||{};

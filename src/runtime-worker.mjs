@@ -25,10 +25,10 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
  async function tick(){
   if(busy)return;busy=true;
   try{
-   const system=await request('status');const {profiles,desired={},certificate,emergencyStop,network:networkStatus,networkDesired,autoRepair,guardPresent,panelUseAcme,maintenance={}}=system;
+   const system=await request('status');const {profiles,desired={},certificate,emergencyStop,network:networkStatus,networkDesired,autoRepair,guardPresent,panelUseAcme,maintenance={},protectiveStops=[]}=system;
    evaluateConnectionAlerts(store,system);
    observeUpdateNotices(store,system.updates);
-   store.set('service-status',{at:store.clock(),profiles,desired});
+   store.set('service-status',{at:store.clock(),profiles,desired});store.set('protective-stops',protectiveStops);
    const observed=store.get('maintenance-observed')||{};
    for(const[kind,job]of Object.entries(maintenance))if(['update','panel'].includes(kind)&&Number.isSafeInteger(job.at)&&typeof job.failed==='boolean'&&(job.failed||['complete','rolled-back'].includes(job.state))){
     observeIncident(store,'maintenance:'+kind,{failed:job.failed,type:'maintenance.failed',line:kind==='panel'?'面板访问配置':'面板更新',body:kind==='panel'?'面板访问配置未通过自检，请检查维护日志及回退结果。':'面板更新或回滚未完成，请检查更新日志及回退结果。',recoveryBody:kind==='panel'?'面板访问配置已通过自检，本次维护异常已解除。':'面板更新已通过自检，本次维护异常已解除。'});
@@ -54,12 +54,13 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
     return;
    }
    if(emergencyStop){store.set('worker-health',{at:store.clock(),ok:true});return;}
-   if(guardPresent===false&&Object.values(profiles).some(profile=>profile.active)){
+   if(guardPresent===false&&(Object.values(profiles).some(profile=>profile.active)||protectiveStops.length)){
     if(autoRepair)repairNotice(store,'guard','repair.started',{body:'正在自动修复线路访问与出口保护规则。'});
     let repaired=false;if(autoRepair)try{repaired=!!(await request('repair-guard')).protected;}catch{}
     if(repaired)repairNotice(store,'guard','repair.succeeded',{body:'线路访问与出口保护规则已修复。'});
-    if(!repaired){repairNotice(store,'guard','repair.failed',{body:'线路保护未能修复，已停止业务线路防止错误出网，请人工检查。'});await request('stop-all');store.set('runtime',{...runtime,maintenance:true});store.audit('保护规则无法恢复，已停止全部线路');store.set('worker-health',{at:store.clock(),ok:true});return;}
+    if(!repaired){repairNotice(store,'guard','repair.failed',{body:'线路保护尚未恢复，业务保持停止，后台将继续检查。'});const stopped=await request('protective-stop',{reason:'guard'});store.set('protective-stops',stopped.faults||protectiveStops);store.audit('保护规则尚未恢复，已保护性停止线路');store.set('worker-health',{at:store.clock(),ok:true});return;}
    }
+   if(protectiveStops.length&&autoRepair){const recovered=await request('recover-protected');store.set('protective-stops',recovered.faults||protectiveStops);}
    if(networkStatus?.configured&&networkDesired&&(!networkStatus.up||networkStatus.protected===false)){
     if(autoRepair)repairNotice(store,'wg','repair.started',{body:'正在自动修复ATT加密隧道及出口保护。'});
     if(autoRepair){try{const result=await request('repair-network');if(result.repaired)repairNotice(store,'wg','repair.succeeded',{body:'ATT隧道接口及出口保护已修复，正在继续确认通信状态。'});}catch{repairNotice(store,'wg','repair.failed',{body:'ATT加密隧道自动修复未完成，请查看诊断日志。'});}}

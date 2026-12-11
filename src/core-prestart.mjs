@@ -9,6 +9,8 @@ import{buildRelayConfigs}from'./core-config.mjs';
 import{streams}from'./access.mjs';
 import{atomicWrite}from'./system-driver.mjs';
 import{tripped}from'./safety-fuses.mjs';
+import{execFile}from'node:child_process';
+import{promisify}from'node:util';
 
 if(process.platform!=='linux'||process.getuid()!==0)throw new Error('核心启动校验必须由root运行');
 const stream=process.argv[2];if(!streams.includes(stream))throw new Error('线路标识错误');
@@ -16,6 +18,7 @@ const directory=componentValue('/etc/vps-panel'),data=componentValue('/var/lib/v
 if(tripped(directory,'emergency')||tripped(directory,stream))throw new Error('安全锁已停止该线路');
 const config=JSON.parse(readFileSync(join(directory,'system.json')));
 if(config.emergencyStop||!config.desired?.[stream])throw new Error('服务已手动停止或急停锁定');
+await promisify(execFile)('/usr/bin/flock',['--shared','--timeout','15',join(directory,'nft.lock'),process.execPath,componentValue('/usr/local/lib/vps-panel/app/src/nft-cli.mjs'),'check-guard',directory],{timeout:20000});
 if(config.relay.enabledProtocols&&!config.relay.enabledProtocols.includes(stream.split('.')[0])||stream.endsWith('.att')&&config.relay.attEnabled===false)throw new Error('该协议或ATT出口尚未开通');
 const db=new DatabaseSync(join(data,'panel.sqlite'),{readOnly:true});
 const key=readFileSync(join(data,'master.key'));

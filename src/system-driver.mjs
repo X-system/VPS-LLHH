@@ -1,4 +1,5 @@
 import{checkedIPPolicy}from'./online-ip.mjs';
+import{protectionRecovery}from'./protection-recovery.mjs';
 import{hy2SourceJournal}from'./hy2-sources.mjs';
 import{freeProxyPort}from'../apps/control-next/src/proxy-settings.mjs';
 import{listenPorts}from'./listen-ports.mjs';
@@ -250,7 +251,7 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
   if(tripped(directory,'emergency')||tripped(directory,'network'))throw new Error('隧道启动被新的停止操作取消');
   return after;
  }
- async function start(stream,{repair=false,expectedStopToken,expectedNetworkToken}={}){
+ async function start(stream,{repair=false,expectedStopToken,expectedNetworkToken,protective=false}={}){
   unitFor(stream);const observed=expectedStopToken===undefined?readFuse(directory,stream):expectedStopToken,networkToken=expectedNetworkToken===undefined?readFuse(directory,'network'):expectedNetworkToken;
   const current=await state();if(!current.relay)throw new Error('线路尚未配置');
   if(current.relay.enabledProtocols&&!current.relay.enabledProtocols.includes(stream.split('.')[0])||stream.endsWith('.att')&&current.relay.attEnabled===false)throw new Error('该协议或ATT出口尚未开通');
@@ -260,7 +261,7 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
    if(cert.certificateStaging!==false||cert.certificateDomain!==current.relay.domain||!cert.notAfter||cert.notAfter<=Date.now())throw new Error('Hy2需要匹配域名的有效正式证书');
   }
   if(stream.endsWith('.att')&&!current.network)throw new Error('隧道尚未配对');
-  if(repair&&tripped(directory,stream)||!clearFuse(directory,stream,observed))throw new Error('该线路有较新的停止操作，已取消启动');
+  if(repair&&!protective&&tripped(directory,stream)||!clearFuse(directory,stream,observed))throw new Error('该线路有较新的停止操作，已取消启动');
   if(stream.endsWith('.att')&&!clearFuse(directory,'network',networkToken))throw new Error('隧道有较新的停止操作，已取消启动');
   if(stream.endsWith('.att'))await ensureNetworkService();
   if(tripped(directory,'emergency')||tripped(directory,stream))throw new Error('启动已被急停或手动停止取消');
@@ -302,7 +303,10 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
  }
  const portChanges=createLinePortDriver({directory,coreDirectory,state,save,atomicWrite,call,runner,unitFor,firewall,inspect:actionInspect,status,validate:validateRelay,verifyListener:async(stream,port)=>{for(let attempt=0;attempt<8;attempt++){const profile=await status(stream),rows=listenPorts((await runner('/usr/bin/ss',['-H','-lntup'],{timeout:8000,maxBuffer:1024*1024,windowsHide:true})).stdout);if(profile.active&&rows.some(row=>row.port===port&&row.protocol===(stream.startsWith('hy2')?'udp':'tcp')&&row.pids.includes(profile.pid)))return true;await portWait(250);}return false;},guard:async config=>applyRules('guard',await guardRules(config),[['inet',componentValue('vps_panel_guard')]])});
  const collectIPSource=hy2SourceJournal({run:args=>call('journalctl',args,{maxBuffer:16*1024*1024,timeout:5000}),status,unitFor});
+ const protection=protectionRecovery({load:state,save,stop,start:(stream,options)=>start(stream,{...options,protective:true}),status,readToken:stream=>readFuse(directory,stream),readAutomation:()=>readFuse(directory,'automation'),emergency:()=>tripped(directory,'emergency'),protectedCheck:guardStatus});
  async function action(action,data={}){
+  if(action==='protective-stop')return protection.halt(data.reason);
+  if(action==='recover-protected'){await assertMaintenanceIdle();return protection.recover();}
   if(action==='online-ip-sources')return collectIPSource();
   if(action==='online-ip-state'){const current=await state();if(typeof data.ready!=='boolean'||data.secret!==current.relay?.onlineIp?.secret)throw new Error('在线IP网关配置已变化');await save({...current,relay:{...current.relay,onlineIp:{...current.relay.onlineIp,ready:data.ready}}});return{...current.relay.onlineIp,ready:data.ready};}
   if(action==='online-ip-prepare'){
@@ -356,7 +360,7 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
   if(action==='status'){
    const result={};for(const stream of streams)result[stream]=await status(stream);const current=await state();
    let certificate;try{certificate=await certificates.status();}catch{certificate={ok:false,error:'证书状态无法读取，请检查本机证书配置'};}
-   return{profiles:result,desired:Object.fromEntries(streams.map(stream=>[stream,!!current.desired?.[stream]&&!tripped(directory,stream)])),guardPresent:await guardStatus(),panelUseAcme:!!current.panelUseAcme,certificate,network:await networkStatus(),networkDesired:!!current.networkDesired&&!tripped(directory,'network'),autoRepair:!!current.autoRepair,emergencyStop:!!current.emergencyStop||tripped(directory,'emergency'),maintenance:await maintenanceState(),updates:await updates.status()};
+   return{profiles:result,protectiveStops:protection.view(current),desired:Object.fromEntries(streams.map(stream=>[stream,!!current.desired?.[stream]&&!tripped(directory,stream)])),guardPresent:await guardStatus(),panelUseAcme:!!current.panelUseAcme,certificate,network:await networkStatus(),networkDesired:!!current.networkDesired&&!tripped(directory,'network'),autoRepair:!!current.autoRepair,emergencyStop:!!current.emergencyStop||tripped(directory,'emergency'),maintenance:await maintenanceState(),updates:await updates.status()};
   }
   if(action==='repair-guard'){
    const current=await state();if(!current.autoRepair||current.emergencyStop||tripped(directory,'emergency'))return{skipped:true};
