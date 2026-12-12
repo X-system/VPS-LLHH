@@ -3,7 +3,7 @@
 - 所有交互默认简体中文。
 - 此项目正在开发，禁止将本地开发程序部署到现有 PS、YT、ATT，除非明确获准。
 - 禁止写入真实 VPS 凭证、CF/Bark 令牌、真实用户口令、私钥、生产配置或运维报告。
-- 节点传输支持 VMess 原始 TCP、官方 Hysteria2，以及用户于2026-12-12授权新增的普通 Trojan TCP＋TLS（先在总控＋YT验证），不实现 AnyTLS、VLESS、REALITY、WS。用户已授权总控增加 SOCKS5／SOCKS5＋TLS／HTTP／HTTPS 认证入口及 Telegram 专用 MTProto／Fake TLS 入口，入口必须通过已授权节点线路转发，不得直接出网或增加其他 VPN 协议。
+- 节点传输支持 VMess 原始 TCP、官方 Hysteria2，以及用户于2026-12-12授权新增的普通 Trojan TCP＋TLS（已授权同步全部中转节点），不实现 AnyTLS、VLESS、REALITY、WS。用户已授权总控增加 SOCKS5／SOCKS5＋TLS／HTTP／HTTPS 认证入口及 Telegram 专用 MTProto／Fake TLS 入口，入口必须通过已授权节点线路转发，不得直接出网或增加其他 VPN 协议。
 - 面板管理平面与代理数据平面分离。管理页面故障不得清除断线保护。
 - 安全入口强制20位随机字符，含大写/小写/数字/URL安全符号，禁止关闭或自定义；周期1至180天。
 - 管理 API 和静态资源必须放在随机入口下；裸端口、错误或旧入口直接断开连接，不返回HTTP页面、状态或跳转。公开订阅和机器通信接口须验证各自令牌或身份，无效凭据同样静默断开。
