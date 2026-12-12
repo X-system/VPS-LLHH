@@ -25,3 +25,5 @@
 .health-popup .health-dot,.health-popup .health-service-row>strong .health-dot,.health-popup .health-legend .health-dot{width:12px;height:12px;min-width:12px;flex:0 0 12px}
 @media(max-width:820px){.health-popup{height:min(680px,calc(100dvh - 24px))}.health-service-row{grid-template-columns:minmax(0,1fr) minmax(65px,.65fr) 82px;gap:8px}.health-service-row>span{text-align:left}.health-expand{font-size:12px}.health-row-facts{padding:10px;font-size:12px}.health-service-scroll{max-height:none}}
 @media(max-height:600px){.health-popup{display:flex;overflow:hidden}.health-service-scroll{overflow:auto;max-height:none}}
+
+.health-name-hint,.health-name-hint[popover]{position:fixed;inset:auto;margin:0;width:300px;max-width:calc(100vw - 24px);padding:11px 14px;border:0;border-radius:9px;background:#213953;color:#fff;box-shadow:0 6px 22px #142b4430;font-size:13px;font-weight:400;line-height:1.7;overflow-wrap:anywhere;pointer-events:none;z-index:2500}
