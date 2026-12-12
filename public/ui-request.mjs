@@ -1,14 +1,14 @@
 function report(entry){if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('llhh-diagnostic',{detail:entry}));}
-const reads=new Set(),resumeHooks=new Set(),responses=new WeakMap();let readEpoch=0,resumeInstalled=false,resumeScheduled=false;
+const reads=new Set(),resumeHooks=new Set(),responses=new WeakMap();let readEpoch=0,resumeInstalled=false,resumeScheduled=false,hiddenSince=null;
 const pausedRead=()=>Object.assign(new Error('页面已暂停读取，返回后自动同步。'),{cancelled:true});
 export function onPanelResume(callback,{element}={}){
  const hook={callback,element};resumeHooks.add(hook);
  if(!resumeInstalled&&typeof document!=='undefined'){
   resumeInstalled=true;
-  const resume=()=>{if(document.hidden||resumeScheduled)return;resumeScheduled=true;setTimeout(()=>{resumeScheduled=false;for(const item of resumeHooks){if(item.element&&!item.element.isConnected){resumeHooks.delete(item);continue;}Promise.resolve().then(item.callback).catch(()=>{});}},0);};
+  const resume=(reason)=>{if(document.hidden||resumeScheduled)return;const awayMs=hiddenSince===null?0:Math.max(0,Date.now()-hiddenSince);hiddenSince=null;resumeScheduled=true;setTimeout(()=>{resumeScheduled=false;for(const item of resumeHooks){if(item.element&&!item.element.isConnected){resumeHooks.delete(item);continue;}Promise.resolve().then(()=>item.callback({awayMs,reason})).catch(()=>{});}},0);};
   const invalidate=()=>{readEpoch++;for(const controller of reads)controller.abort();};
-  document.addEventListener('visibilitychange',()=>{invalidate();if(!document.hidden)resume();});
-  window.addEventListener('pageshow',event=>{if(event.persisted){invalidate();resume();}});window.addEventListener('online',()=>{invalidate();resume();});
+  document.addEventListener('visibilitychange',()=>{invalidate();if(document.hidden){hiddenSince??=Date.now();}else resume('visible');});window.addEventListener('pagehide',()=>{hiddenSince??=Date.now();});
+  window.addEventListener('pageshow',event=>{if(event.persisted){invalidate();resume('pageshow');}});window.addEventListener('online',()=>{invalidate();resume('online');});
  }
  return()=>resumeHooks.delete(hook);
 }
