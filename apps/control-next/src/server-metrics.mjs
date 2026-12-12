@@ -1,5 +1,6 @@
 import{HttpError}from'../../../src/validation.mjs';
 import{observeIncident}from'../../../src/incidents.mjs';
+import{historyRanges}from'../../../src/history.mjs';
 import{lineIds}from'../../../src/line-permissions.mjs';
 
 const FRESH=20000,finite=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=1e12;
@@ -12,6 +13,7 @@ export function nodeMeasurements(store){
  return{at:now,host:host&&now>=host.at&&now-host.at<=FRESH&&finite(host.physical?.up)&&finite(host.physical?.down)?{at:host.at,up:host.physical.up,down:host.physical.down}:null,connections};
 }
 export function serverMetrics({store,model}){
+ store.db.exec('CREATE TABLE IF NOT EXISTS next_network_history(at INTEGER PRIMARY KEY,data TEXT NOT NULL)');
  const config=id=>store.get('next-bandwidth-'+id)||{enabled:false,bandwidthMbps:null,thresholdPercent:90,durationMinutes:5};
  function accept(id,report){
   const raw=report.next?.measurements,now=store.clock();if(!raw||!Number.isSafeInteger(raw.at)||raw.at>now+60000||raw.at<0)return;
@@ -39,12 +41,15 @@ export function serverMetrics({store,model}){
   }
   return{at:h?.at??null,upload:h?.up??null,download:h?.down??null,connectedUsers,bandwidth:cfg,utilizationPercent:h&&cfg.bandwidthMbps?Math.max(h.up,h.down)*8/1e4/cfg.bandwidthMbps:null};
  }
+ function aggregate(){const now=store.clock(),nodes=model.nodes().filter(n=>!n.awaitingEnrollment&&!store.get('next-disconnected-'+n.id));let up=0,down=0,sampled=0;for(const n of nodes){const sample=store.get('next-measurements-'+n.id),h=sample?.host;if(!n.online||!fresh(sample)||!fresh(h)||!finite(h.up)||!finite(h.down))continue;up+=h.up;down+=h.down;sampled++;}const complete=nodes.length>0&&sampled===nodes.length;return{at:now,networkUp:complete?up:null,networkDown:complete?down:null,complete,servers:nodes.length,sampled};}
+ function captureNetwork(){const value=aggregate(),at=Math.floor(value.at/5000)*5000,oldRow=store.db.prepare('SELECT data FROM next_network_history WHERE at=?').get(at),old=oldRow?JSON.parse(oldRow.data):null;const data={...value,peakUp:value.complete?Math.max(value.networkUp,old?.peakUp??0):old?.peakUp??null,peakDown:value.complete?Math.max(value.networkDown,old?.peakDown??0):old?.peakDown??null};store.db.prepare('INSERT INTO next_network_history VALUES(?,?) ON CONFLICT(at) DO UPDATE SET data=excluded.data').run(at,JSON.stringify(data));store.db.prepare('DELETE FROM next_network_history WHERE at<?').run(value.at-2*86400000);}
+ function networkHistory(range='5m'){if(!Object.hasOwn(historyRanges,range))throw new HttpError(400,'请选择5分钟、1小时或24小时');const {span,step}=historyRanges[range],now=store.clock(),buckets=new Map(),peaks={networkUp:null,networkDown:null};for(const row of store.db.prepare('SELECT at,data FROM next_network_history WHERE at>=? AND at<=? ORDER BY at').all(now-span,now)){const data=JSON.parse(row.data),key=Math.floor(row.at/step);let b=buckets.get(key);if(!b){b={at:0,samples:0,up:0,down:0,complete:true};buckets.set(key,b);}b.at+=row.at;b.samples++;if(!data.complete)b.complete=false;else{b.up+=data.networkUp;b.down+=data.networkDown;}for(const [metric,key]of[['networkUp','peakUp'],['networkDown','peakDown']])if(data[key]!==null&&data[key]!==undefined)peaks[metric]=Math.max(peaks[metric]??0,data[key]);}const latest=aggregate(),points=[...buckets.values()].map(b=>({at:Math.round(b.at/b.samples),samples:b.samples,networkUp:b.complete?b.up/b.samples:null,networkDown:b.complete?b.down/b.samples:null}));return{range,from:now-span,to:now,stepMs:step,points,peaks,latest,fresh:latest.complete,scope:'all-servers'};}
  function save(id,input){
   if(!model.nodes().some(n=>n.id===id))throw new HttpError(404,'服务器不存在');
   if(!input||Object.keys(input).some(k=>!['enabled','bandwidthMbps','thresholdPercent','durationMinutes'].includes(k))||typeof input.enabled!=='boolean'||typeof input.bandwidthMbps!=='number'||!Number.isFinite(input.bandwidthMbps)||input.bandwidthMbps<0.1||input.bandwidthMbps>1e6||!Number.isFinite(input.thresholdPercent)||input.thresholdPercent<1||input.thresholdPercent>100||!Number.isInteger(input.durationMinutes)||input.durationMinutes<1||input.durationMinutes>1440)throw new HttpError(400,'请填写有效带宽、1–100%阈值及1–1440分钟持续时间');
   store.set('next-bandwidth-'+id,input);store.set('next-bandwidth-window-'+id,null);store.audit('设置服务器带宽告警',{nodeId:id,...input});return input;
  }
- function tick(){for(const n of model.nodes()){
+ function tick(){captureNetwork();for(const n of model.nodes()){
   const m=view(n.id),cfg=m.bandwidth,key='server-bandwidth:'+n.id,windowKey='next-bandwidth-window-'+n.id,old=store.get(windowKey),now=store.clock();
   if(!cfg.enabled){store.set(windowKey,null);observeIncident(store,key,{failed:false,recoveryType:'monitor.closed',line:n.name,recoveryBody:`“${n.name}”带宽提醒已关闭。`});continue;}
   if(m.at===null||!n.online){store.set(windowKey,null);continue;}
@@ -56,5 +61,5 @@ export function serverMetrics({store,model}){
   if(!over)observeIncident(store,key,{failed:false,line:n.name,recoveryBody:`“${n.name}”带宽占用已恢复正常。`});
   else if(m.at-since>=cfg.durationMinutes*60000)observeIncident(store,key,{failed:true,type:'host.bandwidth',line:n.name,body:`“${n.name}”带宽占用达到${m.utilizationPercent.toFixed(1)}%，当前${Number((Math.max(m.upload,m.download)/1e6).toFixed(3))} MB/s，已连续至少${cfg.durationMinutes}分钟不低于${cfg.thresholdPercent}%（服务器带宽${cfg.bandwidthMbps/8} MB/s），请检查。`});
  }}
- return{accept,view,save,tick};
+ return{accept,view,save,tick,aggregate,captureNetwork,networkHistory};
 }

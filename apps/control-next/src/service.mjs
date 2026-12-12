@@ -67,6 +67,7 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
   }
   function disconnectView(id){const task=store.db.prepare("SELECT id FROM next_tasks WHERE node_id=? AND operation='node.disconnect' ORDER BY created DESC,rowid DESC LIMIT 1").get(id);return task?coordinator.taskView(task.id):null;}
   async function api(path, method, input) {
+    if(path.startsWith('network-history/')&&method==='GET'&&metrics)return metrics.networkHistory(path.slice(16));
     if(path==='panel/domains'&&method==='GET'){
       if(!request)throw new HttpError(501,'当前实例未连接系统执行器');
       const secret=store.get('next-cf-token');if(!secret)throw new HttpError(409,'请先保存 CF 令牌');

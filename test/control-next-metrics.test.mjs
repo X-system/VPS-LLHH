@@ -45,3 +45,12 @@ test('用户视角仅转换Hy2，保持原始计数幂等、总用量及TCP方�
  const replay={...incoming,sequence:++n.seq,sampledAt:f.now()+3000,presence:[{userId:u.id,online:true,up:999,down:1}],counters:counters.map(c=>({...c,up:c.up+30,down:c.down+3}))};f.advance(3000);f.model.report(n.id,'x'.repeat(43),replay);assert.equal(f.model.users()[0].speedUp,11);assert.equal(f.model.users()[0].speedDown,11);
 
 });
+
+test('总览网速汇总所有服务器真实网卡，包含出口、零速度，不使用本机或用户流量；缺失不可冒充零',async t=>{
+ const f=await fixture(t),a=f.add('sum-a'),b=f.add('sum-b'),exit=f.add('sum-exit','exit');f.store.set('host-telemetry',{at:f.now(),physical:{up:999e6,down:888e6}});f.report(a,{up:100,down:200});f.report(b,{up:300,down:400});f.report(exit,{up:0,down:50});f.metrics.captureNetwork();let h=f.metrics.networkHistory();assert.equal(h.scope,'all-servers');assert.equal(h.latest.networkUp,400);assert.equal(h.latest.networkDown,650);assert.equal(h.latest.servers,3);assert.equal(h.latest.sampled,3);assert.equal(h.fresh,true);assert.equal(h.points[0].networkUp,400);
+ f.advance(21000);f.metrics.captureNetwork();h=f.metrics.networkHistory();assert.equal(h.fresh,false);assert.equal(h.latest.networkUp,null);assert.equal(h.points.at(-1).networkDown,null);f.report(a,{up:10,down:20});f.report(b,{up:30,down:40});assert.equal(f.metrics.aggregate().complete,false);f.report(exit,{up:50,down:60});assert.equal(f.metrics.aggregate().networkUp,90);
+ f.store.set('next-disconnected-'+b.id,true);assert.equal(f.metrics.aggregate().servers,2);assert.equal(f.metrics.aggregate().networkDown,80);assert.throws(()=>f.metrics.networkHistory('bad'),/请选择/);
+});
+test('全服网速历史保留同采样窗口峰值及服务器方向，长窗口降采样不混用旧用户历史',async t=>{
+ const f=await fixture(t),a=f.add('peak-a');f.report(a,{up:800,down:200});f.metrics.captureNetwork();f.advance(1000);f.report(a,{up:100,down:900});f.metrics.captureNetwork();let h=f.metrics.networkHistory('1h');assert.equal(h.peaks.networkUp,800);assert.equal(h.peaks.networkDown,900);assert.equal(h.latest.networkUp,100);assert.equal(h.latest.networkDown,900);assert.equal(h.points.length,1);assert.equal(h.points[0].networkUp,100);assert.equal(h.stepMs,15000);f.advance(5000);f.report(a,{up:200,down:300});f.metrics.captureNetwork();h=f.metrics.networkHistory('24h');assert.equal(h.stepMs,300000);assert.equal(h.peaks.networkUp,800);
+});
