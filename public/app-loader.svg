@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none" stroke="#2468e8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+  <g opacity=".65">
+    <path d="M64 12C35 12 16 34 16 64s19 52 48 52 48-22 48-52S93 12 64 12" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"><animate attributeName="stroke-dashoffset" values="1;0;0;-1" keyTimes="0;.48;.76;1" dur="3.2s" repeatCount="indefinite"/></path>
+    <path d="M64 16v96" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"><animate attributeName="stroke-dashoffset" values="1;1;0;0;-1" keyTimes="0;.12;.52;.8;1" dur="3.2s" repeatCount="indefinite"/></path>
+  </g>
+  <g fill="#f5f8ff">
+    <path d="M30 29h68q7 0 7 7v8q0 7-7 7H30q-7 0-7-7v-8q0-7 7-7Z M30 54h68q7 0 7 7v8q0 7-7 7H30q-7 0-7-7v-8q0-7 7-7Z M30 79h68q7 0 7 7v8q0 7-7 7H30q-7 0-7-7v-8q0-7 7-7Z" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"><animate attributeName="stroke-dashoffset" values="1;1;0;0;-1" keyTimes="0;.1;.55;.8;1" dur="3.2s" repeatCount="indefinite"/></path>
+    <path d="M34 37v6m6-6v6m-6 19v6m6-6v6m-6 19v6m6-6v6M93 40h.1M93 65h.1M93 90h.1" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"><animate attributeName="stroke-dashoffset" values="1;1;0;0;-1" keyTimes="0;.22;.64;.82;1" dur="3.2s" repeatCount="indefinite"/></path>
+    <circle cx="64" cy="65" r="23" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"><animate attributeName="stroke-dashoffset" values="1;1;0;0;-1" keyTimes="0;.25;.66;.84;1" dur="3.2s" repeatCount="indefinite"/></circle>
+  </g>
+  <path d="M55 57v18m9-23v24m9-18v17 M52 68h6m3-7h6m3 9h6" stroke-width="3.5" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"><animate attributeName="stroke-dashoffset" values="1;1;0;0;-1" keyTimes="0;.34;.72;.88;1" dur="3.2s" repeatCount="indefinite"/></path>
+  <g fill="#2468e8" stroke="none"><circle cx="64" cy="12" r="4"><animate attributeName="opacity" values=".2;1;.2" dur="3.2s" repeatCount="indefinite"/></circle><circle cx="64" cy="116" r="4"><animate attributeName="opacity" values="1;.2;1" dur="3.2s" repeatCount="indefinite"/></circle></g>
+</svg>

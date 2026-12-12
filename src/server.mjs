@@ -64,6 +64,9 @@ const assets = new Map([['', ['index.html','text/html; charset=utf-8']],...['ui-
 assets.set('ui-clipboard.mjs',['ui-clipboard.mjs','text/javascript; charset=utf-8']);
 assets.set('traffic-cycle.mjs',['traffic-cycle.mjs','text/javascript; charset=utf-8']);
 assets.set('app.webmanifest',['app.webmanifest','application/manifest+json; charset=utf-8']);
+assets.set('app-icon.png',['app-icon.png','image/png']);
+assets.set('app-loader.svg',['app-loader.svg','image/svg+xml; charset=utf-8']);
+assets.set('ui-brand.mjs',['ui-brand.mjs','text/javascript; charset=utf-8']);
 assets.set('ui-messages.mjs',['ui-messages.mjs','text/javascript; charset=utf-8']);
 assets.set('ui-notice-sound.mjs',['ui-notice-sound.mjs','text/javascript; charset=utf-8']);
 for(const name of ['notice-success.wav','notice-processing.wav','notice-error.wav','notice-health.wav'])assets.set(name,[name,'audio/wav']);

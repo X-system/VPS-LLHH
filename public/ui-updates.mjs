@@ -1,10 +1,11 @@
 import{userMessage}from'./ui-messages.mjs';
 import{frameDialog}from'./ui-dialog.mjs';
 import{esc}from'./ui-kit.mjs';
+import{logoLoader}from'./ui-brand.mjs';
 const time=value=>value?new Date(value).toLocaleString('zh-CN',{hour12:false}):'尚未检查';
 const failed=status=>!!status.job&&/^(failed|rollback-failed)/.test(status.job.step);
 let prompt=null;
-export function showUpdating(root){root.dataset.updating='true';document.querySelectorAll('.update-dialog').forEach(node=>node.remove());root.innerHTML='<div class="connection-loader" role="status"><div class="spectrum" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><strong>升级中，请等待</strong><span>面板正在自动更新，完成后将重新连接。</span></div>';setTimeout(()=>location.reload(),2500);}
+export function showUpdating(root){root.dataset.updating='true';document.querySelectorAll('.update-dialog').forEach(node=>node.remove());root.innerHTML=`<div class="connection-loader" role="status">${logoLoader()}<strong>升级中，请等待</strong><span>面板正在自动更新，完成后将重新连接。</span></div>`;setTimeout(()=>location.reload(),2500);}
 async function downloadLogs(ctx){const logs=await ctx.api('updates/logs'),url=URL.createObjectURL(new Blob([JSON.stringify(logs,null,2)],{type:'application/json'})),link=document.createElement('a');link.href=url;link.download='panel-update-diagnostics.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 export function showUpdatePrompt(ctx,status,{notesOnly=false}={}){
  const required=status.required===true,version=status.available?.version||'',root=document.querySelector('#app');

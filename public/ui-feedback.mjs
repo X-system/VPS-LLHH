@@ -1,5 +1,6 @@
 import{armNoticeSound,playNoticeSound}from'./ui-notice-sound.mjs';
 import{userMessage}from'./ui-messages.mjs';
+import{logoLoader}from'./ui-brand.mjs';
 const overlays=new Map();
 export function showOverlay(node,{owner}={}){
  overlays.set(node,{owner});const parent=owner?.closest('dialog[open],[role=dialog][aria-modal=true]')||[...document.querySelectorAll('dialog[open]')].at(-1)||document.body;
@@ -46,7 +47,7 @@ export function actionFeedback(owner,message,{kind='success',duration}={}){
  const entrance=node.getAnimations().find(animation=>['operation-notice-in','operation-notice-mobile-in'].includes(animation.animationName));if(entrance)entrance.finished.then(begin).catch(()=>{});else queueMicrotask(begin);
  return entry;
 }
-export function loadingMarkup(){return '<div class="connection-loader" role="status" aria-live="polite"><div class="spectrum" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><strong>正在获取面板数据</strong></div>';}
+export function loadingMarkup(){return `<div class="connection-loader" role="status" aria-live="polite">${logoLoader()}<strong>正在获取面板数据</strong></div>`;}
 export function installFeedback(ctx){
  for(const type of ['pointerdown','pointerup','click','keydown'])document.addEventListener(type,event=>{if(event.isTrusted)armNoticeSound();},{capture:true});
  function bind(node,key){
@@ -79,7 +80,7 @@ let resumeView=null,resumeGeneration=0;
 function clearResumeView(){if(!resumeView)return;const {node,blocked,overflow,scrollbarGutter}=resumeView;resumeView=null;if(node.hidePopover&&node.matches(':popover-open'))node.hidePopover();node.remove();document.documentElement.style.overflow=overflow;document.documentElement.style.scrollbarGutter=scrollbarGutter;for(const [element,inert] of blocked)element.inert=inert;}
 export async function withResumeLoading(work,{delay=450}={}){
  const generation=++resumeGeneration;clearResumeView();if(document.hidden)return;
- const show=()=>{if(generation!==resumeGeneration||document.hidden||resumeView)return;const node=document.createElement('div');node.className='panel-resume-loading';node.setAttribute('role','dialog');node.setAttribute('aria-modal','true');node.setAttribute('aria-label','正在加载最新数据');node.innerHTML='<div class="panel-resume-card" role="status"><i class="panel-resume-spinner" aria-hidden="true"></i><strong>加载中</strong></div>';const blocked=[...document.querySelectorAll('#app,dialog[open]>*')].map(element=>[element,element.inert]);for(const [element]of blocked)element.inert=true;([...document.querySelectorAll('dialog[open]')].at(-1)||document.body).append(node);if(node.showPopover){node.setAttribute('popover','manual');node.showPopover();}const root=document.documentElement,overflow=root.style.overflow,scrollbarGutter=root.style.scrollbarGutter;if(innerWidth-root.clientWidth>0)root.style.scrollbarGutter='stable';root.style.overflow='hidden';resumeView={node,blocked,overflow,scrollbarGutter};};
+ const show=()=>{if(generation!==resumeGeneration||document.hidden||resumeView)return;const node=document.createElement('div');node.className='panel-resume-loading';node.setAttribute('role','dialog');node.setAttribute('aria-modal','true');node.setAttribute('aria-label','正在加载最新数据');node.innerHTML=`<div class="panel-resume-card" role="status">${logoLoader()}<strong>加载中</strong></div>`;const blocked=[...document.querySelectorAll('#app,dialog[open]>*')].map(element=>[element,element.inert]);for(const [element]of blocked)element.inert=true;([...document.querySelectorAll('dialog[open]')].at(-1)||document.body).append(node);if(node.showPopover){node.setAttribute('popover','manual');node.showPopover();}const root=document.documentElement,overflow=root.style.overflow,scrollbarGutter=root.style.scrollbarGutter;if(innerWidth-root.clientWidth>0)root.style.scrollbarGutter='stable';root.style.overflow='hidden';resumeView={node,blocked,overflow,scrollbarGutter};};
  const timer=setTimeout(show,delay);try{await work();if(generation===resumeGeneration)clearResumeView();}catch(error){if(generation!==resumeGeneration)return;if(error.cancelled||document.hidden){clearResumeView();return;}show();const node=resumeView?.node;if(!node)return;const card=node.querySelector('.panel-resume-card');card.innerHTML='<strong>暂时无法加载</strong><div><button type="button" data-resume-retry>重试</button><button type="button" data-resume-close>关闭</button></div>';node.setAttribute('aria-label','暂时无法加载');card.querySelector('[data-resume-retry]').onclick=()=>withResumeLoading(work,{delay});card.querySelector('[data-resume-close]').onclick=()=>{resumeGeneration++;clearResumeView();};}finally{clearTimeout(timer);}
 }
 if(typeof document!=='undefined')document.addEventListener('visibilitychange',()=>{if(document.hidden){resumeGeneration++;clearResumeView();}});

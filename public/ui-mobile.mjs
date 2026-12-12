@@ -24,7 +24,7 @@ export function installMobile(ctx){
   if(opened)close({restoreFocus:false});currentAside=aside;if(!aside)return;
   aside.id='panel-sidebar';aside.setAttribute('aria-label','导航菜单');
   const header=root.querySelector('.topbar'),toggle=document.createElement('button');toggle.id='mobile-menu';toggle.className='mobile-menu-toggle mobile-only';toggle.type='button';toggle.setAttribute('aria-controls','panel-sidebar');toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-label','打开导航菜单');toggle.innerHTML='<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>';
-  const name=document.createElement('span');name.className='mobile-server-name mobile-only';name.textContent=ctx.state.meta.serverName;header.prepend(toggle,name);
+  const name=document.createElement('span');name.className='mobile-server-name mobile-only';name.textContent=ctx.state.meta.serverName;const logo=document.createElement('img');logo.className='mobile-site-logo mobile-only';logo.src=new URL(ctx.state.meta.appearance?.hasLogo?'./appearance/logo.png':'./app-icon.png',import.meta.url).href;logo.alt='LLHH';header.prepend(toggle,logo,name);
   const dismiss=document.createElement('button');dismiss.className='mobile-menu-close mobile-only';dismiss.type='button';dismiss.setAttribute('aria-label','关闭导航菜单');dismiss.textContent='×';aside.prepend(dismiss);
   const backdrop=document.createElement('button');backdrop.className='mobile-backdrop';backdrop.hidden=true;backdrop.setAttribute('aria-label','关闭菜单遮罩');root.append(backdrop);
   const bottom=document.createElement('nav');bottom.className='mobile-bottom-nav mobile-only';bottom.setAttribute('aria-label','常用功能');

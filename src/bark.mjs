@@ -3,6 +3,7 @@ import{delegateNotification,relayEventTypes}from'./notification-relay.mjs';
 import { createCipheriv,randomBytes,randomUUID } from 'node:crypto';
 import { HttpError } from './validation.mjs';
 import{renderNotification}from'./alert-settings.mjs';
+import{notificationIcon}from'./branding.mjs';
 
 export const eventTypes = {
   'monitor.recovered':'监控项目已恢复','monitor.unresolved':'异常超过一小时未恢复','monitor.closed':'异常监控已结束',
@@ -38,7 +39,7 @@ export function validateBark(input,{allowLocalHttp=false}={}) {
   return {server:endpoint.href.replace(/\/$/,''),deviceKey:input.deviceKey,encryptionKey,events:[...new Set(events)]};
 }
 export function barkPayload(config,message) {
-  const payload={title:message.title,body:message.body,group:message.group||'服务器管理',...(message.url?{url:message.url}:{})};
+  const payload={title:message.title,body:message.body,group:message.group||'服务器管理',icon:notificationIcon,...(message.url?{url:message.url}:{})};
   if (!config.encryptionKey) {
     if (message.sensitive) throw new Error('包含安全入口的通知必须配置 Bark 加密');
     return {url:config.server+'/push',body:{device_key:config.deviceKey,...payload}};

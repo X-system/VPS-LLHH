@@ -37,7 +37,7 @@ test('Bark加密载荷与官方CBC协议兼容，入口只在密文中',()=>{
   assert.ok(!JSON.stringify(payload.body).includes('private-entrance'));
   const decipher=createDecipheriv('aes-128-cbc',Buffer.from(config.encryptionKey),Buffer.from(payload.body.iv));
   const data=JSON.parse(Buffer.concat([decipher.update(Buffer.from(payload.body.ciphertext,'base64')),decipher.final()]).toString());
-  assert.equal(data.url,message.url);
+  assert.equal(data.url,message.url);assert.equal(data.icon,'https://raw.githubusercontent.com/X-system/VPS-LLHH/next/public/app-icon.png');const plain=barkPayload({...config,encryptionKey:''},{title:'通知',body:'内容'});assert.equal(plain.body.icon,data.icon);assert.ok(!plain.body.icon.includes('private-entrance'));
   assert.throws(()=>barkPayload({...config,encryptionKey:''},message));
 });
 test('推送去重、冷却、退避与最多5次重试；不发送真实通知',async t=>{
