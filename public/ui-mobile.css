@@ -16,3 +16,14 @@
  .mobile-bottom-nav[data-items="4"]{grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:minmax(0,1fr)}
  .mobile-bottom-nav button{min-width:0;justify-content:center;white-space:nowrap}
 }
+
+/* Home-screen mode keeps controls below the iPhone status area. */
+@media(display-mode:standalone){
+ @media(max-width:820px),(max-width:1000px) and (hover:none){
+  :root{--phone-header:calc(56px + env(safe-area-inset-top,0px))}
+  .topbar{padding-top:env(safe-area-inset-top,0px)}
+  .sidebar{padding-top:calc(25px + env(safe-area-inset-top,0px))}
+  .mobile-menu-close{top:calc(13px + env(safe-area-inset-top,0px))}
+  dialog,dialog.guide-dialog,dialog.links-dialog{top:calc(var(--phone-offset,0px) + env(safe-area-inset-top,0px) + 12px);max-height:calc(var(--phone-height,100dvh) - env(safe-area-inset-top,0px) - 24px)}
+ }
+}
