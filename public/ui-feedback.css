@@ -87,3 +87,8 @@ button{font-weight:500}button.danger{border-color:#efb8be;color:#b52b40}button.p
 
 /* 监控提醒沿用白色通知窗口，只以黄色侧灯区分。 */
 .action-feedback[data-kind=health]{--notice-accent:#dca321;color:#405875;background:#fff;border-color:#e4e9f1}
+
+.panel-resume-loading,.panel-resume-loading[popover]{position:fixed;inset:0;margin:0;width:100vw;height:100dvh;max-width:none;max-height:none;border:0;padding:20px;display:flex;align-items:center;justify-content:center;background:#19334d30;backdrop-filter:blur(6px);z-index:5000;box-sizing:border-box}
+.panel-resume-card{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:18px;min-width:180px;padding:30px 34px;border:1px solid #e0e8f2;border-radius:16px;background:#fff;box-shadow:0 15px 60px #142b4426;color:#314d70;font-size:15px}
+.panel-resume-card>div{display:flex;gap:12px}.panel-resume-spinner{width:30px;height:30px;border:3px solid #dfebff;border-top-color:#3478f6;border-radius:50%;animation:button-spin .75s linear infinite}
+@media(prefers-reduced-motion:reduce){.panel-resume-spinner{animation-duration:1.5s}}

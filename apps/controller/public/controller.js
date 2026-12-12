@@ -4,7 +4,7 @@ import{userMessage}from'./ui-messages.mjs';
 import{mountUserProxy}from'./ui-user-proxy.mjs';
 import{createNextUI}from'./next-ui.js';
 import{showPageSkeleton,clearPageSkeleton}from'./ui-skeleton.mjs';
-import{actionFeedback,setControlBusy,installFeedback}from'./ui-feedback.mjs';
+import{actionFeedback,setControlBusy,installFeedback,withResumeLoading}from'./ui-feedback.mjs';
 import{diagnosticsCard,installDiagnosticsCard}from'./ui-diagnostics.mjs';
 import{frameDialog,pinUserEditorActions}from'./ui-dialog.mjs';
 import{navigationFeedback}from'./ui-activation.mjs';
@@ -216,4 +216,4 @@ try{state.meta=await api('meta');document.title=state.meta.serverName+' · LLHH 
 
 setInterval(()=>{if(!state.csrf||document.hidden)return;for(const el of document.querySelectorAll('[data-subscription-pull]')){const policy=state.data?.users.find(u=>u.id===el.dataset.subscriptionPull)?.subscriptionAccess,value=subscriptionPullState(policy);el.textContent=value.label;el.className='cc-pull-status '+value.kind;}},1000);
 
-onPanelResume(async()=>{if(!state.csrf)return;const note=root.querySelector('[data-updated]');if(note){note.classList.remove('error');note.textContent='正在同步…';}try{await refreshing;}catch{}try{await refresh();}catch(error){if(!error.cancelled&&note?.isConnected){note.textContent='连接中断，正在重试';note.classList.add('error');}}});
+onPanelResume(()=>{if(!state.csrf)return;return withResumeLoading(async()=>{const note=root.querySelector('[data-updated]');if(note){note.classList.remove('error');note.textContent='正在同步…';}try{await refreshing;}catch{}try{await refresh();}catch(error){if(!error.cancelled&&note?.isConnected){note.textContent='连接中断，正在重试';note.classList.add('error');}throw error;}});});

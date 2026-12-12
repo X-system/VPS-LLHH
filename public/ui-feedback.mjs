@@ -22,7 +22,7 @@ function place(entry,owner){showOverlay(entry.node,{owner:entry.key.dialog||entr
 export function feedbackAnchor(){return lastControl?.isConnected?lastControl:lastControl?replacement(descriptor(lastControl)):null;}
 
 export function actionFeedback(owner,message,{kind='success',duration}={}){
- message=userMessage(message);if(kind==='success'&&/^(?:操作未完成|页面运行异常|浏览器未允许|连接失败|请求超时|权限不足|身份验证失败)/.test(message))kind='error';
+ if(message?.cancelled||message==='页面已暂停读取，返回后自动同步。')return;message=userMessage(message);if(kind==='success'&&/^(?:操作未完成|页面运行异常|浏览器未允许|连接失败|请求超时|权限不足|身份验证失败)/.test(message))kind='error';
  if(owner&&!owner.isConnected){owner=replacement(descriptor(owner));if(!owner)return;}
  owner=owner||feedbackAnchor();if(!owner)owner=document.querySelector('dialog[open] button,#page .primary,#page button:not([data-page]),.onboarding-main button');if(!owner)return;
  // A pending operation is replaced by its own result; independent notices stack.
@@ -74,3 +74,8 @@ export function installFeedback(ctx){
  for(const event of ['scroll','resize'])window.addEventListener(event,()=>{for(const entry of visibleMessages)if(entry.owner.isConnected)place(entry,entry.owner);},{capture:true,passive:true});
  return{enhance};
 }
+
+let resumeView=null,resumeGeneration=0;
+function clearResumeView(){if(!resumeView)return;const {node,blocked,overflow}=resumeView;resumeView=null;if(node.hidePopover&&node.matches(':popover-open'))node.hidePopover();node.remove();document.documentElement.style.overflow=overflow;for(const [element,inert] of blocked)element.inert=inert;}
+export async function withResumeLoading(work){const generation=++resumeGeneration;clearResumeView();if(document.hidden)return;const node=document.createElement('div');node.className='panel-resume-loading';node.setAttribute('role','dialog');node.setAttribute('aria-modal','true');node.setAttribute('aria-label','正在加载最新数据');node.innerHTML='<div class="panel-resume-card" role="status"><i class="panel-resume-spinner" aria-hidden="true"></i><strong>加载中</strong></div>';const blocked=[...document.querySelectorAll('#app,dialog[open]>*')].map(element=>[element,element.inert]);for(const [element]of blocked)element.inert=true;([...document.querySelectorAll('dialog[open]')].at(-1)||document.body).append(node);if(node.showPopover){node.setAttribute('popover','manual');node.showPopover();}const overflow=document.documentElement.style.overflow;document.documentElement.style.overflow='hidden';resumeView={node,blocked,overflow};try{await work();if(generation===resumeGeneration)clearResumeView();}catch(error){if(generation!==resumeGeneration)return;if(error.cancelled||document.hidden){clearResumeView();return;}const card=node.querySelector('.panel-resume-card');card.innerHTML='<strong>暂时无法加载</strong><div><button type="button" data-resume-retry>重试</button><button type="button" data-resume-close>关闭</button></div>';node.setAttribute('aria-label','暂时无法加载');card.querySelector('[data-resume-retry]').onclick=()=>withResumeLoading(work);card.querySelector('[data-resume-close]').onclick=()=>{resumeGeneration++;clearResumeView();};}}
+if(typeof document!=='undefined')document.addEventListener('visibilitychange',()=>{if(document.hidden){resumeGeneration++;clearResumeView();}});
