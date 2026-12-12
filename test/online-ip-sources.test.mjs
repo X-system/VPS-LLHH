@@ -1,6 +1,20 @@
 import test from'node:test';import assert from'node:assert/strict';import{randomUUID}from'node:crypto';
 import{hy2SourceJournal}from'../src/hy2-sources.mjs';import{normalizeXrayIPs,createIPCollector}from'../src/online-ip-collector.mjs';
 const id=randomUUID(),epoch='a'.repeat(32);
+test('Hy2跨公网IP迁移后断开：完整日志中唯一连接被释放，不残留旧IP或影响其他账号',async()=>{
+ let output='',cursor=0;const other=randomUUID(),row=(kind,addr,user=id)=>JSON.stringify({_SYSTEMD_INVOCATION_ID:epoch,__CURSOR:String(++cursor),MESSAGE:kind+' '+JSON.stringify({id:user,addr})});
+ const collect=hy2SourceJournal({status:async stream=>({active:stream==='hy2.att',epoch}),unitFor:s=>s,run:async()=>({stdout:output})});
+ output=[row('client connected','203.0.113.1:1000'),row('client connected','198.51.100.1:2000',other)].join('\n');await collect();
+ output=row('client disconnected','203.0.113.2:3000');let sample=(await collect())[0];assert.equal(sample.complete,true);assert.deepEqual(sample.users.map(u=>u.userId),[other]);
+ output=row('client connected','203.0.113.3:4000');sample=(await collect())[0];assert.deepEqual(sample.users.find(u=>u.userId===id).ips.map(p=>p.ip),['203.0.113.3']);assert.equal(sample.users.find(u=>u.userId===id).connections,1);
+});
+test('Hy2跨IP断开不能猜测并发连接；日志不完整时不能使用唯一连接推断',async()=>{
+ let output='',cursor=0;const row=(kind,addr)=>JSON.stringify({_SYSTEMD_INVOCATION_ID:epoch,__CURSOR:String(++cursor),MESSAGE:kind+' '+JSON.stringify({id,addr})}),collect=hy2SourceJournal({status:async stream=>({active:stream==='hy2.att',epoch}),unitFor:s=>s,run:async()=>({stdout:output})});
+ output=[row('client connected','203.0.113.1:1000'),row('client connected','203.0.113.2:1001')].join('\n');await collect();output=row('client disconnected','203.0.113.3:1002');assert.equal((await collect())[0].users[0].connections,2);
+ output=row('client disconnected','203.0.113.1:1000');await collect();
+ output=JSON.stringify({_SYSTEMD_INVOCATION_ID:epoch,__CURSOR:String(++cursor),MESSAGE:'client connected {broken'});assert.equal((await collect())[0].complete,false);
+ output=row('client disconnected','203.0.113.4:1003');const sample=(await collect())[0];assert.equal(sample.complete,false);assert.equal(sample.users[0].connections,1);
+});
 test('Hy2同公网IP发生端口重绑定，断开仍释放一个引用，其他并发连接和其他IP保留',async()=>{let output='';const row=(kind,addr)=>JSON.stringify({_SYSTEMD_INVOCATION_ID:epoch,__CURSOR:kind+addr,MESSAGE:kind+' '+JSON.stringify({id,addr})}),collect=hy2SourceJournal({status:async()=>({active:true,epoch}),unitFor:s=>s,run:async()=>({stdout:output})});output=[row('client connected','203.0.113.1:1000'),row('client connected','203.0.113.1:1001'),row('client connected','203.0.113.2:1002')].join('\n');await collect();output=row('client disconnected','203.0.113.1:9000');const r=(await collect())[0];assert.equal(r.users[0].connections,2);assert.equal(r.users[0].ips.filter(p=>p.ip==='203.0.113.1').length,1);assert.equal(r.users[0].ips.filter(p=>p.ip==='203.0.113.2').length,1);});
 test('journalctl空结果返回1并携带游标，仍是完整的零连接快照',async()=>{const collect=hy2SourceJournal({status:async()=>({active:true,epoch}),unitFor:s=>s,run:async()=>{throw Object.assign(Error('empty'),{code:1,stdout:'\n-- cursor: fixture-cursor\n',stderr:''});}});assert.ok((await collect()).every(l=>l.complete&&l.users.length===0));});
 test('连接事件始终顺序读取，不使用导致倒序的grep与条数组合，其他日志不参与统计',async()=>{const row=(event,cursor)=>JSON.stringify({_SYSTEMD_INVOCATION_ID:epoch,__CURSOR:cursor,MESSAGE:event+' '+JSON.stringify({id,addr:'203.0.113.1:1234'})});const collect=hy2SourceJournal({status:async()=>({active:true,epoch}),unitFor:s=>s,run:async args=>{assert.ok(!args.some(a=>a.startsWith('--grep')));return{stdout:[row('client connected','1'),row('client disconnected','2'),row('client connected','3'),JSON.stringify({_SYSTEMD_INVOCATION_ID:epoch,__CURSOR:'4',MESSAGE:'other log {invalid payload'})].join('\n')};}});assert.ok((await collect()).every(l=>l.complete&&l.users[0].connections===1));});
