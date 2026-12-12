@@ -1,4 +1,4 @@
-const files={success:'notice-success.wav',pending:'notice-processing.wav',error:'notice-error.wav'};
+const files={success:'notice-success.wav',pending:'notice-processing.wav',error:'notice-error.wav',health:'notice-health.wav'};
 let context=null,nextStart=0,generation=0;const buffers=new Map(),voices=new Set();
 function load(kind){
  if(!buffers.has(kind))buffers.set(kind,fetch(new URL(files[kind],import.meta.url)).then(r=>{if(!r.ok)throw Error('sound unavailable');return r.arrayBuffer();}).then(b=>context.decodeAudioData(b)).catch(()=>{buffers.delete(kind);return null;}));

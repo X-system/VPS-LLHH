@@ -84,3 +84,6 @@ button{font-weight:500}button.danger{border-color:#efb8be;color:#b52b40}button.p
 @keyframes operation-notice-mobile-in{from{opacity:0;transform:translateY(calc(-100% - 24px)) scaleX(.65) scaleY(.6);border-radius:30px}to{opacity:1;transform:translateY(0) scale(1);border-radius:18px}}
 @keyframes operation-notice-mobile-out{from{opacity:1;transform:translateY(var(--notice-swipe-offset,0px)) scale(1)}to{opacity:0;transform:translateY(calc(-100% - 30px)) scaleX(.65) scaleY(.6)}}
 @media(prefers-reduced-motion:reduce){.action-feedback[data-mobile-notice],.action-feedback[data-mobile-notice][data-leaving]{animation:none!important}}
+
+/* 监控提醒沿用白色通知窗口，只以黄色侧灯区分。 */
+.action-feedback[data-kind=health]{--notice-accent:#dca321;color:#405875;background:#fff;border-color:#e4e9f1}

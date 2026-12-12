@@ -64,7 +64,7 @@ const assets = new Map([['', ['index.html','text/html; charset=utf-8']],...['ui-
 assets.set('ui-clipboard.mjs',['ui-clipboard.mjs','text/javascript; charset=utf-8']);
 assets.set('ui-messages.mjs',['ui-messages.mjs','text/javascript; charset=utf-8']);
 assets.set('ui-notice-sound.mjs',['ui-notice-sound.mjs','text/javascript; charset=utf-8']);
-for(const name of ['notice-success.wav','notice-processing.wav','notice-error.wav'])assets.set(name,[name,'audio/wav']);
+for(const name of ['notice-success.wav','notice-processing.wav','notice-error.wav','notice-health.wav'])assets.set(name,[name,'audio/wav']);
 assets.set('ui-user-proxy.mjs',['ui-user-proxy.mjs','text/javascript; charset=utf-8']);
 const DAY = 86400_000;
 const controllerVersion=JSON.parse(readFileSync(new URL('../apps/controller/package.json',import.meta.url),'utf8')).version;
