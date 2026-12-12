@@ -28,8 +28,10 @@
 
 .health-name-hint,.health-name-hint[popover]{position:fixed;inset:auto;margin:0;width:300px;max-width:calc(100vw - 24px);padding:11px 14px;border:0;border-radius:9px;background:#213953;color:#fff;box-shadow:0 6px 22px #142b4430;font-size:13px;font-weight:400;line-height:1.7;overflow-wrap:anywhere;pointer-events:none;z-index:2500}
 
-/* 外壳常在，只有内部绿光开关。每颗灯独立调度突发闪烁。 */
-.health-popup .health-service-row .health-dot.green,.health-popup .health-server-group>summary .health-dot.green{animation:none;filter:none;background:radial-gradient(ellipse at 28% 20%,#adbcc9 0%,#506272 20%,#152730 61%,#445662 100%);box-shadow:inset 0 1px 1px #ffffff8a,inset 0 -1px 2px #0009}
-.health-popup .health-service-row .health-dot.green::after,.health-popup .health-server-group>summary .health-dot.green::after{content:'';position:absolute;inset:1.5px;border-radius:50%;background:radial-gradient(ellipse at 30% 25%,#e5fff4 0%,#70ffd1 18%,#17dc96 49%,#087255 100%);box-shadow:0 0 3px #12c68c66;opacity:1;pointer-events:none}
+/* 小监控统一灯壳。正常使用高亮青色，熄灭只隐藏内灯。 */
+.health-popup .health-dot{animation:none;filter:none;background:radial-gradient(ellipse at 28% 20%,#b9c8d4 0%,#506272 20%,#111e28 61%,#445662 100%);box-shadow:inset 0 1px 1px #ffffff8a,inset 0 -1px 2px #0009}
+.health-popup .health-dot.green{--lamp:#00e5ff;--lamp-core:#dcffff;--lamp-edge:#008fac}
+.health-popup .health-dot::after{content:'';position:absolute;inset:1.5px;border-radius:50%;background:radial-gradient(ellipse at 30% 25%,#ffffff 0%,var(--lamp-core) 18%,var(--lamp) 49%,var(--lamp-edge) 100%);box-shadow:0 0 4px var(--lamp);opacity:1;pointer-events:none}
 .health-popup .health-dot.green[data-port-lit="0"]::after{opacity:0}
+.health-popup .health-dot.black::after,.health-popup .health-dot.grey::after{box-shadow:none;filter:brightness(.7)}
 @media(prefers-reduced-motion:reduce){.health-popup .health-dot.green[data-port-lit]::after{opacity:1}}
