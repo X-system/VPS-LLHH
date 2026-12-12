@@ -17,7 +17,7 @@ export function notificationHeading(type){
 }
 export function notificationData(store,data){
  const names=subscriptionSettings(store).names,stream=data.stream||data.line;
- const body=String(data.body||'请打开面板查看详情。').replace(/\b(?:hy2|vmess)\.(?:direct|att)\b/g,id=>'“'+names[id]+'”');
+ const body=String(data.body||'请打开面板查看详情。').replace(/\b(?:hy2|vmess|trojan)\.(?:direct|att)\b/g,id=>'“'+names[id]+'”');
  return{...data,body,...(names[stream]?{line:names[stream]}:{})};
 }
 export function eventAllowed(config,type,data={}){const followup=type.startsWith('monitor.')||['service.recovered','upstream.connected','service.stopped'].includes(type);return!config||config.events.includes(followup&&data.sourceType?data.sourceType:type)||type==='bark.test';}

@@ -7,7 +7,8 @@ import{connectSocks}from'./proxy-transport.mjs';
 export function backendConfig(config,port,credentials){
  const{line,nodeCredentials,userId}=config;
  if(line.id.startsWith('hy2.'))return{server:line.host+':'+line.port,auth:userId+':'+nodeCredentials.hy2,tls:{sni:line.host,insecure:false},lazy:true,socks5:{listen:'127.0.0.1:'+port,...credentials,disableUDP:true}};
- if(!line.id.startsWith('vmess.'))throw Error('线路协议不受支持');
+ if(!line.id.startsWith('vmess.')&&!line.id.startsWith('trojan.'))throw Error('线路协议不受支持');
+ if(line.id.startsWith('trojan.'))return{log:{loglevel:'none'},inbounds:[{listen:'127.0.0.1',port,protocol:'socks',settings:{auth:'password',accounts:[{user:credentials.username,pass:credentials.password}],udp:false}}],outbounds:[{protocol:'trojan',settings:{servers:[{address:line.host,port:line.port,password:nodeCredentials.trojan}]},streamSettings:{network:'tcp',security:'tls',tlsSettings:{serverName:line.host,allowInsecure:false,minVersion:'1.3',alpn:['http/1.1']}},mux:{enabled:false}}]};
  return{log:{loglevel:'none'},inbounds:[{listen:'127.0.0.1',port,protocol:'socks',settings:{auth:'password',accounts:[{user:credentials.username,pass:credentials.password}],udp:false}}],outbounds:[{protocol:'vmess',settings:{vnext:[{address:line.host,port:line.port,users:[{id:nodeCredentials.vmess,alterId:0,security:'auto'}]}]},streamSettings:{network:'tcp',security:'none'}}]};
 }
 export function createProxyBackend(config,{directory,base,spawnImpl=spawn,onExit=()=>{},onReady=()=>{}}){

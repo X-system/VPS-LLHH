@@ -3,7 +3,7 @@ import {HttpError} from './validation.mjs';
 import {serviceAction} from './deployment.mjs';
 import {retryAgentBusy} from './agent-client.mjs';
 
-const streams=new Set(['vmess.att','vmess.direct','hy2.att','hy2.direct']);
+const streams=new Set(['vmess.att','vmess.direct','hy2.att','hy2.direct','trojan.att','trojan.direct']);
 const pending=job=>['queued','running'].includes(job.state);
 export function createLineActionQueue({store,request,onComplete=()=>{}}){
  let active,closed=false;

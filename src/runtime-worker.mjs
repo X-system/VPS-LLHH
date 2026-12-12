@@ -100,6 +100,7 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
    }
    if(certificate?.fingerprint&&certificate.fingerprint!==store.get('certificate-applied')){
     for(const stream of['hy2.att','hy2.direct'])if(profiles[stream]?.active)profiles[stream]=await request('reload-hy2-certificate',{stream});
+    for(const stream of ['trojan.att','trojan.direct'])if(profiles[stream]?.active)profiles[stream]=await request('reload-tls-certificate',{stream});
     store.set('certificate-applied',certificate.fingerprint);
    }
 

@@ -29,6 +29,7 @@ try{
  const users=db.prepare('SELECT u.*,l.lines AS line_permissions,COALESCE(t.up,0) AS up,COALESCE(t.down,0) AS down FROM users u LEFT JOIN totals t ON t.user_id=u.id LEFT JOIN user_lines l ON l.user_id=u.id').all().map(row=>({...row,ipGatewayEnabled:get('online-ip-gated-users')?.[row.id]===true,onlineIpPolicy:ipPolicies[row.id]||{threshold:0,action:'notify'},enabled:!!row.enabled&&controllerAuthorizationValid({get,clock:Date.now}),protocols:JSON.parse(row.protocols),exits:JSON.parse(row.exits),lines:row.line_permissions===null?undefined:JSON.parse(row.line_permissions),credentials:JSON.parse(decrypt(row.credentials,key))}));
  const generated=buildRelayConfigs(config.relay,users)[stream];
  if(stream.startsWith('hy2'))generated.tls={...generated.tls,cert:componentValue(`/run/credentials/vps-panel-${stream.replace('.','-')}.service/fullchain.pem`),key:componentValue(`/run/credentials/vps-panel-${stream.replace('.','-')}.service/privkey.pem`)};
+ if(stream.startsWith('trojan'))generated.inbounds[0].streamSettings.tlsSettings.certificates=[{certificateFile:componentValue(`/run/credentials/vps-panel-${stream.replace('.','-')}.service/fullchain.pem`),keyFile:componentValue(`/run/credentials/vps-panel-${stream.replace('.','-')}.service/privkey.pem`)}];
  const identities=JSON.parse(readFileSync(join(directory,'identities.json'))),uid=identities[stream];
  if(!Number.isInteger(uid)||uid<100||uid>60000)throw new Error('服务身份错误');
  const runtimeConfig=componentValue(`/run/vps-panel-core-${stream.replace('.','-')}/config.json`);

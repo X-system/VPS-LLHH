@@ -2,16 +2,17 @@ import{ordered,checkedOrder}from'./display-order.mjs';
 import{lineIds}from'./line-permissions.mjs';
 import{HttpError,text}from'./validation.mjs';
 
-export const defaultLineName=(server,id)=>`${server}|${id.startsWith('hy2')?'Hy2':'TCP'}|${id.endsWith('att')?'家宽':'直出'}`;
+export const defaultLineName=(server,id)=>`${server}|${id.startsWith('hy2')?'Hy2':id.startsWith('trojan')?'Trojan':'TCP'}|${id.endsWith('att')?'家宽':'直出'}`;
 export function subscriptionSettings(store){
  const saved=store.get('subscription-settings')||{},server=store.get('settings').serverName;
- return{order:ordered(lineIds,store.get('line-display-order')||[],x=>x),title:saved.title||server,names:Object.fromEntries(lineIds.map(id=>[id,saved.names?.[id]||defaultLineName(server,id)]))};
+ const raw=store.get('relay-config'),config=raw?JSON.parse(store.unseal(raw)):null,ids=lineIds.filter(id=>!id.startsWith('trojan.')||config?.ports?.trojan);
+ return{order:ordered(ids,store.get('line-display-order')||[],x=>x),title:saved.title||server,names:Object.fromEntries(ids.map(id=>[id,saved.names?.[id]||defaultLineName(server,id)]))};
 }
 export function saveSubscriptionSettings(store,input){
  if(!input||Object.keys(input).some(k=>!['title','names','order'].includes(k))||!input.names||Array.isArray(input.names)||Object.keys(input.names).some(k=>!lineIds.includes(k)))throw new HttpError(400,'订阅名称或线路名称格式错误');
  const current=subscriptionSettings(store),next={title:text(input.title,'订阅名称',{max:64}),names:{...current.names}};
  for(const[id,name]of Object.entries(input.names))next.names[id]=text(name,'线路名称',{max:64});
- if(input.order!==undefined){next.order=checkedOrder(input.order,lineIds);store.set('line-display-order',next.order);}
+ if(input.order!==undefined){next.order=checkedOrder(input.order,current.order);store.set('line-display-order',next.order);}
  store.set('subscription-settings',next);store.audit('修改订阅和线路名称');return next;
 }
 export function catalog(store){
@@ -20,7 +21,7 @@ export function catalog(store){
  const fresh=status&&now>=status.at&&now-status.at<=20000;
  const changing=job?.state==='running'||job?.state==='done'&&now-job.finished<60000&&(!status||status.at<job.finished);
  const encoded=store.get('relay-config'),config=encoded?JSON.parse(store.unseal(encoded)):null;
- return settings.order.map(id=>{
+ return settings.order.filter(id=>!id.startsWith('trojan.')||config?.ports?.trojan).map(id=>{
   const[protocol,exit]=id.split('.');let state='unknown',reason='暂未取得最新状态';
   if(!config||config.enabledProtocols&&!config.enabledProtocols.includes(protocol)||exit==='att'&&config.attEnabled===false){state='stopped';reason='未启用';}
   else if(!runtime?.emergencyStop&&(changing||fresh&&['activating','reloading'].includes(status.profiles[id]?.state))&&!status?.profiles[id]?.active){state='configuring';reason='正在配置中';}
@@ -39,4 +40,4 @@ export function catalog(store){
 }
 export function linkPresentation(store){const cfg=subscriptionSettings(store);return{...cfg,serverName:store.get('settings').serverName,states:Object.fromEntries(catalog(store).map(line=>[line.id,line.state]))};}
 
-export function saveLineOrder(store,input){if(store.get('settings').role!=='relay')throw new HttpError(409,'线路排序请在中转端设置');const order=checkedOrder(input?.order,lineIds);store.set('line-display-order',order);store.audit('调整线路顺序');return{order};}
+export function saveLineOrder(store,input){if(store.get('settings').role!=='relay')throw new HttpError(409,'线路排序请在中转端设置');const order=checkedOrder(input?.order,subscriptionSettings(store).order);store.set('line-display-order',order);store.audit('调整线路顺序');return{order};}

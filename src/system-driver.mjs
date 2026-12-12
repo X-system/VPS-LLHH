@@ -1,3 +1,4 @@
+import{trojanAddition}from'./protocol-addition.mjs';
 import{checkedIPPolicy}from'./online-ip.mjs';
 import{protectionRecovery}from'./protection-recovery.mjs';
 import{hy2SourceJournal}from'./hy2-sources.mjs';
@@ -144,7 +145,7 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
  }
  const guardStatus=()=>rulesIntact('guard');
  async function configureRelay(raw,users){
-  await trustedDirectory();const current=await state();
+  await trustedDirectory();const current=await state(),automation=readFuse(directory,'automation');
   if(current.role==='exit'||current.network?.role==='exit')throw new Error('当前角色是出口机，请先通过维护流程切换');
   // Fixed identities allocated by the installer, not arbitrary system users from a request.
   const identity=JSON.parse(await readFile(join(directory,'identities.json'),'utf8'));
@@ -158,13 +159,25 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
   if(!Array.isArray(users)||users.length>10000)throw new Error('用户列表错误');
   const clean=users.map(row=>({...validateUser({name:row.name,enabled:!!row.enabled,protocols:row.protocols,exits:row.exits,quota:row.quota,expires:row.expires,lines:row.lines}),id:row.id,ipGatewayEnabled:row.ipGatewayEnabled===true,onlineIpPolicy:row.onlineIpPolicy?checkedIPPolicy(row.onlineIpPolicy):{threshold:0,action:'notify'},credentials:row.credentials,up:row.up||0,down:row.down||0}));
   const generated=buildRelayConfigs(config,clean);
+  if(trojanAddition(current.relay,config)){
+   if(current.emergencyStop||tripped(directory,'emergency'))throw new Error('手动停止或急停状态下不能自动开通协议');
+   await probeBindings(['att','direct'].flatMap(exit=>[{port:config.ports.trojan[exit],protocol:'tcp'},{port:config.stats['trojan.'+exit].port,protocol:'tcp',host:'127.0.0.1'}]));
+   await applyRules('guard',await guardRules(config));
+   for(const stream of ['trojan.att','trojan.direct'])await atomicWrite(join(directory,stream+'.json'),JSON.stringify(generated[stream]));
+   // Add only the new UID route. Existing WG interface and UID rules are untouched.
+   if(config.attEnabled!==false){const uids=[config.uids['vmess.att'],config.uids['hy2.att'],config.uids['trojan.att']],rules=JSON.parse((await call('ip',['-j','rule','show'])).stdout);for(const [command,args]of routePlan({...current.network,uids}).filter(([,args])=>args[0]==='rule'&&Number(args[3])>=11104)){const priority=Number(args[3]),existing=rules.filter(r=>r.priority===priority);if(existing.some(r=>!ownsRouteRule(r,uids)))throw new Error('Trojan路由优先级被其他程序占用');if(!existing.length)await call(command,args);}}
+   const latest=await state();if(readFuse(directory,'automation')!==automation||latest.emergencyStop||tripped(directory,'emergency'))throw new Error('已收到新的停止操作，协议开通已取消');
+   await save({...latest,relay:config,desired:{...latest.desired,'trojan.att':false,'trojan.direct':false},network:latest.network?{...latest.network,uids:[config.uids['vmess.att'],config.uids['hy2.att'],config.uids['trojan.att']]}:latest.network});
+   return{configured:true,started:false,additive:true};
+  }
   // Stop before changing routes/guards; no partially configured public proxy becomes usable.
   for(const stream of streams)await stop(stream);
   await actionNetworkDown(false);
   await call('systemctl',['stop',componentValue('vps-panel-guard.service')]);
-  await probeBindings([...streams.map(stream=>({port:config.ports[stream.split('.')[0]][stream.split('.')[1]],protocol:stream.startsWith('hy2')?'udp':'tcp'})),...Object.values(config.stats).map(stats=>({port:stats.port,protocol:'tcp',host:'127.0.0.1'}))]);
+  await probeBindings([...streams.filter(stream=>config.ports[stream.split('.')[0]]).map(stream=>({port:config.ports[stream.split('.')[0]][stream.split('.')[1]],protocol:stream.startsWith('hy2')?'udp':'tcp'})),...Object.values(config.stats).map(stats=>({port:stats.port,protocol:'tcp',host:'127.0.0.1'}))]);
   await applyRules('guard',await guardRules(config),[['inet',componentValue('vps_panel_guard')]]);
   for(const[stream,content]of Object.entries(generated)){
+   if(stream.startsWith('trojan.'))content.inbounds[0].streamSettings.tlsSettings.certificates=[{certificateFile:`/run/credentials/${unitFor(stream)}/fullchain.pem`,keyFile:`/run/credentials/${unitFor(stream)}/privkey.pem`}];
    if(stream.startsWith('hy2.'))content.tls={...content.tls,cert:`/run/credentials/${unitFor(stream)}/fullchain.pem`,key:`/run/credentials/${unitFor(stream)}/privkey.pem`};
    await atomicWrite(join(directory,stream+'.json'),JSON.stringify(content));
   }
@@ -174,7 +187,7 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
  async function configureNetwork(raw){
   await trustedDirectory();const current=await state();
   const identity=JSON.parse(await readFile(join(directory,'identities.json'),'utf8'));
-  const config=validateNetwork({...raw,uids:[identity['vmess.att'],identity['hy2.att']]});
+  const config=validateNetwork({...raw,uids:[identity['vmess.att'],identity['hy2.att'],...(identity['trojan.att']?[identity['trojan.att']]:[])]});
   if(current.relay&&Object.values(current.relay.ports.hy2).includes(config.listenPort))throw new Error('WireGuard与Hy2不能使用相同UDP端口');
   if(config.wireguardInterface!=='vps-wg')throw new Error('只允许管理本程序的vps-wg接口');
   if(current.role&&current.role!==config.role||current.network&&current.network.role!==config.role)throw new Error('角色切换必须先停机并确认');
@@ -210,7 +223,7 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
   await firewall.allowPort(config.listenPort,'udp',componentValue('vps-panel-wireguard'));
   if(config.role==='exit')await firewall.allowForward(config.wireguardInterface,config.physicalInterface);
   // Delete only our reserved rule priorities before re-adding; never flush host rules.
-  if(config.role==='relay')for(const priority of[11000,11100,11101,11102,11103]){
+  if(config.role==='relay')for(const priority of[11000,...config.uids.flatMap((_,i)=>[11100+i*2,11101+i*2])]){
    const rules=JSON.parse((await call('ip',['-j','rule','show'])).stdout);
    if(rules.some(rule=>rule.priority===priority&&!ownsRouteRule(rule,config.uids)))throw new Error(`路由优先级${priority}被其他程序占用`);
    try{await call('ip',['rule','delete','pref',String(priority),'protocol','196']);}catch(error){if(error.code!==2&&error.code!==undefined)throw error;}
@@ -236,7 +249,7 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
   let protectedRoute=config.role==='relay'&&!current.relay?true:await rulesIntact(config.role==='relay'?'guard':'forward');
   if(config.role==='relay'){
    const rules=JSON.parse((await call('ip',['-j','rule','show'])).stdout);
-   if([11000,11100,11101,11102,11103].some(priority=>!rules.some(rule=>rule.priority===priority&&ownsRouteRule(rule,config.uids))))protectedRoute=false;
+   if([11000,...config.uids.flatMap((_,i)=>[11100+i*2,11101+i*2])].some(priority=>!rules.some(rule=>rule.priority===priority&&ownsRouteRule(rule,config.uids))))protectedRoute=false;
   }
   let links=[],routes=[];
   try{links=JSON.parse((await call('ip',['-j','address','show','dev',config.wireguardInterface])).stdout);}catch(error){if(![1,2].includes(error.code))throw error;}
@@ -256,9 +269,9 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
   const current=await state();if(!current.relay)throw new Error('线路尚未配置');
   if(current.relay.enabledProtocols&&!current.relay.enabledProtocols.includes(stream.split('.')[0])||stream.endsWith('.att')&&current.relay.attEnabled===false)throw new Error('该协议或ATT出口尚未开通');
   if(current.emergencyStop||tripped(directory,'emergency'))throw new Error('急停已锁定，请先明确解除急停');
-  if(stream.startsWith('hy2.')){
+  if(stream.startsWith('hy2.')||stream.startsWith('trojan.')){
    const cert=await certificates.status();
-   if(cert.certificateStaging!==false||cert.certificateDomain!==current.relay.domain||!cert.notAfter||cert.notAfter<=Date.now())throw new Error('Hy2需要匹配域名的有效正式证书');
+   if(cert.certificateStaging!==false||cert.certificateDomain!==current.relay.domain||!cert.notAfter||cert.notAfter<=Date.now())throw new Error('TLS线路需要匹配域名的有效正式证书');
   }
   if(stream.endsWith('.att')&&!current.network)throw new Error('隧道尚未配对');
   if(repair&&!protective&&tripped(directory,stream)||!clearFuse(directory,stream,observed))throw new Error('该线路有较新的停止操作，已取消启动');
@@ -273,7 +286,7 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
  }
  async function replaceTcp(stream,users,{expectedOriginalToken}={}){
   const original=expectedOriginalToken===undefined?readFuse(directory,stream):expectedOriginalToken;
-  if(!stream.startsWith('vmess.'))throw new Error('仅支持TCP配置替换');
+  if(!/^(vmess|trojan)\./.test(stream))throw new Error('仅支持TCP配置替换');
   const current=await state();if(!current.relay)throw new Error('线路尚未配置');
   if(!current.desired?.[stream]||original!==null||tripped(directory,'emergency'))return{...await status(stream),skipped:true};
   const config=buildRelayConfigs(current.relay,users)[stream];
@@ -311,7 +324,7 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
   if(action==='online-ip-state'){const current=await state();if(typeof data.ready!=='boolean'||data.secret!==current.relay?.onlineIp?.secret)throw new Error('在线IP网关配置已变化');await save({...current,relay:{...current.relay,onlineIp:{...current.relay.onlineIp,ready:data.ready}}});return{...current.relay.onlineIp,ready:data.ready};}
   if(action==='online-ip-prepare'){
    await assertMaintenanceIdle();const current=await state();if(!current.relay)throw new Error('请先配置线路');if(current.relay.onlineIp)return current.relay.onlineIp;
-   const info=await actionInspect(),reserved=[...info.panelPorts,...Object.values(current.relay.ports).flatMap(Object.values),...Object.values(current.relay.stats).map(s=>s.port),current.relay.authServices?.port,current.network?.listenPort].filter(Number.isInteger),port=await freeProxyPort(reserved);reserved.push(port);const socksPorts={};for(const stream of['vmess.att','vmess.direct']){socksPorts[stream]=await freeProxyPort(reserved);reserved.push(socksPorts[stream]);}
+   const info=await actionInspect(),reserved=[...info.panelPorts,...Object.values(current.relay.ports).flatMap(Object.values),...Object.values(current.relay.stats).map(s=>s.port),current.relay.authServices?.port,current.network?.listenPort].filter(Number.isInteger),port=await freeProxyPort(reserved);reserved.push(port);const socksPorts={};for(const stream of ['vmess.att','vmess.direct',...(current.relay.ports.trojan?['trojan.att','trojan.direct']:[])]){socksPorts[stream]=await freeProxyPort(reserved);reserved.push(socksPorts[stream]);}
    const onlineIp={port,socksPorts,ready:false,secret:randomBytes(32).toString('base64url')},relay=validateRelay({...current.relay,onlineIp});await save({...current,relay});try{await applyRules('guard',await guardRules(relay),[['inet',componentValue('vps_panel_guard')]]);}catch(error){await save(current);throw error;}return onlineIp;
   }
   if(action==='sync-panel-guard'){await assertMaintenanceIdle();await syncPanelGuard();return{updated:true};}
@@ -320,7 +333,7 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
   const ticket=Object.fromEntries(['emergency','network','automation',...streams].map(name=>[name,readFuse(directory,name)]));
   if(['stop','stop-all','network-down','emergency-stop'].includes(action)&&!Object.hasOwn(data,'expectedAutomationToken'))tripFuse(directory,'automation');
   if(Object.hasOwn(data,'expectedAutomationToken')&&readFuse(directory,'automation')!==data.expectedAutomationToken)throw new Error('已收到新的手动停止操作，自动配置已取消');
-  if(['start','restart','configure-relay','configure-network','switch-role','release-emergency','policy','certificate-configure','certificate-issue','update-source','update-start','update-reserve','update-cancel','update-rollback','network-up','panel-configure','reload-panel-certificate','reload-hy2-certificate','reload-hy2-access','repair-profile','repair-network','repair-guard','forget-network'].includes(action))await assertMaintenanceIdle();
+  if(['start','restart','configure-relay','configure-network','switch-role','release-emergency','policy','certificate-configure','certificate-issue','update-source','update-start','update-reserve','update-cancel','update-rollback','network-up','panel-configure','reload-panel-certificate','reload-tls-certificate','reload-hy2-certificate','reload-hy2-access','repair-profile','repair-network','repair-guard','forget-network'].includes(action))await assertMaintenanceIdle();
   if(action==='certificate-install')return installIssuedCertificate(data,{directory:join(directory,'certs'),atomicWrite});
   if(action==='line-port-plan'){await assertMaintenanceIdle();return portChanges.plan(data.stream);}
   if(action==='line-port-change'){await assertMaintenanceIdle();return portChanges.action(data);}
@@ -328,9 +341,10 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
   if(action==='inspect')return actionInspect();
   if(action==='plan-relay'){
    const current=await state(),info=await actionInspect();
-   if(current.relay)return{...info,ports:current.relay.ports};
-   const ports={vmess:{},hy2:{}},used=new Set([info.panelPort,...info.panelPorts,18444,19001,19002,19003,19004,current.network?.listenPort].filter(Boolean));
-   for(const protocol of['vmess','hy2'])for(const exit of['att','direct']){
+   const ports=structuredClone(current.relay?.ports||{vmess:{},hy2:{}});if(data.protocols?.includes('trojan'))ports.trojan||={};
+   const used=new Set([info.panelPort,...info.panelPorts,...Object.values(ports).flatMap(Object.values),...Object.values(current.relay?.stats||{}).map(s=>s.port),...Object.values(current.relay?.onlineIp?.socksPorts||{}),current.relay?.onlineIp?.port,18444,19001,19002,19003,19004,19005,19006,current.network?.listenPort].filter(Boolean));
+   for(const protocol of Object.keys(ports))for(const exit of['att','direct']){
+    if(ports[protocol]?.[exit])continue;ports[protocol]||={};
     let selected=null;
     for(let attempt=0;attempt<16;attempt++){
      const candidate=randomInt(1025,65531);if(used.has(candidate))continue;
@@ -339,7 +353,8 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
     if(selected===null)throw new Error('无法自动分配线路端口，请检查服务器是否有其他服务占用');
     ports[protocol][exit]=selected;used.add(selected);
    }
-   return{...info,ports};
+   const socksPorts={...current.relay?.onlineIp?.socksPorts};if(current.relay?.onlineIp&&ports.trojan)for(const exit of ['att','direct'])if(!socksPorts['trojan.'+exit]){const port=await freeProxyPort([...used]);used.add(port);socksPorts['trojan.'+exit]=port;}
+   return{...info,ports,socksPorts};
   }
   if(action==='plan-network'){
    const current=await state();if(current.network)return{listenPort:current.network.listenPort};
@@ -485,8 +500,8 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
    if(readFuse(directory,data.stream)!==ticket[data.stream]||tripped(directory,'emergency'))throw new Error('已有更新的停止操作，已取消重启');
    const stopped=await stop(data.stream);return start(data.stream,{expectedStopToken:stopped.stopToken,expectedNetworkToken:ticket.network});
   }
-  if(['reload-hy2-certificate','reload-hy2-access'].includes(action)){
-   if(!['hy2.att','hy2.direct'].includes(data.stream))throw new Error('线路标识错误');
+  if(['reload-tls-certificate','reload-hy2-certificate','reload-hy2-access'].includes(action)){
+   if(!(action==='reload-tls-certificate'?['trojan.att','trojan.direct']:['hy2.att','hy2.direct']).includes(data.stream))throw new Error('线路标识错误');
    const current=await state();if(!current.desired?.[data.stream]||readFuse(directory,data.stream)!==ticket[data.stream]||ticket[data.stream]!==null||tripped(directory,'emergency'))return{...await status(data.stream),skipped:true};
    const stopped=await stop(data.stream);return start(data.stream,{expectedStopToken:stopped.stopToken,expectedNetworkToken:ticket.network});
   }

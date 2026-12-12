@@ -23,7 +23,7 @@ export async function stopUninstallUnits(run,units){
  return present;
 }
 export async function deleteUninstallAccounts(run,identities={},accounts={}){
- const allowed=[componentValue('vps-panel'),componentValue('vps-panel-vmess-att'),componentValue('vps-panel-vmess-direct'),componentValue('vps-panel-hy2-att'),componentValue('vps-panel-hy2-direct')];
+ const allowed=[componentValue('vps-panel'),componentValue('vps-panel-vmess-att'),componentValue('vps-panel-vmess-direct'),componentValue('vps-panel-hy2-att'),componentValue('vps-panel-hy2-direct'),componentValue('vps-panel-trojan-att'),componentValue('vps-panel-trojan-direct')];
  for(const name of allowed){const stream=name.slice(10).replace(/-(att|direct)$/,'.$1'),uid=accounts[name]?.uid??(name===componentValue('vps-panel')?undefined:identities[stream]);if(!Number.isInteger(uid))continue;
   try{const actual=Number((await run('/usr/bin/id',['-u',name])).stdout.trim());if(actual===uid)await run('/usr/sbin/userdel',[name]);else throw Error('管理账户身份发生变化，拒绝删除：'+name);}catch(e){if(e.code!==1&&e.code!==6)throw e;}
  }

@@ -50,7 +50,7 @@ export async function readXray({port,binary=componentValue('/usr/local/lib/vps-p
   return normalizeXray(JSON.parse(result.stdout),JSON.parse(online.stdout),ids);
 }
 export function ingestSnapshot(store,{stream,epoch,samples}){
-  if(!/^(hy2|vmess)\.(att|direct)$/.test(stream)||typeof epoch!=='string'||!epoch||epoch.length>128||!Array.isArray(samples))throw new Error('采集周期格式错误');
+  if(!/^(hy2|vmess|trojan)\.(att|direct)$/.test(stream)||typeof epoch!=='string'||!epoch||epoch.length>128||!Array.isArray(samples))throw new Error('采集周期格式错误');
   return store.transaction(()=>{
   const users=new Set(store.db.prepare('SELECT id FROM users').all().map(user=>user.id));
   const state=store.get('live-traffic')||{},now=store.clock();

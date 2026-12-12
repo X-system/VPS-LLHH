@@ -24,7 +24,7 @@ function prepareUsers(input,preserve){
   const checked=validateUser(Object.fromEntries(['name','enabled','protocols','exits','quota','expires','lines'].map(key=>[key,value[key]])));
   const id=preserve?value.id:randomUUID();if(typeof id!=='string'||!UUID.test(id)||ids.has(id))throw new HttpError(400,'备份用户标识不正确或重复');ids.add(id);
   const credentials=preserve?value.credentials:newCredentials();
-  if(!credentials||!UUID.test(credentials.vmess)||![credentials.hy2,credentials.subscription].every(value=>typeof value==='string'&&/^[A-Za-z0-9_-]{24,128}$/.test(value))||credentials.hy2LegacyAuth!==undefined&&typeof credentials.hy2LegacyAuth!=='boolean')throw new HttpError(400,'备份用户凭证格式错误');
+  if(!credentials||credentials.trojan!==undefined&&!/^[A-Za-z0-9_-]{32,128}$/.test(credentials.trojan)||!UUID.test(credentials.vmess)||![credentials.hy2,credentials.subscription].every(value=>typeof value==='string'&&/^[A-Za-z0-9_-]{24,128}$/.test(value))||credentials.hy2LegacyAuth!==undefined&&typeof credentials.hy2LegacyAuth!=='boolean')throw new HttpError(400,'备份用户凭证格式错误');
   return{...checked,id,oldId:value.id,credentials};
  });
 }
@@ -94,7 +94,7 @@ export function previewBackup(input,options) {
   return {kind:data.kind,serverName:data.settings?.serverName,role:data.settings?.role,users:data.users.length,hasCredentials:data.kind==='full',hasBark:!!data.bark,hasCertificateSettings:!!data.certificateSettings,
     requiresConfirmation:['本机IP、网卡及域名解析','WireGuard重新配对','代理默认停止','管理入口和管理员账户不从备份恢复']};
 }
-export function newCredentials() {return {vmess:randomUUID(),hy2:randomBytes(32).toString('base64url'),subscription:randomBytes(32).toString('base64url')};}
+export function newCredentials() {return {vmess:randomUUID(),hy2:randomBytes(32).toString('base64url'),trojan:randomBytes(32).toString('base64url'),subscription:randomBytes(32).toString('base64url')};}
 
 export function importBackup(store,input,{password,mode='clone',confirmed=false,allowLocalHttp=false,validateOnly=false}={}) {
   if(!confirmed)throw new HttpError(409,'必须先预览并确认导入影响');

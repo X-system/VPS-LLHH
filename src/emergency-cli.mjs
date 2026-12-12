@@ -6,9 +6,9 @@ import{tripFuse}from'./safety-fuses.mjs';
 
 if(process.platform!=='linux'||process.getuid()!==0)throw new Error('底层应急操作必须由root运行');
 const action=process.argv[2];if(!['stop-all','emergency-stop'].includes(action))throw new Error('不支持的应急操作');
-const run=promisify(execFile),units=['vmess-att','vmess-direct','hy2-att','hy2-direct'].map(name=>componentValue('vps-panel-')+name+'.service');
+const run=promisify(execFile),units=['vmess-att','vmess-direct','hy2-att','hy2-direct','trojan-att','trojan-direct'].map(name=>componentValue('vps-panel-')+name+'.service');
 let persistenceFailed=false;
-try{tripFuse(componentValue('/etc/vps-panel'),'network');for(const name of['vmess.att','vmess.direct','hy2.att','hy2.direct'])tripFuse(componentValue('/etc/vps-panel'),name);if(action==='emergency-stop')tripFuse(componentValue('/etc/vps-panel'),'emergency');}catch{persistenceFailed=true;}
+try{tripFuse(componentValue('/etc/vps-panel'),'network');for(const name of['vmess.att','vmess.direct','hy2.att','hy2.direct','trojan.att','trojan.direct'])tripFuse(componentValue('/etc/vps-panel'),name);if(action==='emergency-stop')tripFuse(componentValue('/etc/vps-panel'),'emergency');}catch{persistenceFailed=true;}
 // Bypass the web/agent entirely. A persistence error must not prevent issuing a stop.
 await run('/usr/bin/systemctl',['stop',...units],{timeout:30000,windowsHide:true});
 try{

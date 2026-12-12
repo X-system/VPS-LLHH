@@ -15,7 +15,7 @@ export function createOnboarding({store,request,fetchImpl=fetch,allowLocalBark=f
  let running=null,advancing=false,syncing=null;
  const read=()=>store.get('onboarding');
  const initial=read();if(initial?.job?.state==='running'){store.set('onboarding',{...initial,job:{...initial.job,state:'failed',message:'上次配置被中断，请重新检查并继续'}});store.set('runtime',{...store.get('runtime'),maintenance:true});}
- const steps=()=>[...(read()?.welcome?['welcome']:[]),...(store.get('settings').role==='controller'?['account','name','bark','review']:store.get('settings').role==='exit'?['account','name','bark','pairing','review']:['account','name','protocols',...(read()?.draft?.protocols?.includes('hy2')?['certificate']:[]),'bark','pairing','review'])];
+ const steps=()=>[...(read()?.welcome?['welcome']:[]),...(store.get('settings').role==='controller'?['account','name','bark','review']:store.get('settings').role==='exit'?['account','name','bark','pairing','review']:['account','name','protocols',...(read()?.draft?.protocols?.some(p=>['hy2','trojan'].includes(p))?['certificate']:[]),'bark','pairing','review'])];
  function view(){const state=read();if(!state)return{active:false};return{active:state.step!=='done',step:state.step,steps:steps(),completed:state.completed,draft:state.draft,accountConfigured:!!state.accountConfigured||state.completed.includes('account'),username:state.accountConfigured||state.completed.includes('account')?store.db.prepare('SELECT username FROM admin WHERE id=1').get().username:'',hasCertificateSettings:!!store.get('certificate-settings'),job:state.job||null,role:store.get('settings').role};}
  function move(state){const order=steps(),index=order.indexOf(state.step);store.set('onboarding',{...state,completed:[...new Set([...state.completed,state.step])],step:order[index+1]||'review',job:null});return view();}
  async function zone(domain,secret){
@@ -42,7 +42,7 @@ export function createOnboarding({store,request,fetchImpl=fetch,allowLocalBark=f
    const serverName=text(input.serverName,'服务器名称',{max:48});store.set('settings',{...store.get('settings'),serverName});state.draft.serverName=serverName;
   }
   if(state.step==='protocols'){
-   if(!Array.isArray(input.protocols)||!input.protocols.length||new Set(input.protocols).size!==input.protocols.length||input.protocols.some(id=>!['hy2','vmess'].includes(id)))throw new HttpError(400,'请至少选择一种支持的协议');
+   if(!Array.isArray(input.protocols)||!input.protocols.length||new Set(input.protocols).size!==input.protocols.length||input.protocols.some(id=>!['hy2','vmess','trojan'].includes(id)))throw new HttpError(400,'请至少选择一种支持的协议');
    state.draft.protocols=input.protocols;store.set('onboarding',state);
   }
   if(state.step==='certificate'){
@@ -89,18 +89,18 @@ export function createOnboarding({store,request,fetchImpl=fetch,allowLocalBark=f
    if(role==='relay'){
     const protocols=state.draft.protocols;if(!protocols?.length)throw new Error('尚未选择协议');
     const plan=await request('plan-relay');if(!plan.publicIPv4)throw new Error('未能自动识别公网IPv4，请导出诊断检查');
-    if(protocols.includes('hy2')){
+    if(protocols.some(p=>['hy2','trojan'].includes(p))){
      const cert=await request('certificate-status');if(cert.certificateStaging!==false||cert.certificateDomain!==state.draft.domain||!cert.notAfter||cert.notAfter<=store.clock())throw new Error('Hy2证书尚未就绪');
      let addresses=[];try{addresses=await resolve(state.draft.domain,{family:4,all:true});}catch{}
      if(!addresses.some(address=>address.address===plan.publicIPv4))throw new Error('域名尚未指向本机，请检查A记录使用仅DNS，并等待解析生效后重试');
     }
     await phase('自动生成线路与防护配置');
     const previous=readSecret(store,'relay-config')||readSecret(store,'relay-pending');
-    await saveRelay(store,{domain:protocols.includes('hy2')?state.draft.domain:plan.publicIPv4,publicIPv4:plan.publicIPv4,ports:previous?.ports||plan.ports,enabledProtocols:protocols,attEnabled:state.draft.useAtt===true},request);
+    await saveRelay(store,{domain:protocols.some(p=>['hy2','trojan'].includes(p))?state.draft.domain:plan.publicIPv4,publicIPv4:plan.publicIPv4,ports:{...plan.ports,...previous?.ports},enabledProtocols:protocols,attEnabled:state.draft.useAtt===true},request);
     await phase('开启自动启动与故障恢复');await serviceAction(store,{action:'policy',autoStart:true,autoRepair:true,expectedAutomationToken:expected},request);
     for(const protocol of protocols)for(const exit of state.draft.useAtt?['direct','att']:['direct']){
      if(state.job.resumeStreams&&!state.job.resumeStreams.includes(protocol+'.'+exit))continue;
-     await phase('启动'+(protocol==='hy2'?'Hy2':'TCP')+' · '+(exit==='att'?'ATT出口':'本机直出'));
+     await phase('启动'+(protocol==='hy2'?'Hy2':protocol==='trojan'?'Trojan':'TCP')+' · '+(exit==='att'?'ATT出口':'本机直出'));
      const stream=protocol+'.'+exit;await serviceAction(store,{action:'start',stream,expectedAutomationToken:expected},request);started.push(stream);
     }
     await phase('检查线路和断线保护');const status=await request('status');
@@ -124,7 +124,7 @@ export function createOnboarding({store,request,fetchImpl=fetch,allowLocalBark=f
   if(!input||Object.keys(input).some(key=>!['protocols','startAll'].includes(key))||input.startAll!==undefined&&typeof input.startAll!=='boolean')throw new HttpError(400,'服务配置格式错误');
   const current=readSecret(store,'relay-config')||readSecret(store,'relay-pending');if(!current)throw new HttpError(409,'尚未配置代理线路');
   const protocols=input.protocols??current.enabledProtocols??['vmess','hy2'];
-  if(!Array.isArray(protocols)||!protocols.length||new Set(protocols).size!==protocols.length||protocols.some(id=>!['vmess','hy2'].includes(id)))throw new HttpError(400,'请至少选择一种支持的协议');
+  if(!Array.isArray(protocols)||!protocols.length||new Set(protocols).size!==protocols.length||protocols.some(id=>!['vmess','hy2','trojan'].includes(id)))throw new HttpError(400,'请至少选择一种支持的协议');
   const admitted=await request('inspect');if(expectedAutomationToken!==undefined&&(admitted.stopTokens?.automation??null)!==expectedAutomationToken)throw new HttpError(409,'已收到人工停止，配对已保存，线路保持停止');
   const status=await request('status'),paired=!!readSecret(store,'att-binding')&&!!readSecret(store,'network-config'),resumeStreams=[];
   for(const protocol of protocols)for(const exit of paired?['direct','att']:['direct']){
@@ -133,14 +133,14 @@ export function createOnboarding({store,request,fetchImpl=fetch,allowLocalBark=f
   }
   const state=read()||{version:2,completed:[]},id=token();
   const certificate=readSecret(store,'certificate-settings');
-  store.set('onboarding',{...state,step:'done',draft:{serverName:store.get('settings').serverName,protocols,domain:protocols.includes('hy2')&&certificate?.domain||current.domain,useAtt:paired},job:{id,state:'running',phase:'准备应用服务配置',resumeStreams,started:store.clock(),automationToken:admitted.stopTokens?.automation??null}});
+  store.set('onboarding',{...state,step:'done',draft:{serverName:store.get('settings').serverName,protocols,domain:protocols.some(p=>['hy2','trojan'].includes(p))&&certificate?.domain||current.domain,useAtt:paired},job:{id,state:'running',phase:'准备应用服务配置',resumeStreams,started:store.clock(),automationToken:admitted.stopTokens?.automation??null}});
   running=complete(id).finally(()=>{running=null;});return view();
  }
  async function syncCertificate(){
   if(syncing||running||advancing||view().active||!request||!store.get('onboarded')||store.get('settings').uiVersion!==2||store.get('settings').role!=='relay')return;
   syncing=(async()=>{
    const current=readSecret(store,'relay-config'),certificate=readSecret(store,'certificate-settings');
-   if(!current||!certificate||current.domain===certificate.domain||!current.enabledProtocols?.includes('hy2'))return;
+   if(!current||!certificate||current.domain===certificate.domain||!current.enabledProtocols?.some(p=>['hy2','trojan'].includes(p)))return;
    const status=await request('certificate-status');if(status.certificateStaging!==false||status.certificateDomain!==certificate.domain||!status.notAfter||status.notAfter<=store.clock())return;
    await apply({});
   })();try{await syncing;}finally{syncing=null;}

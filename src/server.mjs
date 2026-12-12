@@ -381,7 +381,7 @@ export async function createApp(options = {}) {
         const status=store.get('service-status'),fresh=status&&store.clock()-status.at<=20000;
         return json(res,200,{ ...metadata(), runtime:store.get('runtime'), users:users.length, activeUsers:users.some(user=>user.online!==null)?users.filter(user=>user.online).length:null,
           traffic:store.db.prepare('SELECT COALESCE(SUM(up+down),0) AS total FROM line_periods').get().total, speedUp:users.some(user=>user.speedUp!==null)?users.reduce((sum,user)=>sum+(user.speedUp||0),0):null,speedDown:users.some(user=>user.speedDown!==null)?users.reduce((sum,user)=>sum+(user.speedDown||0),0):null,
-          cores:['vmess.att','vmess.direct','hy2.att','hy2.direct'].map(id=>({id,name:`${id.startsWith('hy2')?'Hy2':'TCP'} · ${id.endsWith('att')?'ATT':'直出'}`,status:fresh?(status.profiles[id]?.active?'运行中':'已停止'):'状态未知'})),
+          cores:['vmess.att','vmess.direct','hy2.att','hy2.direct','trojan.att','trojan.direct'].map(id=>({id,name:`${id.startsWith('hy2')?'Hy2':'TCP'} · ${id.endsWith('att')?'ATT':'直出'}`,status:fresh?(status.profiles[id]?.active?'运行中':'已停止'):'状态未知'})),
           host:{ adapter:systemRequest?'Linux管理器':'本地开发',systemChangesEnabled:!!systemRequest }, deploymentReady:!!readSecret(store,'relay-config'),configuration:relayView(store),telemetry:store.get('host-telemetry')||null,trend:store.get('traffic-samples')||[] });
       }
       if(suffix==='api/user-setup'){
@@ -411,7 +411,7 @@ export async function createApp(options = {}) {
         if (!store.get('onboarded')) throw new HttpError(409,'请先完成初始配置');
         const value = validateUser(await body(req));
         const id = randomUUID();
-        const credentials = store.seal(JSON.stringify({ vmess:randomUUID(),hy2:token(),subscription:token() }));
+        const credentials = store.seal(JSON.stringify({ vmess:randomUUID(),hy2:token(),trojan:token(),subscription:token() }));
         store.transaction(()=>{store.db.prepare('INSERT INTO users VALUES(?,?,?,?,?,?,?,?,?)').run(id,value.name,Number(value.enabled),JSON.stringify(value.protocols),JSON.stringify(value.exits),value.quota,value.expires,credentials,store.clock());saveLines(store,id,value.lines);store.set('first-user-mode',{mode:'independent',at:store.clock()});store.audit('添加用户',{ id });});
         indexSubscriptions(store);
         return json(res,201,{ user:userRows().find(user=>user.id===id), message:readSecret(store,'relay-config')?'用户已保存，运行线路的权限由后台同步':'用户已保存，请配置协议线路后再生成链接' });
@@ -442,7 +442,7 @@ export async function createApp(options = {}) {
       if(req.method==='POST'&&resetMatch){
         const data=await body(req);if(data.confirmed!==true)throw new HttpError(409,'重置后旧线路和订阅立即失效，请确认');
         const user=store.db.prepare('SELECT id FROM users WHERE id=?').get(resetMatch[1]);if(!user)throw new HttpError(404,'用户不存在');
-        store.db.prepare('UPDATE users SET credentials=? WHERE id=?').run(store.seal(JSON.stringify({vmess:randomUUID(),hy2:token(),subscription:token()})),user.id);
+        store.db.prepare('UPDATE users SET credentials=? WHERE id=?').run(store.seal(JSON.stringify({vmess:randomUUID(),hy2:token(),trojan:token(),subscription:token()})),user.id);
         indexSubscriptions(store);store.audit('重置用户凭证',{id:user.id});return json(res,200,{ok:true});
       }
       if(req.method==='GET'&&linksMatch){

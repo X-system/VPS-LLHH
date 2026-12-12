@@ -34,7 +34,7 @@ export function validateNetwork(raw){
   value.peers.push(item);
  }
  if(raw.role==='relay'){
-  check(Array.isArray(raw.uids)&&raw.uids.length===2&&new Set(raw.uids).size===2&&raw.uids.every(uid=>Number.isInteger(uid)&&uid>=100&&uid<=60000),'隧道线路UID错误');
+  check(Array.isArray(raw.uids)&&raw.uids.length>=2&&raw.uids.length<=3&&new Set(raw.uids).size===raw.uids.length&&raw.uids.every(uid=>Number.isInteger(uid)&&uid>=100&&uid<=60000),'隧道线路UID错误');
   value.uids=raw.uids;
  }
  return value;
@@ -94,9 +94,9 @@ export function routePlan(raw){
  return plan;
 }
 export function ownsRouteRule(rule,uids){
- if(String(rule.protocol)!=='196'||!Array.isArray(uids)||uids.length!==2)return false;
+ if(String(rule.protocol)!=='196'||!Array.isArray(uids)||(uids.length<2||uids.length>3))return false;
  if(rule.priority===11000)return Number(rule.fwmark)===51821&&rule.table==='main'&&(rule.fwmask===undefined||Number(rule.fwmask)===0xffffffff);
- const offset=rule.priority-11100;if(offset<0||offset>3)return false;
+ const offset=rule.priority-11100;if(offset<0||offset>=uids.length*2)return false;
  const uid=uids[Math.floor(offset/2)];
  return rule.uid_start===uid&&rule.uid_end===uid&&(offset%2?rule.action==='unreachable':String(rule.table)==='51820');
 }

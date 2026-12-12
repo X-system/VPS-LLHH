@@ -26,7 +26,7 @@ export function user(input) {
   const name = text(input.name, '用户名称', { max: 48 });
   const protocols = input.protocols ?? ['hy2'];
   const exits = input.exits ?? ['att'];
-  for (const [items, choices] of [[protocols,['hy2','vmess']],[exits,['att','direct']]]) {
+  for (const [items, choices] of [[protocols,['hy2','vmess','trojan']],[exits,['att','direct']]]) {
     if (!Array.isArray(items) || !items.length || items.some(item => !choices.includes(item)) || new Set(items).size !== items.length) throw new HttpError(400, '协议或出口不正确');
   }
   if (input.enabled !== undefined && typeof input.enabled !== 'boolean') throw new HttpError(400, '启用状态不正确');

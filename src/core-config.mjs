@@ -5,6 +5,7 @@ import{allowsLine}from'./line-permissions.mjs';
 import{gatewayCredential}from'./ip-gateway.mjs';
 
 function requireValue(condition,message){if(!condition)throw new HttpError(400,message);}
+export const configuredProtocols=config=>['vmess','hy2',...(config.ports?.trojan?['trojan']:[])];
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 export function interfaceName(value){requireValue(typeof value==='string'&&/^[A-Za-z][A-Za-z0-9_-]{0,14}$/.test(value),'网卡名称格式错误');return value;}
 export function publicKey(value){requireValue(typeof value==='string'&&/^[A-Za-z0-9+/]{43}=$/.test(value)&&Buffer.from(value,'base64').length===32,'WireGuard公钥格式错误');return value;}
@@ -13,28 +14,29 @@ export function validateRelay(input){
   requireValue(input&&typeof input==='object','线路配置错误');
   requireValue(isIP(input.publicIPv4)===4,'本机公网IPv4错误');
   const enabled=input.enabledProtocols??['vmess','hy2'];
-  requireValue(Array.isArray(enabled)&&enabled.length>0&&new Set(enabled).size===enabled.length&&enabled.every(value=>['vmess','hy2'].includes(value)),'请选择支持的协议');
+  requireValue(Array.isArray(enabled)&&enabled.length>0&&new Set(enabled).size===enabled.length&&enabled.every(value=>['vmess','hy2','trojan'].includes(value)),'请选择支持的协议');
   requireValue(input.attEnabled===undefined||typeof input.attEnabled==='boolean','出口连接设置错误');
-  requireValue(typeof input.domain==='string'&&input.domain.length<=253&&(/^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/.test(input.domain)||!enabled.includes('hy2')&&isIP(input.domain)===4),'Hy2需要有效域名；TCP可以使用公网IPv4');
+  requireValue(typeof input.domain==='string'&&input.domain.length<=253&&(/^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/.test(input.domain)||!enabled.some(p=>['hy2','trojan'].includes(p))&&isIP(input.domain)===4),'Hy2和Trojan需要有效域名；VMess TCP可以使用公网IPv4');
   const physical=interfaceName(input.physicalInterface),wg=interfaceName(input.wireguardInterface||'vps-wg');
   requireValue(physical!==wg,'物理网卡不能与隧道重名');
   if(input.attEnabled!==false){requireValue(isIP(input.endpointIPv4)===4,'出口IP格式错误');port(input.endpointPort);publicKey(input.endpointPublicKey);}
   requireValue(input.ports&&input.uids&&input.stats,'缺少端口或服务身份配置');
+  requireValue(!enabled.includes('trojan')||input.ports.trojan,'缺少Trojan端口配置');
   const taken=new Set();
-  for(const protocol of ['vmess','hy2'])for(const exit of ['att','direct']){
+  for(const protocol of configuredProtocols(input))for(const exit of ['att','direct']){
     const value=port(input.ports[protocol]?.[exit]);
     const name=protocol+'.'+exit;
     // Separate TCP and UDP can use the same numeric port; same-transport listeners cannot.
-    const binding=protocol+':'+value;requireValue(!taken.has(binding),'同一协议端口重复');taken.add(binding);
+    const binding=(protocol==='hy2'?'udp':'tcp')+':'+value;requireValue(!taken.has(binding),'同一协议端口重复');taken.add(binding);
     const uid=input.uids[name];requireValue(Number.isInteger(uid)&&uid>=100&&uid<=60000,'服务UID格式错误');
     port(input.stats[name]?.port);
     if(protocol==='hy2')requireValue(typeof input.stats[name].secret==='string'&&/^[A-Za-z0-9_-]{24,128}$/.test(input.stats[name].secret),'统计接口密钥格式错误');
   }
-  requireValue(new Set(Object.values(input.uids)).size===4,'四个服务必须使用独立UID');
+  requireValue(new Set(Object.values(input.uids)).size===Object.keys(input.uids).length,'各线路服务必须使用独立UID');
   if(input.controlUid!==undefined)requireValue(Number.isInteger(input.controlUid)&&input.controlUid>=100&&input.controlUid<=60000&&!Object.values(input.uids).includes(input.controlUid),'管理服务UID错误');
   const statsPorts=Object.values(input.stats).map(item=>item.port);
-  if(input.onlineIp){const gateway=input.onlineIp;requireValue(typeof gateway.ready==='boolean','在线IP网关状态错误');port(gateway.port);if(typeof gateway.secret!=='string'||!/^[A-Za-z0-9_-]{32,128}$/.test(gateway.secret))throw new HttpError(400,'在线IP网关密钥格式错误');const internal=[gateway.port,...['vmess.att','vmess.direct'].map(id=>port(gateway.socksPorts?.[id]))];requireValue(new Set([...statsPorts,...internal,input.authServices?.port].filter(Boolean)).size===statsPorts.length+internal.length+(input.authServices?1:0),'在线IP内部端口重复');requireValue(!internal.some(p=>Object.values(input.ports).some(group=>Object.values(group).includes(p))),'在线IP内部端口与线路冲突');}
-  requireValue(new Set(statsPorts).size===4,'统计接口端口不能重复');
+  if(input.onlineIp){const gateway=input.onlineIp;requireValue(typeof gateway.ready==='boolean','在线IP网关状态错误');port(gateway.port);if(typeof gateway.secret!=='string'||!/^[A-Za-z0-9_-]{32,128}$/.test(gateway.secret))throw new HttpError(400,'在线IP网关密钥格式错误');const internal=[gateway.port,...configuredProtocols(input).filter(p=>p!=='hy2').flatMap(p=>['att','direct'].map(e=>port(gateway.socksPorts?.[p+'.'+e])))];requireValue(new Set([...statsPorts,...internal,input.authServices?.port].filter(Boolean)).size===statsPorts.length+internal.length+(input.authServices?1:0),'在线IP内部端口重复');requireValue(!internal.some(p=>Object.values(input.ports).some(group=>Object.values(group).includes(p))),'在线IP内部端口与线路冲突');}
+  requireValue(new Set(statsPorts).size===statsPorts.length,'统计接口端口不能重复');
   requireValue(!statsPorts.some(value=>Object.values(input.ports).some(group=>Object.values(group).includes(value))),'统计端口不能与公网入口冲突');
   if(input.authServices){
     port(input.authServices.port);
@@ -46,7 +48,7 @@ export function validateRelay(input){
 
 export function buildRelayConfigs(raw,users,now=Date.now()){
   const config=validateRelay(raw),result={};
-  for(const protocol of ['vmess','hy2'])for(const exit of ['att','direct']){
+  for(const protocol of configuredProtocols(config))for(const exit of ['att','direct']){
     const name=protocol+'.'+exit;
     const selected=users.filter(user=>(!config.enabledProtocols||config.enabledProtocols.includes(protocol))&&(exit!=='att'||config.attEnabled!==false)&&user.enabled&&(!user.expires||user.expires>now)&&(user.quota===null||user.quota===undefined||(user.up||0)+(user.down||0)<user.quota)&&allowsLine(user,name));
     for(const user of selected){requireValue(uuid.test(user.id),'用户ID错误');requireValue(uuid.test(user.credentials.vmess),'VMess UUID错误');requireValue(/^[A-Za-z0-9_-]{24,128}$/.test(user.credentials.hy2),'Hy2凭证错误');}
@@ -68,7 +70,12 @@ export function buildRelayConfigs(raw,users,now=Date.now()){
         outbounds:[{tag:'default',protocol:'freedom',settings:{domainStrategy:'UseIPv4'},streamSettings:{sockopt:{interface:device}}},{tag:'block',protocol:'blackhole'}],
         routing:{rules:[{type:'field',inboundTag:['api-in'],outboundTag:'api'},{type:'field',ip:['0.0.0.0/8','127.0.0.0/8','10.0.0.0/8','100.64.0.0/10','172.16.0.0/12','192.168.0.0/16','169.254.0.0/16','198.18.0.0/15','224.0.0.0/3','::/0'],outboundTag:'block'}]}};
     }
-    if(protocol==='vmess'&&config.onlineIp?.ready){
+    if(protocol==='trojan'){
+      requireValue(!selected.some(user=>!/^[A-Za-z0-9_-]{32,128}$/.test(user.credentials.trojan||'')),'Trojan凭证错误');
+      const inbound=result[name].inbounds[0];inbound.port=config.ports.trojan[exit];inbound.protocol='trojan';inbound.settings={clients:selected.map(user=>({password:user.credentials.trojan,email:user.id,level:0}))};
+      inbound.streamSettings={network:'tcp',security:'tls',tlsSettings:{minVersion:'1.3',alpn:['http/1.1'],certificates:[{certificateFile:componentValue('/etc/vps-panel/certs/fullchain.pem'),keyFile:componentValue('/etc/vps-panel/certs/privkey.pem')}]}};
+    }
+    if(protocol!=='hy2'&&config.onlineIp?.ready){
       const gateway=config.onlineIp,core=result[name],blocked=selected.filter(u=>u.ipGatewayEnabled||u.onlineIpPolicy?.action==='block'&&u.onlineIpPolicy.threshold>0);
       core.policy.levels['1']={statsUserUplink:false,statsUserDownlink:false,statsUserOnline:false};
       core.inbounds.push({tag:'ip-monitor-return',listen:'127.0.0.1',port:gateway.socksPorts[name],protocol:'socks',settings:{auth:'password',accounts:[{user:'ip-monitor',pass:gateway.secret}],userLevel:1,udp:true,ip:'127.0.0.1'}});
@@ -91,7 +98,7 @@ export function buildFailClosed(raw,{panelPort,panelPorts=[]}={}){
   return componentValue(`table inet vps_panel_guard {
  chain reply_route {
   type route hook output priority mangle; policy accept;
-${['vmess','hy2'].map(protocol=>`  meta skuid ${config.uids[protocol+'.att']} ct direction reply ${protocol==='vmess'?'tcp':'udp'} sport ${config.ports[protocol].att} meta mark set 51821`).join('\n')}
+${configuredProtocols(config).map(protocol=>`  meta skuid ${config.uids[protocol+'.att']} ct direction reply ${protocol==='hy2'?'udp':'tcp'} sport ${config.ports[protocol].att} meta mark set 51821`).join('\n')}
  }
  chain output {
   type filter hook output priority -5; policy accept;
@@ -100,13 +107,13 @@ ${['vmess','hy2'].map(protocol=>`  meta skuid ${config.uids[protocol+'.att']} ct
 ${config.onlineIp?`  oifname \"lo\" ip daddr 127.0.0.1 ct direction original tcp dport ${config.onlineIp.port} meta skuid { ${[0,...(config.controlUid===undefined?[]:[config.controlUid]),...Object.values(config.uids)].join(', ')} } accept\n  oifname \"lo\" ip daddr 127.0.0.1 ct direction original tcp dport ${config.onlineIp.port} counter reject`:''}
 ${config.authServices?`  oifname "lo" ip daddr 127.0.0.1 ct direction original tcp dport ${config.authServices.port} meta skuid { ${[0,...(config.controlUid===undefined?[]:[config.controlUid]),...Object.values(config.uids)].join(', ')} } accept\n  oifname "lo" ip daddr 127.0.0.1 ct direction original tcp dport ${config.authServices.port} counter reject`:''}
 ${config.attEnabled===false?'':`  meta mark 51820 oifname "${config.physicalInterface}" ip daddr ${config.endpointIPv4} udp dport ${config.endpointPort} accept`}
-${['vmess','hy2'].flatMap(protocol=>['att','direct'].map(exit=>{
-  const uid=config.uids[protocol+'.'+exit],transport=protocol==='vmess'?'tcp':'udp',listen=config.ports[protocol][exit];
+${configuredProtocols(config).flatMap(protocol=>['att','direct'].map(exit=>{
+  const uid=config.uids[protocol+'.'+exit],transport=protocol==='hy2'?'udp':'tcp',listen=config.ports[protocol][exit];
   const auth=protocol==='hy2'&&config.authServices?`  meta skuid ${uid} oifname "lo" ip daddr 127.0.0.1 tcp dport ${config.authServices.port} accept\n`:'';
   // Only direct profiles may reach this host's public management listener locally.
   // FIB lookup follows assigned addresses without trusting a stale configured public IP.
   const panel=exit==='direct'&&managementPorts.length?`  meta skuid ${uid} oifname "lo" fib daddr type local ct direction original tcp dport ${managementPorts.length===1?managementPorts[0]:'{ '+managementPorts.join(', ')+' }'} accept\n`:'';
-  const ipGate=config.onlineIp?`  meta skuid ${uid} oifname \"lo\" ip daddr 127.0.0.1 tcp dport ${config.onlineIp.port} accept\n  meta skuid ${uid} oifname \"lo\" ip daddr 127.0.0.0/8 udp dport ${config.onlineIp.port} accept\n${protocol==='vmess'?`  meta skuid ${uid} oifname \"lo\" ct direction reply tcp sport ${config.onlineIp.socksPorts[protocol+'.'+exit]} accept\n  meta skuid ${uid} oifname \"lo\" ip daddr 127.0.0.1 ct direction reply meta l4proto udp accept\n`:''}`:'';
+  const ipGate=config.onlineIp?`  meta skuid ${uid} oifname \"lo\" ip daddr 127.0.0.1 tcp dport ${config.onlineIp.port} accept\n  meta skuid ${uid} oifname \"lo\" ip daddr 127.0.0.0/8 udp dport ${config.onlineIp.port} accept\n${protocol!=='hy2'?`  meta skuid ${uid} oifname \"lo\" ct direction reply tcp sport ${config.onlineIp.socksPorts[protocol+'.'+exit]} accept\n  meta skuid ${uid} oifname \"lo\" ip daddr 127.0.0.1 ct direction reply meta l4proto udp accept\n`:''}`:'';
   return `${ipGate}${auth}  meta skuid ${uid} oifname "lo" ct direction reply tcp sport ${config.stats[protocol+'.'+exit].port} accept\n  meta skuid ${uid} ct direction reply ${transport} sport ${listen} accept\n  meta skuid ${uid} meta nfproto ipv6 counter reject\n  meta skuid ${uid} ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } counter reject\n${panel}  meta skuid ${uid} oifname "${exit==='att'?config.wireguardInterface:config.physicalInterface}" accept\n  meta skuid ${uid} counter reject`;
 })).join('\n')}
  }
@@ -116,12 +123,13 @@ ${['vmess','hy2'].flatMap(protocol=>['att','direct'].map(exit=>{
 
 export function clientLinks(raw,user,{names={},states={},order=[],serverName='服务器'}={}){
   const config=validateRelay(raw),links=[];
-  if(user.protocols.some(value=>!['vmess','hy2'].includes(value))||user.exits.some(value=>!['att','direct'].includes(value)))throw new HttpError(400,'协议或出口错误');
-  for(const protocol of ['vmess','hy2'])for(const exit of ['att','direct']){
+  if(user.protocols.some(value=>!['vmess','hy2','trojan'].includes(value))||user.exits.some(value=>!['att','direct'].includes(value)))throw new HttpError(400,'协议或出口错误');
+  for(const protocol of configuredProtocols(config))for(const exit of ['att','direct']){
     const id=protocol+'.'+exit;if(!allowsLine(user,id))continue;
-    const base=names[id]||`${serverName} · ${protocol==='hy2'?'Hy2':'TCP'} · ${exit==='att'?'ATT':'直出'}`;
+    const base=names[id]||`${serverName} · ${protocol==='hy2'?'Hy2':protocol==='trojan'?'Trojan':'TCP'} · ${exit==='att'?'ATT':'直出'}`;
     const label=base+(states[id]==='unavailable'?' | 当前不可用':states[id]==='unknown'?' | 状态待确认':'');
     if(protocol==='hy2')links.push({protocol,exit,url:`hysteria2://${encodeURIComponent(user.credentials.hy2LegacyAuth===true?user.credentials.hy2:user.id+':'+user.credentials.hy2)}@${config.domain}:${config.ports.hy2[exit]}/?sni=${encodeURIComponent(config.domain)}&insecure=0#${encodeURIComponent(label)}`});
+    else if(protocol==='trojan')links.push({protocol,exit,url:`trojan://${encodeURIComponent(user.credentials.trojan)}@${config.domain}:${config.ports.trojan[exit]}?security=tls&type=tcp&sni=${encodeURIComponent(config.domain)}&allowInsecure=0#${encodeURIComponent(label)}`});
     else links.push({protocol,exit,url:'vmess://'+Buffer.from(JSON.stringify({v:'2',ps:label,add:config.domain,port:String(config.ports.vmess[exit]),id:user.credentials.vmess,aid:'0',scy:'auto',net:'tcp',type:'none',host:'',path:'',tls:''})).toString('base64')});
   }
   return links.sort((a,b)=>{const rank=id=>{const i=order.indexOf(id);return i<0?order.length:i;};return rank(a.protocol+'.'+a.exit)-rank(b.protocol+'.'+b.exit);});

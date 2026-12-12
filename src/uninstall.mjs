@@ -32,7 +32,7 @@ try{await run('/usr/bin/systemctl',['is-active','--quiet','llhh-host-tcp-apply.s
 const installedUnits=layout.component==='controller'?controllerServiceUnits():serviceUnits();
 const units=Object.keys(installedUnits).filter(name=>!otherInstalled||name!=='llhh-host-tcp-acceleration.service'),extraUnits=[componentValue('vps-panel-tcp-apply.service'),componentValue('vps-panel-update.timer'),componentValue('vps-panel-update.service'),componentValue('vps-panel-rebind.timer'),componentValue('vps-panel-rebind.service')];
 // Stop timers and workers first; then confirm every remaining unit is inactive.
-const first=[componentValue('vps-panel-worker.service'),...['vmess-att','vmess-direct','hy2-att','hy2-direct'].map(s=>componentValue('vps-panel-')+s+'.service')];await stopUninstallUnits(run,[...extraUnits,...units.filter(u=>u.endsWith('.timer')),...first,...units.filter(u=>!u.endsWith('.timer')&&!first.includes(u))]);
+const first=[componentValue('vps-panel-worker.service'),...['vmess-att','vmess-direct','hy2-att','hy2-direct','trojan-att','trojan-direct'].map(s=>componentValue('vps-panel-')+s+'.service')];await stopUninstallUnits(run,[...extraUnits,...units.filter(u=>u.endsWith('.timer')),...first,...units.filter(u=>!u.endsWith('.timer')&&!first.includes(u))]);
 if(savedState&&state.role!=='controller'){try{await createSystemDriver().action('emergency-stop');}catch(e){if(![4,5].includes(e.code))throw e;}}
 else if(!savedState)console.log('检测到未完成安装：系统配置尚未生成，按已确认的LLHH文件和服务清理。');
 const{createTcpAcceleration}=await import('./tcp-acceleration.mjs');if(!otherInstalled)await createTcpAcceleration({runner:execute}).restore();else await writeFile('/etc/systemd/system/llhh-host-tcp-acceleration.service',hostTcpUnit(otherBase),{mode:0o644});
@@ -41,9 +41,9 @@ if(state.role!=='controller'){
 for(const[family,table]of[['inet',componentValue('vps_panel_guard')],['inet',componentValue('vps_panel_forward')],['ip',componentValue('vps_panel_nat')]]){
  try{await run('/usr/sbin/nft',['list','table',family,table]);await run('/usr/sbin/nft',['delete','table',family,table]);}catch(error){if(error.code!==1)throw error;}
 }
-for(const priority of[11000,11100,11101,11102,11103]){
+for(const priority of[11000,11100,11101,11102,11103,11104,11105]){
  const rules=JSON.parse((await run('/usr/sbin/ip',['-j','rule','show'])).stdout);
- if(rules.some(rule=>rule.priority===priority&&!ownsRouteRule(rule,[identities['vmess.att'],identities['hy2.att']])))continue;
+ if(rules.some(rule=>rule.priority===priority&&!ownsRouteRule(rule,[identities['vmess.att'],identities['hy2.att'],...(identities['trojan.att']?[identities['trojan.att']]:[])])))continue;
  try{await run('/usr/sbin/ip',['rule','delete','pref',String(priority),'protocol','196']);}catch(error){if(error.code!==2)throw error;}
 }
 if((networkRuntime.forwardPrior??state.forwardPrior)===0&&state.network){

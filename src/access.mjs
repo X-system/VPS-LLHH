@@ -14,7 +14,7 @@ export function permitted(user,stream,now,runtime,role='relay'){
 export function accessUsers(store){
   const ipPolicies=store.get('online-ip-policies')||{};return store.db.prepare('SELECT u.*,COALESCE(t.up,0) AS up,COALESCE(t.down,0) AS down FROM users u LEFT JOIN totals t ON t.user_id=u.id').all().map(row=>({...row,ipGatewayEnabled:store.get('online-ip-gated-users')?.[row.id]===true,onlineIpPolicy:ipPolicies[row.id]||{threshold:0,action:'notify'},enabled:!!row.enabled&&controllerAuthorizationValid(store),protocols:JSON.parse(row.protocols),exits:JSON.parse(row.exits),lines:linePermissions(store,row.id),credentials:JSON.parse(store.unseal(row.credentials))}));
 }
-function fingerprint(user,protocol){return createHash('sha256').update(protocol==='vmess'&&(user.ipGatewayEnabled||user.onlineIpPolicy?.action==='block'&&user.onlineIpPolicy?.threshold>0)?JSON.stringify([user.credentials[protocol],'ip-gate']):user.credentials[protocol]).digest('hex');}
+function fingerprint(user,protocol){return createHash('sha256').update(protocol!=='hy2'&&(user.ipGatewayEnabled||user.onlineIpPolicy?.action==='block'&&user.onlineIpPolicy?.threshold>0)?JSON.stringify([user.credentials[protocol],'ip-gate']):user.credentials[protocol]).digest('hex');}
 // Ports and process identities come from the trusted manager, never from a browser request.
 export function createAccessReconciler({store,profiles,adapter,clock=store.clock}){
   let running=false;

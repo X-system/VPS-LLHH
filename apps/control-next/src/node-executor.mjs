@@ -50,15 +50,17 @@ export function nodeExecutor({store,request}){
    }
    if(operation==='relay.configure'){
     if(store.get('settings').role!=='relay')throw new Error('出口服务器不能创建用户线路');
-    const plan=await request('plan-relay'),previous=readSecret(store,'relay-config')||readSecret(store,'relay-pending');
-    if(args.protocols.includes('hy2')){const cert=await request('certificate-status');if((cert.certificateDomain||cert.domain)!==args.domain||cert.notAfter<=store.clock())throw new Error('域名证书尚未安装生效');}
-    await saveRelay(store,{domain:args.domain,publicIPv4:plan.publicIPv4,ports:previous?.ports||plan.ports,enabledProtocols:args.protocols,attEnabled:args.attEnabled},request);
+    const plan=await request('plan-relay',{protocols:args.protocols}),previous=readSecret(store,'relay-config')||readSecret(store,'relay-pending');
+    if(args.protocols.some(p=>['hy2','trojan'].includes(p))){const cert=await request('certificate-status');if((cert.certificateDomain||cert.domain)!==args.domain||cert.notAfter<=store.clock())throw new Error('域名证书尚未安装生效');}
+    const before=await request('status');
+    const applied=await saveRelay(store,{domain:args.domain,publicIPv4:plan.publicIPv4,ports:{...plan.ports,...previous?.ports},enabledProtocols:args.protocols,attEnabled:args.attEnabled},request);
+    const additive=applied.additive===true;
     await serviceAction(store,{action:'policy',autoStart:true,autoRepair:true},request);
     const started=[];
     try{
-     for(const protocol of args.protocols)for(const exit of args.attEnabled?['direct','att']:['direct']){const stream=protocol+'.'+exit;await serviceAction(store,{action:'start',stream},request);started.push(stream);}
+     for(const protocol of args.protocols)for(const exit of args.attEnabled?['direct','att']:['direct']){const stream=protocol+'.'+exit;if(additive&&protocol!=='trojan')continue;await serviceAction(store,{action:'start',stream},request);started.push(stream);}
      const actual=await request('status');store.set('service-status',{at:store.clock(),profiles:actual.profiles,desired:actual.desired});
-     return{ok:actual.guardPresent===true&&started.every(stream=>actual.profiles[stream]?.active)};
+     return{ok:actual.guardPresent===true&&(!additive||Object.entries(before.profiles).every(([id,p])=>id.startsWith('trojan.')||actual.profiles[id]?.active===p.active))&&started.every(stream=>actual.profiles[stream]?.active)};
     }catch(error){for(const stream of started)await serviceAction(store,{action:'stop',stream},request).catch(()=>{});throw error;}
    }
    if(operation==='line.set-enabled'){

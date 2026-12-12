@@ -2,7 +2,7 @@ import{orderedPeers}from'./peer-order.mjs';
 import{observeIncident,manuallyStopped}from'./incidents.mjs';
 import{subscriptionSettings}from'./line-catalog.mjs';
 import{enqueueEvent}from'./bark.mjs';
-export const lineNames={'hy2.direct':'Hy2直出','hy2.att':'Hy2 → ATT','vmess.direct':'TCP直出','vmess.att':'TCP → ATT'};
+export const lineNames={'trojan.direct':'Trojan直出','trojan.att':'Trojan → ATT','hy2.direct':'Hy2直出','hy2.att':'Hy2 → ATT','vmess.direct':'TCP直出','vmess.att':'TCP → ATT'};
 export function connectionStates(store,system){
  const now=store.clock(),runtime=store.get('runtime')||{},blocked=runtime.maintenance||runtime.emergencyStop||system?.emergencyStop;
  const network=system?.network,peers=network?.peers||[];

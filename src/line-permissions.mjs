@@ -1,6 +1,6 @@
 import{HttpError}from'./validation.mjs';
 
-export const lineIds=['vmess.att','vmess.direct','hy2.att','hy2.direct'];
+export const lineIds=['vmess.att','vmess.direct','hy2.att','hy2.direct','trojan.att','trojan.direct'];
 export function checkLines(value){
  if(!Array.isArray(value)||value.some(id=>!lineIds.includes(id))||new Set(value).size!==value.length)throw new HttpError(400,'请选择有效且不重复的线路');
  return lineIds.filter(id=>value.includes(id));

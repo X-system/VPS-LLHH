@@ -32,9 +32,9 @@ export function createLinePortDriver({directory, coreDirectory, state, save, ato
     const relay = validate({...current.relay, ports: {...current.relay.ports, [protocol]: {...current.relay.ports[protocol], [exit]: port}}});
     const file = join(directory, job.stream + '.json'), config = JSON.parse(await readFile(file, 'utf8'));
     if (protocol === 'hy2') config.listen = '0.0.0.0:' + port;
-    else {const inbound = config.inbounds.find(i => i.tag === 'proxy' && i.protocol === 'vmess');if (!inbound) throw new Error('线路配置不完整');inbound.port = port;}
+    else {const inbound = config.inbounds.find(i => i.tag === 'proxy' && i.protocol === protocol);if (!inbound) throw new Error('线路配置不完整');inbound.port = port;}
     const staged = file + '.port-next.json';await atomicWrite(staged, JSON.stringify(config));
-    if (protocol === 'vmess') try {await runner(join(coreDirectory, 'xray'), ['run', '-test', '-config', staged], {timeout: 15000, windowsHide: true});}catch(error){await unlink(staged).catch(()=>{});error.operation='xray.port-validate';throw error;}
+    if (protocol !== 'hy2') try {await runner(join(coreDirectory, 'xray'), ['run', '-test', '-config', staged], {timeout: 15000, windowsHide: true});}catch(error){await unlink(staged).catch(()=>{});error.operation='xray.port-validate';throw error;}
     if (!rollback && !allowed(job)) throw new Error('已收到新的停止操作，端口修改已取消');
     await call('systemctl', ['stop', unitFor(job.stream)]);
     // Apply fail-closed rules before making the new public listener accessible.

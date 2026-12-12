@@ -128,7 +128,7 @@ WantedBy=multi-user.target
 Description=VPS Panel WireGuard and Fail-Closed Routing
 After=network-online.target
 Wants=network-online.target
-Before=vps-panel-vmess-att.service vps-panel-hy2-att.service
+Before=vps-panel-vmess-att.service vps-panel-hy2-att.service vps-panel-trojan-att.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
@@ -145,7 +145,7 @@ WantedBy=multi-user.target
  units[componentValue('vps-panel-guard.service')]=componentValue(`[Unit]
 Description=VPS Panel Kernel and Local API Protection
 After=network.target
-Before=vps-panel-vmess-att.service vps-panel-vmess-direct.service vps-panel-hy2-att.service vps-panel-hy2-direct.service
+Before=vps-panel-vmess-att.service vps-panel-vmess-direct.service vps-panel-hy2-att.service vps-panel-hy2-direct.service vps-panel-trojan-att.service vps-panel-trojan-direct.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
@@ -174,7 +174,7 @@ RuntimeDirectory=vps-panel-core-${protocol}-${exit}
 RuntimeDirectoryMode=0700
 ExecStart=${base}/${protocol==='hy2'?'hysteria server --disable-update-check -c':'xray run -config'} /run/vps-panel-core-${protocol}-${exit}/config.json
 ExecStartPre=+${node} ${app}/src/core-prestart.mjs ${stream}
-${protocol==='hy2'?'LoadCredential=fullchain.pem:/etc/vps-panel/certs/fullchain.pem\nLoadCredential=privkey.pem:/etc/vps-panel/certs/privkey.pem\n':''}Restart=no
+${protocol!=='vmess'?'LoadCredential=fullchain.pem:/etc/vps-panel/certs/fullchain.pem\nLoadCredential=privkey.pem:/etc/vps-panel/certs/privkey.pem\n':''}Restart=no
 RestartSec=5
 TimeoutStopSec=10
 UMask=0077

@@ -18,7 +18,7 @@ export function diagnosticRedactor(store){
  return value=>{
   let text=typeof value==='string'?value:JSON.stringify(value);
   for(const secret of ordered)text=text.split(secret).join('[已隐藏]');
-  return text.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,'[私钥已隐藏]').replace(/(?:hysteria2|hy2|vmess):\/\/[^\s"<>]+/g,'[导入链接已隐藏]').replace(/\/sub\/[A-Za-z0-9_-]{24,128}/g,'/sub/[已隐藏]').replace(/#setup=[A-Za-z0-9_-]+/g,'#setup=[已隐藏]').replace(/(?:ATT1|LLHH1)\.[A-Za-z0-9_-]+/g,'[配对密钥已隐藏]').replace(/Bearer\s+[A-Za-z0-9_-]+/gi,'Bearer [已隐藏]');
+  return text.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,'[私钥已隐藏]').replace(/(?:hysteria2|hy2|vmess|trojan):\/\/[^\s"<>]+/g,'[导入链接已隐藏]').replace(/\/sub\/[A-Za-z0-9_-]{24,128}/g,'/sub/[已隐藏]').replace(/#setup=[A-Za-z0-9_-]+/g,'#setup=[已隐藏]').replace(/(?:ATT1|LLHH1)\.[A-Za-z0-9_-]+/g,'[配对密钥已隐藏]').replace(/Bearer\s+[A-Za-z0-9_-]+/gi,'Bearer [已隐藏]');
  };
 }
 export async function diagnostics(store,request,target='all'){

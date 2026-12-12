@@ -104,8 +104,8 @@ JS
   /usr/local/lib/vps-panel/runtime/bin/node /usr/local/lib/vps-panel/app/src/emergency-cli.mjs emergency-stop
  fi
  systemctl stop vps-panel-ip-certificate.timer vps-panel-ip-certificate.service vps-panel-tcp-apply.service vps-panel-tcp-acceleration.service 2>/dev/null || true
- systemctl stop vps-panel-web vps-panel-worker vps-panel-auth vps-panel-agent vps-panel-network vps-panel-guard vps-panel-vmess-att vps-panel-vmess-direct vps-panel-hy2-att vps-panel-hy2-direct 2>/dev/null || true
- for service in agent web worker auth ip-certificate tcp-apply vmess-att vmess-direct hy2-att hy2-direct;do if systemctl is-active --quiet "vps-panel-$service";then echo '后台服务尚未停止，已取消修复。';exit 1;fi;done
+ systemctl stop vps-panel-web vps-panel-worker vps-panel-auth vps-panel-agent vps-panel-network vps-panel-guard vps-panel-vmess-att vps-panel-vmess-direct vps-panel-hy2-att vps-panel-hy2-direct vps-panel-trojan-att vps-panel-trojan-direct 2>/dev/null || true
+ for service in agent web worker auth ip-certificate tcp-apply vmess-att vmess-direct hy2-att hy2-direct trojan-att trojan-direct;do if systemctl is-active --quiet "vps-panel-$service";then echo '后台服务尚未停止，已取消修复。';exit 1;fi;done
  if [[ -f /var/lib/vps-panel/panel.sqlite ]]; then RESTORE=1;fi
  [[ ! -e /etc/vps-panel/system.json || -f /var/lib/vps-panel/panel.sqlite ]] || { echo '配置存在但数据库缺失，请先恢复备份。';exit 1; }
  INCOMPLETE="/usr/local/lib/vps-panel.incomplete.$(date +%s).$$"
@@ -128,8 +128,8 @@ await createSystemDriver().action('emergency-stop');
 JS
  fi
  systemctl stop vps-panel-ip-certificate.timer vps-panel-ip-certificate.service vps-panel-tcp-apply.service vps-panel-tcp-acceleration.service 2>/dev/null || true
- systemctl stop vps-panel-web vps-panel-worker vps-panel-auth vps-panel-agent vps-panel-network vps-panel-guard vps-panel-vmess-att vps-panel-vmess-direct vps-panel-hy2-att vps-panel-hy2-direct 2>/dev/null || true
- for service in agent web worker auth ip-certificate tcp-apply vmess-att vmess-direct hy2-att hy2-direct;do if systemctl is-active --quiet "vps-panel-$service";then echo '后台服务尚未停止，已取消恢复。';exit 1;fi;done
+ systemctl stop vps-panel-web vps-panel-worker vps-panel-auth vps-panel-agent vps-panel-network vps-panel-guard vps-panel-vmess-att vps-panel-vmess-direct vps-panel-hy2-att vps-panel-hy2-direct vps-panel-trojan-att vps-panel-trojan-direct 2>/dev/null || true
+ for service in agent web worker auth ip-certificate tcp-apply vmess-att vmess-direct hy2-att hy2-direct trojan-att trojan-direct;do if systemctl is-active --quiet "vps-panel-$service";then echo '后台服务尚未停止，已取消恢复。';exit 1;fi;done
  INCOMPLETE="/usr/local/lib/vps-panel.incomplete.$(date +%s).$$"
  [[ ! -e $INCOMPLETE ]] || { echo '恢复备份目录冲突。';exit 1; }
  mv -- /usr/local/lib/vps-panel "$INCOMPLETE"
@@ -185,7 +185,7 @@ if ! id vps-panel >/dev/null 2>&1; then useradd --system --gid vps-panel --home-
 chgrp vps-panel /etc/vps-panel
 chmod 0710 /etc/vps-panel
 CORE_PROFILES=()
-[[ $INSTALL_ROLE == controller ]] || CORE_PROFILES=(vmess-att vmess-direct hy2-att hy2-direct)
+[[ $INSTALL_ROLE == controller ]] || CORE_PROFILES=(vmess-att vmess-direct hy2-att hy2-direct trojan-att trojan-direct)
 for profile in "${CORE_PROFILES[@]}"; do
  if ! id "vps-panel-$profile" >/dev/null 2>&1; then useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin "vps-panel-$profile"; fi
 done
@@ -239,7 +239,7 @@ printf '%s\n' '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>�
 chmod 644 /usr/local/lib/vps-panel/site/index.html
 python3 - "$INSTALL_ROLE" <<'PY'
 import json,pwd,grp,pathlib,sys
-profiles=()if sys.argv[1]=='controller'else('vmess.att','vmess.direct','hy2.att','hy2.direct')
+profiles=()if sys.argv[1]=='controller'else('vmess.att','vmess.direct','hy2.att','hy2.direct','trojan.att','trojan.direct')
 identities={profile:pwd.getpwnam('vps-panel-'+profile.replace('.','-')).pw_uid for profile in profiles}
 assert len(set(identities.values()))==len(profiles) and all(100<=uid<=60000 for uid in identities.values())
 names=['vps-panel']+['vps-panel-'+profile.replace('.','-')for profile in profiles]
@@ -333,7 +333,7 @@ if [[ ${LLHH_HEADLESS_NODE:-0} == 1 ]];then START_UNITS=(vps-panel-agent.service
 if [[ $INSTALL_ROLE != controller ]];then
  START_UNITS+=(vps-panel-auth.service)
  [[ ${LLHH_HEADLESS_NODE:-0} == 1 ]] || START_UNITS+=(vps-panel-worker.service)
- VERIFY_UNITS+=(/etc/systemd/system/vps-panel-{auth,worker,network,guard}.service /etc/systemd/system/vps-panel-{vmess-att,vmess-direct,hy2-att,hy2-direct}.service)
+ VERIFY_UNITS+=(/etc/systemd/system/vps-panel-{auth,worker,network,guard}.service /etc/systemd/system/vps-panel-{vmess-att,vmess-direct,hy2-att,hy2-direct,trojan-att,trojan-direct}.service)
 fi
 systemd-analyze verify "${VERIFY_UNITS[@]}"
 MANAGEMENT_STOPPED=0

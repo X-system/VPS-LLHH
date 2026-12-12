@@ -14,9 +14,10 @@ export function configurationJobs({store,coordinator,fetch,tcp,issue=centralIssu
   const target=node(input.nodeId);if(target.role!=='relay')throw new HttpError(400,'请为中转服务器配置用户线路');
   if(!target.online||!store.get('next-info-'+target.id))throw new HttpError(409,'请等待服务器完成首次上报');
   if(['running','queued'].includes(get(target.id)?.state))throw new HttpError(409,'此服务器正在配置，请等待完成');
-  if(!Array.isArray(input.protocols)||!input.protocols.length||input.protocols.some(p=>!['hy2','vmess'].includes(p))||new Set(input.protocols).size!==input.protocols.length)throw new HttpError(400,'请选择有效的线路协议');
+  if(!Array.isArray(input.protocols)||!input.protocols.length||input.protocols.some(p=>!['hy2','vmess','trojan'].includes(p))||new Set(input.protocols).size!==input.protocols.length)throw new HttpError(400,'请选择有效的线路协议');
+  if(input.protocols.includes('trojan')&&!store.get('next-info-'+target.id)?.protocols?.includes('trojan'))throw new HttpError(409,'请先更新此节点，再启用Trojan');
   const tcpMode=input.renewOnly?'keep':input.tcpMode||'keep';if(!['keep','off','bbr','bbrx'].includes(tcpMode))throw new HttpError(400,'请选择有效的TCP加速设置');
-  const old=get(target.id);if(tcpMode!=='keep'&&old?.state==='succeeded'&&old.domain===input.domain&&(old.exitNodeId||null)===(input.exitNodeId||null)&&[...old.protocols].sort().join()=== [...input.protocols].sort().join())return tcp.start(target.id,tcpMode);
+  const old=get(target.id);if(old?.state==='succeeded'&&!old.renewOnly&&!store.get('next-configured-'+target.id))store.set('next-configured-'+target.id,{domain:old.domain,exitNodeId:old.exitNodeId,protocols:old.protocols});if(tcpMode!=='keep'&&old?.state==='succeeded'&&old.domain===input.domain&&(old.exitNodeId||null)===(input.exitNodeId||null)&&[...old.protocols].sort().join()=== [...input.protocols].sort().join())return tcp.start(target.id,tcpMode);
   if(['queued','running'].includes(tcp?.view(target.id)?.state))throw new HttpError(409,'请等待此服务器TCP加速配置完成');
   const secret=store.get('next-cf-token');if(!secret)throw new HttpError(409,'请先配置 CF 令牌');
   const records=await cloudflareDomains({token:store.unseal(secret),fetch}).matching(target.ipv4),record=records.find(r=>r.domain===input.domain);
@@ -56,6 +57,8 @@ export function configurationJobs({store,coordinator,fetch,tcp,issue=centralIssu
    if(job.phase==='install'||job.phase==='ready'){
     if(job.phase==='install'&&!result(job))return;
     if(job.renewOnly){finish(job);return;}
+    const old=store.get('next-configured-'+job.nodeId);
+    if(old&&old.domain===job.domain&&(old.exitNodeId||null)===(job.exitNodeId||null)){task(job,job.nodeId,'relay.configure',{domain:job.domain,protocols:job.protocols,attEnabled:!!job.exitNodeId},'relay','配置并启动线路');return;}
     if(job.exitNodeId){const plan=networkPlan(job);store.set('next-network-plan-'+job.nodeId,plan);task(job,job.exitNodeId,'network.configure',plan.exit,'exit','配置出口隧道');return;}
     task(job,job.nodeId,'relay.configure',{domain:job.domain,protocols:job.protocols,attEnabled:false},'relay','配置并启动线路');return;
    }
@@ -67,7 +70,7 @@ export function configurationJobs({store,coordinator,fetch,tcp,issue=centralIssu
    observeIncident(store,'next-config:'+job.nodeId,{failed:true,type:'service.failed',line:node(job.nodeId).name,body:'服务器配置失败，请在总控线路管理中查看结果。'});
   }
  }
- function finish(job){write({...job,state:'succeeded',phase:'done',label:'配置完成',finished:store.clock()});observeIncident(store,'next-config:'+job.nodeId,{failed:false,recoveryBody:'服务器配置已完成，线路及证书检查通过。'});}
+ function finish(job){if(!job.renewOnly)store.set('next-configured-'+job.nodeId,{domain:job.domain,exitNodeId:job.exitNodeId,protocols:job.protocols});write({...job,state:'succeeded',phase:'done',label:'配置完成',finished:store.clock()});observeIncident(store,'next-config:'+job.nodeId,{failed:false,recoveryBody:'服务器配置已完成，线路及证书检查通过。'});}
  function tick(){
   if(closed)return;
   if(!cleaned){cleaned=true;void cleanupChallenges(store,{fetchImpl:fetch});}

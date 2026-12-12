@@ -1,3 +1,4 @@
+import{trojanAddition}from'./protocol-addition.mjs';
 import{token}from'./security.mjs';
 import{wgKeys,wgPublic,validateNetwork}from'./network.mjs';
 import{validateRelay}from'./core-config.mjs';
@@ -20,7 +21,7 @@ export async function saveNetwork(store,data,request){
  if(!data||typeof data!=='object'||Object.keys(data).some(key=>!['physicalInterface','address','listenPort','peers'].includes(key)))throw new HttpError(400,'存在不支持的隧道字段');
  networkIdentity(store);const keys=readSecret(store,'wg-identity');
  const info=await request('inspect');
- const config=validateNetwork({...data,role:store.get('settings').role,privateKey:keys.privateKey,wireguardInterface:'vps-wg',uids:[info.uids['vmess.att'],info.uids['hy2.att']]});
+ const config=validateNetwork({...data,role:store.get('settings').role,privateKey:keys.privateKey,wireguardInterface:'vps-wg',uids:[info.uids['vmess.att'],info.uids['hy2.att'],...(info.uids['trojan.att']?[info.uids['trojan.att']]:[])]});
  store.set('runtime',{...store.get('runtime'),maintenance:true});
  const result=await request('configure-network',{config});
  if(result.relayNeedsConfirmation){store.set('relay-pending',store.get('relay-config'));store.set('relay-config',null);store.set('auth-services',null);store.set('access-applied',{});}
@@ -37,17 +38,19 @@ export async function saveRelay(store,data,request){
  const network=readSecret(store,'network-config');if(data.attEnabled!==false&&!network)throw new HttpError(409,'请先完成ATT配对，或选择仅使用直出');
  const info=await request('inspect'),previous=readSecret(store,'relay-config')||readSecret(store,'relay-pending');
  const authServices=previous?.authServices||{port:18444,secrets:{'hy2.att':token(),'hy2.direct':token()}};
- const stats=previous?.stats||{'vmess.att':{port:19001},'vmess.direct':{port:19002},'hy2.att':{port:19003,secret:token()},'hy2.direct':{port:19004,secret:token()}};
+ const stats={...(previous?.stats||{'vmess.att':{port:19001},'vmess.direct':{port:19002},'hy2.att':{port:19003,secret:token()},'hy2.direct':{port:19004,secret:token()}}),...(data.ports?.trojan?{'trojan.att':previous?.stats?.['trojan.att']||{port:19005},'trojan.direct':previous?.stats?.['trojan.direct']||{port:19006}}:{})};
  const peer=network?.peers[0];
- const config=validateRelay({...data,...(previous?.onlineIp?{onlineIp:previous.onlineIp}:{}),physicalInterface:network?.physicalInterface||info.physicalInterface,wireguardInterface:network?.wireguardInterface||'vps-wg',endpointIPv4:peer?.endpointIPv4,endpointPort:peer?.endpointPort,endpointPublicKey:peer?.publicKey,uids:info.uids,controlUid:info.controlUid,stats,authServices});
+ let onlineIp=previous?.onlineIp;if(onlineIp&&data.ports?.trojan&&!onlineIp.socksPorts?.['trojan.att']){const plan=await request('plan-relay',{protocols:data.enabledProtocols});onlineIp={...onlineIp,socksPorts:{...onlineIp.socksPorts,...plan.socksPorts}};}
+ const config=validateRelay({...data,...(onlineIp?{onlineIp}:{}),physicalInterface:network?.physicalInterface||info.physicalInterface,wireguardInterface:network?.wireguardInterface||'vps-wg',endpointIPv4:peer?.endpointIPv4,endpointPort:peer?.endpointPort,endpointPublicKey:peer?.publicKey,uids:info.uids,controlUid:info.controlUid,stats,authServices});
  if(Object.values(config.ports).some(group=>Object.values(group).some(value=>[network?.listenPort,info.panelPort||18443].includes(value))))throw new HttpError(400,'协议入口不能占用管理或WG端口');
- store.set('runtime',{...store.get('runtime'),maintenance:true});
+ const additive=trojanAddition(previous,config);if(additive&&(store.get('runtime')?.maintenance||store.get('runtime')?.emergencyStop))throw new HttpError(409,'请先明确恢复服务，再添加协议');
+ if(!additive)store.set('runtime',{...store.get('runtime'),maintenance:true});
  // Controller revocations keep ledger rows with no grants. They are not proxy
  // clients; keep them in accessUsers for revocation/accounting, out of generation.
  const users=accessUsers(store).filter(user=>streams.some(stream=>allowsLine(user,stream)));
  await request('configure-relay',{config,users});
- store.transaction(()=>{store.set('relay-config',store.seal(JSON.stringify(config)));store.set('relay-pending',null);store.set('auth-services',store.seal(JSON.stringify(authServices.secrets)));store.set('access-applied',{});store.audit('保存代理线路并保持停止');});
- return relayView(store);
+ store.transaction(()=>{store.set('relay-config',store.seal(JSON.stringify(config)));store.set('relay-pending',null);store.set('auth-services',store.seal(JSON.stringify(authServices.secrets)));store.set('access-applied',trojanAddition(previous,config)?store.get('access-applied')||{}:{});store.audit(trojanAddition(previous,config)?'增量添加Trojan线路，保留现有服务':'保存代理线路并保持停止');});
+ return{...relayView(store),additive};
 }
 export async function serviceAction(store,input,request){
  if(!input||!['start','stop','restart','stop-all','emergency-stop','release-emergency','policy','network-up','network-down'].includes(input.action))throw new HttpError(400,'服务操作不正确');

@@ -35,7 +35,7 @@ function validate(data,store){
  const users=list(data.users,10000,'用户').map(u=>{
   if(!u||!UUID.test(u.id)||typeof u.enabled!=='boolean'||!nullable(u.quota)||!nullable(u.expires)||!natural(u.created)||!nullable(u.deleted))fail('备份用户格式不正确');
   const row={id:u.id,name:text(u.name,'用户名称',{max:u.deleted===null?48:80}),enabled:u.enabled,quota:u.quota,expires:u.expires,created:u.created,deleted:u.deleted};
-  if(full){if(!UUID.test(u.credentials?.vmess)||!/^[A-Za-z0-9_-]{32,128}$/.test(u.credentials?.hy2)||!/^[A-Za-z0-9_-]{32,128}$/.test(u.subscription))fail('备份用户凭证格式不正确');row.credentials={vmess:u.credentials.vmess,hy2:u.credentials.hy2};row.subscription=u.subscription;}
+  if(full){if(u.credentials?.trojan!==undefined&&!/^[A-Za-z0-9_-]{32,128}$/.test(u.credentials.trojan)||!UUID.test(u.credentials?.vmess)||!/^[A-Za-z0-9_-]{32,128}$/.test(u.credentials?.hy2)||!/^[A-Za-z0-9_-]{32,128}$/.test(u.subscription))fail('备份用户凭证格式不正确');row.credentials={vmess:u.credentials.vmess,hy2:u.credentials.hy2,...(u.credentials.trojan?{trojan:u.credentials.trojan}:{})};row.subscription=u.subscription;}
   else if(u.deleted!==null||u.credentials!==undefined||u.subscription!==undefined)fail('普通配置不能包含用户凭证或删除记录');return row;
  });
  const userIds=unique(users,u=>u.id,'用户');unique(users,u=>u.name,'用户名称');if(full)unique(users,u=>u.subscription,'订阅密钥');
@@ -74,7 +74,7 @@ export function createControllerBackup(store){
    if(store.db.prepare('SELECT COUNT(*) n FROM cc_nodes').get().n||store.db.prepare('SELECT COUNT(*) n FROM cc_users').get().n)throw new HttpError(409,'请在全新总控导入；已有用户和服务器不会被覆盖');
    const ids=new Map(data.users.map(u=>[u.id,data.full?u.id:randomUUID()]));
    for(const n of data.nodes)store.db.prepare('INSERT INTO cc_nodes(id,name,role,target,report_hash,snapshot,created) VALUES(?,?,?,?,?,?,?)').run(n.nodeId,n.serverName,n.role,store.seal('null'),digest(token()),JSON.stringify(n),store.clock());
-   for(const u of data.users)store.db.prepare('INSERT INTO cc_users VALUES(?,?,?,?,?,?,?,?,?)').run(ids.get(u.id),u.name,Number(u.enabled),u.quota,u.expires,store.seal(JSON.stringify(data.full?u.credentials:{vmess:randomUUID(),hy2:token()})),data.full?u.subscription:digest(token()),u.deleted,u.created);
+   for(const u of data.users)store.db.prepare('INSERT INTO cc_users VALUES(?,?,?,?,?,?,?,?,?)').run(ids.get(u.id),u.name,Number(u.enabled),u.quota,u.expires,store.seal(JSON.stringify(data.full?u.credentials:{vmess:randomUUID(),hy2:token(),trojan:token()})),data.full?u.subscription:digest(token()),u.deleted,u.created);
    for(const g of data.grants)store.db.prepare('INSERT INTO cc_grants VALUES(?,?,?,?)').run(ids.get(g.userId),g.nodeId,g.stream,Number(g.enabled));
    for(const d of data.days)store.db.prepare('INSERT INTO cc_days VALUES(?,?,?,?,?)').run(ids.get(d.userId),d.day,d.up,d.down,d.onlineMs);
    for(const s of data.lastSeen)store.db.prepare('INSERT INTO cc_last_seen VALUES(?,?)').run(ids.get(s.userId),s.at);
