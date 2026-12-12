@@ -28,7 +28,8 @@
 
 .health-name-hint,.health-name-hint[popover]{position:fixed;inset:auto;margin:0;width:300px;max-width:calc(100vw - 24px);padding:11px 14px;border:0;border-radius:9px;background:#213953;color:#fff;box-shadow:0 6px 22px #142b4430;font-size:13px;font-weight:400;line-height:1.7;overflow-wrap:anywhere;pointer-events:none;z-index:2500}
 
-/* 仅小监控的正常指示灯使用错相活动效果；颜色仍由实时状态决定。 */
-.health-popup .health-service-row .health-dot.green,.health-popup .health-server-group>summary .health-dot.green{animation:health-port-activity var(--health-activity-period,5s) linear var(--health-activity-offset,0s) infinite}
-@keyframes health-port-activity{0%,9%,22%,51%,68%,100%{filter:brightness(.88)}12%,57%{filter:brightness(.4)}16%,61%{filter:brightness(1.55)}}
-@media(prefers-reduced-motion:reduce){.health-popup .health-service-row .health-dot.green,.health-popup .health-server-group>summary .health-dot.green{animation:none;filter:none}}
+/* 外壳常在，只有内部绿光开关。每颗灯独立调度突发闪烁。 */
+.health-popup .health-service-row .health-dot.green,.health-popup .health-server-group>summary .health-dot.green{animation:none;filter:none;background:radial-gradient(ellipse at 28% 20%,#adbcc9 0%,#506272 20%,#152730 61%,#445662 100%);box-shadow:inset 0 1px 1px #ffffff8a,inset 0 -1px 2px #0009}
+.health-popup .health-service-row .health-dot.green::after,.health-popup .health-server-group>summary .health-dot.green::after{content:'';position:absolute;inset:1.5px;border-radius:50%;background:radial-gradient(ellipse at 30% 25%,#e5fff4 0%,#70ffd1 18%,#17dc96 49%,#087255 100%);box-shadow:0 0 3px #12c68c66;opacity:1;pointer-events:none}
+.health-popup .health-dot.green[data-port-lit="0"]::after{opacity:0}
+@media(prefers-reduced-motion:reduce){.health-popup .health-dot.green[data-port-lit]::after{opacity:1}}
