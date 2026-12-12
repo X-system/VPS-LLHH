@@ -111,7 +111,7 @@ export function importBackup(store,input,{password,mode='clone',confirmed=false,
   const appearance=data.appearance?validateAppearance(data.appearance):null,rules=data.alertRules?validateAlertRules(data.alertRules):null;
   const notifications=data.notificationProfiles?validateNotificationProfiles(data.notificationProfiles):null;
   const{totals,presence,userDays,deletedDays}=prepareHistory(data,users),roleArchives={};
-  const naming=data.subscription?saveSubscriptionSettings({get:store.get,set:()=>{},audit:()=>{}},data.subscription):null;
+  const naming=data.subscription?saveSubscriptionSettings({get:store.get,unseal:store.unseal,set:()=>{},audit:()=>{}},data.subscription):null;
   if(data.roles!==undefined){
    if(!data.roles||typeof data.roles!=='object'||Array.isArray(data.roles)||Object.keys(data.roles).some(role=>!['relay','exit'].includes(role)))throw new HttpError(400,'角色归档格式错误');
    for(const[role,snapshot]of Object.entries(data.roles)){

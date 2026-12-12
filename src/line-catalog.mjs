@@ -12,7 +12,7 @@ export function saveSubscriptionSettings(store,input){
  if(!input||Object.keys(input).some(k=>!['title','names','order'].includes(k))||!input.names||Array.isArray(input.names)||Object.keys(input.names).some(k=>!lineIds.includes(k)))throw new HttpError(400,'订阅名称或线路名称格式错误');
  const current=subscriptionSettings(store),next={title:text(input.title,'订阅名称',{max:64}),names:{...current.names}};
  for(const[id,name]of Object.entries(input.names))next.names[id]=text(name,'线路名称',{max:64});
- if(input.order!==undefined){next.order=checkedOrder(input.order,current.order);store.set('line-display-order',next.order);}
+ if(input.order!==undefined){if(!Array.isArray(input.order))throw new HttpError(400,'线路排序格式错误');const ids=input.order.some(id=>id.startsWith('trojan.'))?lineIds:lineIds.filter(id=>!id.startsWith('trojan.'));const order=checkedOrder(input.order,ids);next.order=ordered([...new Set([...order,...current.order])],order,x=>x);store.set('line-display-order',next.order);}
  store.set('subscription-settings',next);store.audit('修改订阅和线路名称');return next;
 }
 export function catalog(store){
