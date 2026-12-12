@@ -96,7 +96,7 @@ test('总控用户管理额度进度、状态筛选、启停权限与桌面手�
 test('初始HTML中文编码正确，安全策略下3MB额度进度保持真实比例',async t=>{
  const{app,page,url}=await fixture(t),u=app.controller.model.saveUser({name:'比例验证',quota:1073741824,grants:[]});
  const response=await fetch(url),html=await response.text();assert.match(response.headers.get('content-type'),/charset=utf-8/);assert.match(html,/<title>LLHH 总控<\/title>/);assert.match(html,/<strong>正在获取面板数据<\/strong>/);
- await page.route('**/api/controller/overview',async route=>{const response=await route.fetch(),d=await response.json();d.users=d.users.map(x=>({...x,usage:{...x.usage,month:{up:1572864,down:1572864}}}));await route.fulfill({response,json:d});});
+ await page.route('**/api/controller/overview',async route=>{const response=await route.fetch(),d=await response.json();d.users=d.users.map(x=>({...x,usage:{...x.usage,month:{up:1572864,down:1572864},quota:{...x.usage.quota,up:1572864,down:1572864,used:3145728}}}));await route.fulfill({response,json:d});});
  await page.goto(url);await page.locator('[name=username]').fill('admin');await page.locator('[name=password]').fill('fixture-only');await page.getByRole('button',{name:'登录',exact:true}).click();await page.locator('.sidebar [data-page=users]').click();await page.locator('.cc-user-metrics').waitFor();
  async function ratio(selector){const el=page.locator(selector);return el.evaluate(el=>el.querySelector('rect').getBoundingClientRect().width/el.getBoundingClientRect().width);}
  await page.waitForFunction(()=>document.querySelector('#cc-page')&&!document.querySelector('#cc-page').hasAttribute('data-page-loading'));
