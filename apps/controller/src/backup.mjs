@@ -1,3 +1,5 @@
+import{createTrafficQuota,checkedQuotaState}from'./traffic-quota.mjs';
+import{trafficCycles,trafficPeriod}from'../../../public/traffic-cycle.mjs';
 import{ordered,checkedOrder}from'../../../src/display-order.mjs';
 import{randomBytes,randomUUID,scrypt,createCipheriv,createDecipheriv}from'node:crypto';
 import{promisify}from'node:util';
@@ -19,11 +21,11 @@ function unique(rows,key,name){const seen=new Set();for(const row of rows){const
 async function key(password,salt){if(typeof password!=='string'||!password.length)fail('完整备份需要设置独立的备份密码');return derive(password,salt,32,{N:32768,r:8,p:1,maxmem:64*1024*1024});}
 function binary(value,size){if(typeof value!=='string'||!/^[A-Za-z0-9+/]+={0,2}$/.test(value))fail('备份加密数据格式不正确');const b=Buffer.from(value,'base64');if(b.length!==size||b.toString('base64')!==value)fail('备份加密数据格式不正确');return b;}
 async function decode(envelope,password){
- if(!envelope||envelope.format!==MAGIC||envelope.version!==1||!['full','config'].includes(envelope.kind)||Buffer.byteLength(JSON.stringify(envelope))>MAX)fail('请选择受支持的LLHH总控备份文件（最大8MB）');
+ if(!envelope||envelope.format!==MAGIC||![1,2].includes(envelope.version)||!['full','config'].includes(envelope.kind)||Buffer.byteLength(JSON.stringify(envelope))>MAX)fail('请选择受支持的LLHH总控备份文件（最大8MB）');
  let data;if(envelope.encrypted===true){
   if(envelope.kdf!=='scrypt-32768-8-1'||typeof envelope.body!=='string'||!/^[A-Za-z0-9+/]+={0,2}$/.test(envelope.body))fail('不支持的备份加密格式');
   const salt=binary(envelope.salt,16),iv=binary(envelope.iv,12),tag=binary(envelope.tag,16),secret=await key(password,salt);
-  try{const decipher=createDecipheriv('aes-256-gcm',secret,iv);decipher.setAAD(Buffer.from(MAGIC+'/1'));decipher.setAuthTag(tag);data=JSON.parse(Buffer.concat([decipher.update(Buffer.from(envelope.body,'base64')),decipher.final()]));}catch{fail('备份密码不正确或文件已损坏');}finally{secret.fill(0);}
+  try{const decipher=createDecipheriv('aes-256-gcm',secret,iv);decipher.setAAD(Buffer.from(MAGIC+'/'+envelope.version));decipher.setAuthTag(tag);data=JSON.parse(Buffer.concat([decipher.update(Buffer.from(envelope.body,'base64')),decipher.final()]));}catch{fail('备份密码不正确或文件已损坏');}finally{secret.fill(0);}
  }else{if(envelope.encrypted!==false||envelope.kind!=='config')fail('完整备份必须加密');data=envelope.data;}
  if(!data||data.kind!==envelope.kind)fail('备份类型与内容不一致');return data;
 }
@@ -34,7 +36,8 @@ function validate(data,store){
  const nodeIds=unique(nodes,n=>n.nodeId,'服务器'),nodeNames=unique(nodes,n=>n.serverName,'服务器名称');void nodeNames;
  const users=list(data.users,10000,'用户').map(u=>{
   if(!u||!UUID.test(u.id)||typeof u.enabled!=='boolean'||!nullable(u.quota)||!nullable(u.expires)||!natural(u.created)||!nullable(u.deleted))fail('备份用户格式不正确');
-  const row={id:u.id,name:text(u.name,'用户名称',{max:u.deleted===null?48:80}),enabled:u.enabled,quota:u.quota,expires:u.expires,created:u.created,deleted:u.deleted};
+  const trafficCycle=u.trafficCycle??'monthly';if(!trafficCycles.some(([id])=>id===trafficCycle))fail('流量周期配置错误');const quotaState=full&&u.quotaState!==undefined?checkedQuotaState(u.quotaState):null;if(quotaState&&quotaState.cycle!==trafficCycle)fail('流量周期配置不一致');
+  const row={trafficCycle,...(quotaState?{quotaState}:{}),id:u.id,name:text(u.name,'用户名称',{max:u.deleted===null?48:80}),enabled:u.enabled,quota:u.quota,expires:u.expires,created:u.created,deleted:u.deleted};
   if(full){if(u.credentials?.trojan!==undefined&&!/^[A-Za-z0-9_-]{32,128}$/.test(u.credentials.trojan)||!UUID.test(u.credentials?.vmess)||!/^[A-Za-z0-9_-]{32,128}$/.test(u.credentials?.hy2)||!/^[A-Za-z0-9_-]{32,128}$/.test(u.subscription))fail('备份用户凭证格式不正确');row.credentials={vmess:u.credentials.vmess,hy2:u.credentials.hy2,...(u.credentials.trojan?{trojan:u.credentials.trojan}:{})};row.subscription=u.subscription;}
   else if(u.deleted!==null||u.credentials!==undefined||u.subscription!==undefined)fail('普通配置不能包含用户凭证或删除记录');return row;
  });
@@ -49,20 +52,21 @@ function validate(data,store){
  return{full,settings,subscriptionTitle,nodes,users,grants,days,lastSeen:seen,lineNames,notifications,bark,nodeOrder,lineOrder};
 }
 export function createControllerBackup(store){
+ const trafficQuota=createTrafficQuota(store);
  let busy=false;
  async function exclusive(fn){if(busy)throw new HttpError(409,'正在处理备份文件，请稍候');busy=true;try{return await fn();}finally{busy=false;}}
  async function exportFile({full=false,password}={}){return exclusive(async()=>{
   if(typeof full!=='boolean')fail('请选择导出类型');
   const data=store.transaction(()=>{
    const nodes=store.db.prepare('SELECT snapshot FROM cc_nodes WHERE removed IS NULL').all().map(n=>checkedSnapshot(JSON.parse(n.snapshot))),nodeIds=new Set(nodes.map(n=>n.nodeId));
-   const users=store.db.prepare('SELECT * FROM cc_users'+(full?'':' WHERE deleted IS NULL')).all().map(u=>({id:u.id,name:u.name,enabled:!!u.enabled,quota:u.quota,expires:u.expires,created:u.created,deleted:u.deleted,...(full?{credentials:JSON.parse(store.unseal(u.credentials)),subscription:u.subscription}:{})})),ids=new Set(users.map(u=>u.id));
+   const users=store.db.prepare('SELECT * FROM cc_users'+(full?'':' WHERE deleted IS NULL')).all().map(u=>({id:u.id,name:u.name,enabled:!!u.enabled,quota:u.quota,expires:u.expires,created:u.created,deleted:u.deleted,trafficCycle:trafficQuota.state(u.id).cycle,...(full?{quotaState:trafficQuota.state(u.id)}:{}),...(full?{credentials:JSON.parse(store.unseal(u.credentials)),subscription:u.subscription}:{})})),ids=new Set(users.map(u=>u.id));
    const grants=store.db.prepare('SELECT * FROM cc_grants').all().filter(g=>nodeIds.has(g.node_id)&&ids.has(g.user_id)).map(g=>({userId:g.user_id,nodeId:g.node_id,stream:g.stream,enabled:!!g.enabled}));
    const cfg=store.get('settings'),settings=Object.fromEntries(['serverName','rotationDays','bandwidthMbps','logRetentionDays'].map(k=>[k,cfg[k]]));
    const lastSeen=full?users.map(u=>({userId:u.id,at:Math.max(store.db.prepare('SELECT MAX(last_seen) at FROM cc_presence WHERE user_id=?').get(u.id).at||0,store.db.prepare('SELECT at FROM cc_last_seen WHERE user_id=?').get(u.id)?.at||0)})).filter(s=>s.at>0):[];
    return{nodeOrder:ordered(nodes,store.get('cc-node-order')||[],n=>n.nodeId).map(n=>n.nodeId),lineOrder:Object.fromEntries(nodes.map(n=>[n.nodeId,ordered(n.lines,store.get('cc-line-order')?.[n.nodeId]||[]).map(l=>l.id)])),kind:full?'full':'config',settings,subscriptionTitle:store.get('cc-settings')?.subscriptionTitle||cfg.serverName,nodes,users,grants,lineNames:Object.fromEntries(Object.entries(store.get('cc-line-names')||{}).filter(([id])=>nodeIds.has(id.split(':')[0]))),notifications:notificationProfiles(store),...(full?{days:store.db.prepare('SELECT user_id userId,day,up,down,online_ms onlineMs FROM cc_days').all(),lastSeen,bark:store.get('bark')?JSON.parse(store.unseal(store.get('bark'))):null}:{})};
   });
-  const header={format:MAGIC,version:1,kind:data.kind,createdAt:store.clock()};let result;
-  if(!full)result={...header,encrypted:false,data};else{const salt=randomBytes(16),iv=randomBytes(12),secret=await key(password,salt);try{const cipher=createCipheriv('aes-256-gcm',secret,iv);cipher.setAAD(Buffer.from(MAGIC+'/1'));const body=Buffer.concat([cipher.update(JSON.stringify(data)),cipher.final()]);result={...header,encrypted:true,kdf:'scrypt-32768-8-1',salt:salt.toString('base64'),iv:iv.toString('base64'),tag:cipher.getAuthTag().toString('base64'),body:body.toString('base64')};}finally{secret.fill(0);}}
+  const header={format:MAGIC,version:2,kind:data.kind,createdAt:store.clock()};let result;
+  if(!full)result={...header,encrypted:false,data};else{const salt=randomBytes(16),iv=randomBytes(12),secret=await key(password,salt);try{const cipher=createCipheriv('aes-256-gcm',secret,iv);cipher.setAAD(Buffer.from(MAGIC+'/2'));const body=Buffer.concat([cipher.update(JSON.stringify(data)),cipher.final()]);result={...header,encrypted:true,kdf:'scrypt-32768-8-1',salt:salt.toString('base64'),iv:iv.toString('base64'),tag:cipher.getAuthTag().toString('base64'),body:body.toString('base64')};}finally{secret.fill(0);}}
   if(Buffer.byteLength(JSON.stringify(result))>MAX)fail('备份超过8MB，请联系开发者处理较大备份');store.audit('导出总控配置',{full});return result;
  });}
  async function preview(envelope,{password}={}){return exclusive(async()=>{const data=validate(await decode(envelope,password),store),previewToken=token();store.set('cc-import-preview',{hash:digest(previewToken),fileHash:digest(JSON.stringify(envelope)),expires:store.clock()+10*60000});return{previewToken,full:data.full,users:data.users.filter(u=>u.deleted===null).length,servers:data.nodes.length,days:data.days.length,requiresReconnect:true,credentials:data.full?'保留用户凭证和订阅密钥':'重新生成用户凭证和订阅密钥'};});}
@@ -77,6 +81,7 @@ export function createControllerBackup(store){
    for(const u of data.users)store.db.prepare('INSERT INTO cc_users VALUES(?,?,?,?,?,?,?,?,?)').run(ids.get(u.id),u.name,Number(u.enabled),u.quota,u.expires,store.seal(JSON.stringify(data.full?u.credentials:{vmess:randomUUID(),hy2:token(),trojan:token()})),data.full?u.subscription:digest(token()),u.deleted,u.created);
    for(const g of data.grants)store.db.prepare('INSERT INTO cc_grants VALUES(?,?,?,?)').run(ids.get(g.userId),g.nodeId,g.stream,Number(g.enabled));
    for(const d of data.days)store.db.prepare('INSERT INTO cc_days VALUES(?,?,?,?,?)').run(ids.get(d.userId),d.day,d.up,d.down,d.onlineMs);
+   for(const u of data.users)trafficQuota.restore(ids.get(u.id),data.full&&u.quotaState?u.quotaState:{cycle:u.trafficCycle,period:trafficPeriod(u.trafficCycle,store.clock()).id,upAdjustment:0,downAdjustment:0});
    for(const s of data.lastSeen)store.db.prepare('INSERT INTO cc_last_seen VALUES(?,?)').run(ids.get(s.userId),s.at);
    store.set('settings',data.settings);store.set('cc-settings',{subscriptionTitle:data.subscriptionTitle});store.set('cc-line-names',data.lineNames);store.set('cc-node-order',data.nodeOrder);store.set('cc-line-order',data.lineOrder);store.set('notification-profiles',data.notifications);store.set('alert-rules',data.notifications[data.notifications.active].rules);if(data.bark)store.set('bark',store.seal(JSON.stringify(data.bark)));
    store.set('cc-awaiting-enrollment',Object.fromEntries(data.nodes.map(n=>[n.nodeId,true])));store.set('cc-import-preview',null);store.audit('导入总控配置，服务器等待重新接入',{full:data.full,users:data.users.length,servers:data.nodes.length});return{ok:true,requiresReconnect:true};
