@@ -73,10 +73,11 @@ button{font-weight:500}button.danger{border-color:#efb8be;color:#b52b40}button.p
 /* Mobile notices unfold above the interaction area; the timer stays at the edge. */
 .action-feedback-timeline{display:none}
 @media(max-width:600px){
- .action-feedback,.action-feedback[popover]{width:calc(100vw - 24px);max-width:560px;max-height:28dvh;margin-top:env(safe-area-inset-top,0px)!important;padding:14px 16px 17px 20px;border-radius:18px;transform-origin:50% 0;touch-action:pan-x pinch-zoom;animation:operation-notice-mobile-in .38s cubic-bezier(.16,1,.3,1) both}
+ .action-feedback,.action-feedback[popover]{width:calc(100vw - 24px);max-width:560px;max-height:28dvh;margin-top:env(safe-area-inset-top,0px)!important;padding:14px 16px 17px;border-radius:18px;transform-origin:50% 0;touch-action:pan-x pinch-zoom;animation:operation-notice-mobile-in .38s cubic-bezier(.16,1,.3,1) both}
  .action-feedback[data-leaving]{animation:operation-notice-mobile-out .3s cubic-bezier(.4,0,.8,.3) both}
  .action-feedback-countdown{display:none}
- .action-feedback .action-feedback-close{border-radius:9px}
+ .action-feedback::after,.action-feedback[data-kind=pending]::before{display:none}
+ .action-feedback .action-feedback-close{display:none}
  .action-feedback-timeline{display:block;position:absolute;inset:auto 0 0;height:3px;background:color-mix(in srgb,var(--notice-accent) 14%,transparent);overflow:hidden}
  .action-feedback-timeline[hidden]{display:none}
  .action-feedback-timeline i{display:block;width:100%;height:100%;background:var(--notice-accent);transform-origin:left center}
