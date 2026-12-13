@@ -11,15 +11,23 @@ test('浏览器真实音频解码：提示到位后仅响一次、四类音色�
  await page.evaluate(()=>document.getAnimations().filter(a=>a.animationName==='operation-notice-in').forEach(a=>a.finish()));await page.waitForFunction(()=>soundStarts.length===1,{},{polling:50,timeout:5000}).catch(async error=>{console.log('audio diagnostics',await page.evaluate(()=>({api:typeof AudioContext,contexts:soundContexts.map(c=>({state:c.state,time:c.currentTime,rate:c.sampleRate})),starts:soundStarts,hidden:document.hidden,arrived:pendingNotice.arrived})));throw error;});await page.waitForTimeout(450);assert.equal(await page.evaluate(()=>soundStarts.length),1);
  await page.evaluate(()=>{testNotice('success');testNotice('error');testNotice('health');document.getAnimations().filter(a=>a.animationName==='operation-notice-in').forEach(a=>a.finish());});await page.waitForFunction(()=>soundStarts.length===4,{},{polling:50});const starts=await page.evaluate(()=>soundStarts);assert.deepEqual(starts.map(v=>v.duration),[.34,.44,.6,.62]);for(let n=1;n<starts.length;n++)assert.ok(starts[n].when>=starts[n-1].when+starts[n-1].duration);
  await page.evaluate(()=>{const e=testNotice('health','立刻关闭');e.node.querySelector('button').click();document.getAnimations().filter(a=>a.animationName==='operation-notice-in').forEach(a=>a.finish());});await page.waitForTimeout(100);assert.equal(await page.evaluate(()=>soundStarts.length),4);assert.deepEqual(errors,[]);
+ // Let the desktop queue drain before simulating a separate phone interaction.
+ await page.waitForFunction(()=>soundContexts[0].currentTime>soundStarts.at(-1).when+soundStarts.at(-1).duration);
  await page.setViewportSize({width:390,height:844});
  await page.evaluate(async()=>{
   await soundContexts[0].suspend();
   const button=document.createElement('button');button.id='tap-notice';
   button.textContent='触摸测试';button.style='position:fixed;bottom:10px;left:10px;z-index:99999';
-  button.onclick=()=>{testNotice('success','手机提示');};document.body.append(button);
+  button.onclick=()=>{
+   const entry=testNotice('success','手机提示');
+   entry.node.addEventListener('animationstart',()=>{window.mobileEntrance=entry.node.getAnimations().find(a=>a.animationName==='operation-notice-mobile-in');mobileEntrance.pause();},{once:true});
+  };document.body.append(button);
  });
  await page.locator('#tap-notice').tap();
  await page.waitForFunction(()=>soundStarts.length>=5,{},{timeout:5000});
+ assert.equal(await page.evaluate(()=>mobileEntrance.playState),'paused');
+ await page.evaluate(()=>mobileEntrance.finish());
+ await page.locator('.action-feedback[data-mobile-notice][data-arrived]').filter({hasText:'手机提示'}).waitFor();
  assert.equal(await page.locator('.action-feedback[data-mobile-notice][data-arrived]').filter({hasText:'手机提示'}).count(),1);
  assert.deepEqual(await page.evaluate(()=>soundStarts.slice(4).map(s=>s.duration)),[.44]);
  const blocked=await browser.newPage();await blocked.addInitScript(()=>{window.AudioContext=window.webkitAudioContext=class{constructor(){throw Error('audio blocked');}};});await blocked.goto(base);await blocked.locator('[name=username]').fill('admin');await blocked.locator('[name=password]').fill('fixture-only');await blocked.getByRole('button',{name:'登录',exact:true}).click();await blocked.locator('.sidebar').waitFor();await blocked.evaluate(async()=>{const m=await import(new URL('ui-feedback.mjs',location.href));m.actionFeedback(document.querySelector('#refresh'),'仍然显示成功',{kind:'success'});});assert.equal(await blocked.getByText('仍然显示成功',{exact:true}).count(),1);

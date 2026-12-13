@@ -36,7 +36,11 @@ export function actionFeedback(owner,message,{kind='success',duration}={}){
  function tick(now){if(entry.closing)return;if(!entry.paused)entry.remaining=Math.max(0,entry.remaining-(now-entry.last));entry.last=now;paint();if(entry.remaining<=0){discard(entry);return;}entry.timer=requestAnimationFrame(tick);}
  const pause=()=>{if(!entry.paused){if(entry.arrived)entry.remaining=Math.max(0,entry.remaining-(performance.now()-entry.last));entry.paused=true;node.dataset.paused='';paint();}};
  const resume=({touch=false}={})=>{if(!touch&&node.matches(':hover')||node.contains(document.activeElement))return;entry.paused=false;entry.last=performance.now();delete node.dataset.paused;};node.addEventListener('mouseenter',pause);node.addEventListener('mouseleave',resume);node.addEventListener('focusin',pause);node.addEventListener('focusout',()=>queueMicrotask(resume));
- const begin=()=>{if(entry.closing||entry.arrived)return;entry.arrived=true;entry.sound=playNoticeSound(kind,{visible:()=>!entry.closing&&node.isConnected});node.dataset.arrived='';entry.last=performance.now();entry.paused=node.matches(':hover')||node.contains(document.activeElement);if(entry.paused)node.dataset.paused='';if(total&&kind!=='pending'){paint();entry.timer=requestAnimationFrame(tick);}else close.querySelector('svg').hidden=true;};
+ const sound=()=>{if(!entry.closing)entry.sound??=playNoticeSound(kind,{visible:()=>!entry.closing&&node.isConnected});};
+ if(mobileNotice())node.addEventListener('animationstart',event=>{
+  if(event.target===node&&event.animationName==='operation-notice-mobile-in')sound();
+ });
+ const begin=()=>{if(entry.closing||entry.arrived)return;entry.arrived=true;sound();node.dataset.arrived='';entry.last=performance.now();entry.paused=node.matches(':hover')||node.contains(document.activeElement);if(entry.paused)node.dataset.paused='';if(total&&kind!=='pending'){paint();entry.timer=requestAnimationFrame(tick);}else close.querySelector('svg').hidden=true;};
  if(!total||kind==='pending'){close.querySelector('svg').hidden=true;track.hidden=true;}else paint();
  let gesture=null;
  node.addEventListener('pointerdown',event=>{if(!mobileNotice()||!['touch','pen'].includes(event.pointerType)||event.target.closest('button'))return;if(event.cancelable)event.preventDefault();gesture={id:event.pointerId,x:event.clientX,y:event.clientY,at:performance.now()};entry.dragging=true;pause();try{node.setPointerCapture?.(event.pointerId);}catch{}});

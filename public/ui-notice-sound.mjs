@@ -3,13 +3,24 @@ let context=null,nextStart=0,generation=0;const buffers=new Map(),voices=new Set
 // Use the native media player on iOS and where Web Audio is unavailable.
 const appleMobile=typeof navigator!=='undefined'&&(/iPhone|iPad|iPod/.test(navigator.userAgent)||
  (navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1));
-let armed=false,player=null,stopMedia=null,mediaQueue=Promise.resolve();
+let armed=false,stopMedia=null,mediaQueue=Promise.resolve();
+const players=new Map();
+function preparePlayer(kind){
+ if(!players.has(kind)){
+  const audio=new globalThis.Audio();
+  audio.preload='auto';
+  audio.src=new URL(files[kind],import.meta.url).href;
+  players.set(kind,audio);
+ }
+ return players.get(kind);
+}
 function nativeSound(kind,valid,setCancel){
  const deadline=Date.now()+1400;
  mediaQueue=mediaQueue.then(async()=>{
   if(!valid()||Date.now()>deadline||typeof globalThis.Audio!=='function')return;
-  const audio=player??=new globalThis.Audio();
-  audio.src=new URL(files[kind],import.meta.url).href;
+  const audio=preparePlayer(kind);
+  if(audio.error)audio.load();
+  else if(audio.currentTime)audio.currentTime=0;
   await new Promise((resolve,reject)=>{
    let done=false;
    const finish=error=>{
@@ -36,10 +47,14 @@ function load(kind){
 export function armNoticeSound(){
  try{
   armed=true;
-  const Audio=globalThis.AudioContext||globalThis.webkitAudioContext;if(!Audio)return;
+  const Audio=globalThis.AudioContext||globalThis.webkitAudioContext;
+  if((appleMobile||!Audio)&&typeof globalThis.Audio==='function'){
+   for(const kind of Object.keys(files))preparePlayer(kind);
+  }
+  if(!Audio)return;
   if(!context||context.state==='closed'){context=new Audio();buffers.clear();voices.clear();nextStart=0;generation++;}
   if(context.state!=='running')void context.resume().catch(()=>{});
-  for(const kind of Object.keys(files))void load(kind);
+  if(!appleMobile)for(const kind of Object.keys(files))void load(kind);
  }catch{/* Sound is optional; visual feedback must always work. */}
 }
 // WebKit can remain interrupted briefly after the page becomes visible.
