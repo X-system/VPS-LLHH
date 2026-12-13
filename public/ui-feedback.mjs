@@ -49,7 +49,7 @@ export function actionFeedback(owner,message,{kind='success',duration}={}){
 }
 export function loadingMarkup(){return `<div class="connection-loader" role="status" aria-live="polite">${logoLoader()}<strong>正在获取面板数据</strong></div>`;}
 export function installFeedback(ctx){
- for(const type of ['pointerdown','pointerup','click','keydown'])document.addEventListener(type,event=>{if(event.isTrusted)armNoticeSound();},{capture:true});
+ for(const type of ['pointerdown','pointerup','touchend','click','keydown'])document.addEventListener(type,event=>{if(event.isTrusted)armNoticeSound();},{capture:true});
  function bind(node,key){
   const original=node[key];if(typeof original!=='function'||original[wrapped])return;
   const handler=function(event){

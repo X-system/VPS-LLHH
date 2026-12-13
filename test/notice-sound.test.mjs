@@ -12,7 +12,17 @@ test('提示音：原试听文件、独立监控双提示、串行排期、关�
   sound.playNoticeSound('health');await new Promise(r=>setTimeout(r,10));assert.equal(records.length,4);assert.equal(records[3].duration,.62);
   const cancelled=sound.playNoticeSound('health');cancelled.cancel();sound.playNoticeSound('health',{visible:()=>false});await new Promise(r=>setTimeout(r,10));assert.equal(records.length,4);
   sound.playNoticeSound('health');document.hidden=true;events.visibilitychange();document.hidden=false;await new Promise(r=>setTimeout(r,10));assert.equal(records.length,4,'后台前排队的声音不能在返回后补播');
-  rejectResume=true;globalThis.AudioContext=class extends Context{constructor(){super();this.state='suspended';}};const blocked=await import('../public/ui-notice-sound.mjs?test='+randomUUID());blocked.armNoticeSound();blocked.playNoticeSound('health');await new Promise(r=>setTimeout(r,20));assert.equal(records.length,4);
+  let wake;
+  globalThis.AudioContext=class extends Context{
+   constructor(){super();this.state='interrupted';}
+   resume(){return new Promise(resolve=>{wake=()=>{this.state='running';resolve();};});}
+  };
+  const mobile=await import('../public/ui-notice-sound.mjs?test='+randomUUID());
+  mobile.armNoticeSound();events.visibilitychange();mobile.playNoticeSound('success');
+  await new Promise(r=>setTimeout(r,20));assert.equal(records.length,4);
+  wake();await new Promise(r=>setTimeout(r,20));
+  assert.equal(records.length,5,'音频恢复稍晚时当前提示也应播放一次');
+  rejectResume=true;globalThis.AudioContext=class extends Context{constructor(){super();this.state='suspended';}};const blocked=await import('../public/ui-notice-sound.mjs?test='+randomUUID());blocked.armNoticeSound();blocked.playNoticeSound('health');await new Promise(r=>setTimeout(r,20));assert.equal(records.length,5);
  }finally{for(const[k,v]of Object.entries(original))if(v===undefined)delete globalThis[k];else globalThis[k]=v;}
 });
 test('监控提示音是独立的低音量双提示 WAV，格式可解码且无削波',()=>{

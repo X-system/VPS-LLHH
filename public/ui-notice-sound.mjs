@@ -13,12 +13,21 @@ export function armNoticeSound(){
   for(const kind of Object.keys(files))void load(kind);
  }catch{/* Sound is optional; visual feedback must always work. */}
 }
+// WebKit can remain interrupted briefly after the page becomes visible.
+async function ready(audio){
+ if(audio.state==='running')return true;
+ let timer;
+ try{
+  await Promise.race([audio.resume(),new Promise(resolve=>{timer=setTimeout(resolve,800);})]);
+  return audio.state==='running';
+ }finally{clearTimeout(timer);}
+}
 export function playNoticeSound(kind,{visible=()=>true}={}){
  let cancelled=false,source=null,gain=null;const epoch=generation;
  const handle={cancel(){cancelled=true;if(source){try{gain.gain.setTargetAtTime(0,context.currentTime,.006);source.stop(context.currentTime+.03);}catch{}voices.delete(source);}}};
  if(!Object.hasOwn(files,kind)||!context||document.hidden)return handle;
  void(async()=>{try{
-  const buffer=await load(kind);if(cancelled||epoch!==generation||!buffer||document.hidden||!visible()||context.state!=='running')return;
+  const [buffer,running]=await Promise.all([load(kind),ready(context)]);if(!running||cancelled||epoch!==generation||!buffer||document.hidden||!visible()||context.state!=='running')return;
   const now=context.currentTime,start=Math.max(now+.01,nextStart);
   // Bound the backlog rather than replaying stale notices long after they appear.
   if(start-now>1.4)return;
@@ -28,4 +37,10 @@ export function playNoticeSound(kind,{visible=()=>true}={}){
  }catch{/* Muted, unsupported or interrupted audio never interrupts an operation. */}})();
  return handle;
 }
-if(typeof document!=='undefined')document.addEventListener('visibilitychange',()=>{if(document.hidden){generation++;for(const source of voices){try{source.stop();}catch{}}voices.clear();nextStart=0;}});
+if(typeof document!=='undefined')document.addEventListener('visibilitychange',()=>{
+ if(!document.hidden){
+  if(context&&context.state!=='running')armNoticeSound();
+  return;
+ }
+ generation++;for(const source of voices){try{source.stop();}catch{}}voices.clear();nextStart=0;
+});
