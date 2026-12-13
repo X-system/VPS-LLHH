@@ -30,3 +30,38 @@ test('监控提示音是独立的低音量双提示 WAV，格式可解码且无�
  for(const kind of['success','processing','error'])assert.notDeepEqual(bytes,readFileSync(new URL('../public/notice-'+kind+'.wav',import.meta.url)));
  const samples=Array.from({length:(bytes.length-44)/2},(_,n)=>bytes.readInt16LE(44+n*2)/32768),peak=Math.max(...samples.map(Math.abs)),rms=Math.sqrt(samples.reduce((n,v)=>n+v*v,0)/samples.length);assert.ok(peak<.3&&peak>.1);assert.ok(rms<.08);const energy=(a,b)=>samples.slice(Math.round(a*44100),Math.round(b*44100)).reduce((n,v)=>n+v*v,0);assert.ok(energy(.01,.12)>energy(.18,.23)*5);assert.ok(energy(.245,.36)>energy(.18,.23)*5);
 });
+
+test('手机原生播放：无 Web Audio 时使用原音，关闭和后台取消，拒播后回退一次',async t=>{
+ const events={},played=[];
+ let stops=0,webStarts=0,blocked=false;
+ const original=Object.getOwnPropertyDescriptors(globalThis);
+ for(const key of ['Audio','AudioContext','navigator','document','fetch']){
+  t.after(()=>{if(original[key])Object.defineProperty(globalThis,key,original[key]);else delete globalThis[key];});
+ }
+ Object.defineProperty(globalThis,'navigator',{value:{userAgent:'iPhone'},configurable:true});
+ globalThis.document={hidden:false,addEventListener:(name,fn)=>events[name]=fn};
+ globalThis.AudioContext=undefined;
+ globalThis.Audio=class{
+  currentTime=0;
+  play(){played.push(new URL(this.src).pathname.split('/').pop());return blocked?Promise.reject(Error('blocked')):Promise.resolve();}
+  pause(){stops++;}
+ };
+ const sound=await import('../public/ui-notice-sound.mjs?test='+randomUUID());
+ const tick=()=>new Promise(resolve=>setImmediate(resolve));
+ sound.armNoticeSound();
+ const first=sound.playNoticeSound('success');await tick();
+ sound.playNoticeSound('error').cancel();first.cancel();await tick();
+ assert.deepEqual(played,['notice-success.wav']);assert.equal(stops,1);
+ sound.playNoticeSound('health');await tick();document.hidden=true;events.visibilitychange();await tick();
+ assert.equal(stops,2);document.hidden=false;
+ globalThis.fetch=async()=>({ok:true,arrayBuffer:async()=>new ArrayBuffer(4)});
+ globalThis.AudioContext=class{
+  state='running';currentTime=0;
+  decodeAudioData(){return {duration:.34};}
+  createBufferSource(){return {connect(){},start(){webStarts++;}};}
+  createGain(){return {connect(){}};}
+ };
+ blocked=true;sound.armNoticeSound();sound.playNoticeSound('pending');await tick();
+ assert.deepEqual(played,['notice-success.wav','notice-health.wav','notice-processing.wav']);
+ assert.equal(webStarts,1);
+});
