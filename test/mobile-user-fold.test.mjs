@@ -24,7 +24,7 @@ test('手机用户卡片默认折叠：摘要迁移、独立展开、刷新保�
  assert.equal(await row.locator('[data-user-fold]').evaluate(b=>b.getAttribute('aria-controls').split(' ').every(id=>document.getElementById(id))),true);
  assert.equal(await row.locator('.cc-user-actions').isVisible(),false);assert.match(await row.locator('.cc-mobile-user-summary').innerText(),/在线/);
  const lastSeen=page.locator('tr[data-key="'+offline.id+'"] .cc-mobile-user-summary .presence');
- assert.equal(await lastSeen.textContent(),'1天2小时54分钟前在线');
+ assert.equal(await lastSeen.textContent(),'1天2小时前');
  assert.equal(await lastSeen.textContent(),await page.locator('tr[data-key="'+offline.id+'"] .last-seen').textContent());
  for(const width of[320,360,393,430,768,900]){await page.setViewportSize({width,height:680});
  assert.ok(await lastSeen.evaluate(n=>n.getBoundingClientRect().left>=n.parentElement.getBoundingClientRect().left-1),'时间超出摘要 '+width);

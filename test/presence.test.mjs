@@ -13,3 +13,10 @@ test('最后在线时间按分钟展示相对时间，同时提供完整时间�
  assert.equal(lastOnline({online:null,last_online:null}).label,'从未上线');
  assert.equal(lastOnline({online:false,last_online:seen},{now:seen-120000}).label,'时间待校准');
 });
+
+test('用户卡片按实际间隔切换分、时、天、月',()=>{
+ const seen=Date.now(),day=86400000;
+ for(const [age,label] of [[0,'不足1分钟前'],[3599999,'59分钟前'],[3600000,'1小时0分前'],[72*60000,'1小时12分前'],[day,'1天0小时前'],[30*day,'30天0小时前'],[30*day+1,'1个月0天前'],[64*day+3600000,'2个月4天前']]){
+  assert.equal(lastOnline({last_online:seen},{now:seen+age,userCard:true}).label,label);
+ }
+});

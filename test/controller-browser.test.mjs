@@ -126,3 +126,21 @@ test('添加用户模板：100GB、长期有效、5IP阻断、全部可选直出
 test('流量编辑：已用/分配并排、周期预览、手动清零；未改用量不覆盖后台变化，手机不溢出',async t=>{
  const{app,page,url}=await fixture(t),m=app.controller.model,id='traffic-editor-node';m.addNode({snapshot:{nodeId:id,serverName:id,role:'relay',lines:[{id:'vmess.direct',name:'直出',host:'fixture.example.com',port:30001,state:'available'}]},reportToken:'r'.repeat(43),pull:true});const base={name:'流量验收',quota:100*1073741824,grants:[{nodeId:id,stream:'vmess.direct'}]},u=m.saveUser({...base,usedTraffic:10*1073741824+123});await page.goto(url);await page.locator('[name=username]').fill('admin');await page.locator('[name=password]').fill('fixture-only');await page.getByRole('button',{name:'登录',exact:true}).click();await page.locator('.sidebar [data-page=users]').click();await page.locator('[data-user="'+u.id+'"]').click();let d=page.locator('dialog');assert.equal(await d.locator('[name=usedTraffic]').inputValue(),'10.00');assert.equal(await d.locator('[name=quota]').inputValue(),'100');assert.equal(await d.locator('[name=trafficCycle] option').count(),5);assert.equal(await d.locator('[name=nextTrafficReset]').getAttribute('readonly'),'');await d.locator('[name=name]').fill('改名保留用量');m.saveUser({...base,usedTraffic:11*1073741824},u.id);await d.getByRole('button',{name:'保存',exact:true}).click();await d.waitFor({state:'detached'});assert.equal(m.usage(u.id).quota.used,11*1073741824);await page.locator('[data-user="'+u.id+'"]').click();d=page.locator('dialog');await d.locator('[name=usedTraffic]').fill('0');await d.locator('[name=quota]').fill('33');await d.locator('[name=trafficCycle]').selectOption('once');assert.equal(await d.locator('[name=nextTrafficReset]').inputValue(),'不自动重置');assert.equal(m.usage(u.id).quota.used,11*1073741824);await page.setViewportSize({width:390,height:844});const box=await d.locator('.cc-traffic-amounts').evaluate(el=>{const inputs=[...el.querySelectorAll('input')].map(i=>i.getBoundingClientRect());return{aligned:Math.abs(inputs[0].top-inputs[1].top)<1,fits:el.scrollWidth<=el.clientWidth+1,ordered:inputs[0].right<inputs[1].left};});assert.ok(box.aligned&&box.fits&&box.ordered);assert.ok(await d.locator('.panel-dialog-body').evaluate(el=>el.scrollWidth<=el.clientWidth+1));mkdirSync('data/next-preview',{recursive:true});await page.screenshot({path:'data/next-preview/user-traffic-cycle.png'});await d.getByRole('button',{name:'保存',exact:true}).click();await d.waitFor({state:'detached'});assert.equal(m.usage(u.id).quota.used,0);assert.equal(m.usage(u.id).quota.cycle,'once');assert.equal(m.users()[0].quota,33*1073741824);
 });
+
+test('总控面板设置展示北京时间的实际下次更换时间，保存后刷新',async t=>{
+ const {app,page,url}=await fixture(t,false,{controlNext:true});
+ await page.goto(url);await page.locator('[name=username]').fill('admin');await page.locator('[name=password]').fill('fixture-only');await page.locator('#login-form button').click();
+ await page.locator('.sidebar [data-page=settings]').click();
+ const time=page.locator('#cc-settings [data-next-rotation]');
+ await time.waitFor();
+ const expected=days=>{
+  const d=new Date(app.store.get('entrance').changed+days*86400000+8*3600000);
+  return [d.getUTCFullYear(),d.getUTCMonth()+1,d.getUTCDate()].join('/')+' '+d.toISOString().slice(11,19);
+ };
+ assert.equal(await time.textContent(),expected(app.store.get('settings').rotationDays));
+ await page.setViewportSize({width:390,height:844});
+ await page.locator('#cc-settings [name=rotationDays]').fill('7');
+ await page.locator('#cc-settings button[type=submit]').click();
+ await page.waitForFunction(value=>document.querySelector('[data-next-rotation]')?.textContent===value,expected(7),{timeout:5000});
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+});
