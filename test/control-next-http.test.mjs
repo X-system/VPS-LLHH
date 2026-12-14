@@ -1,3 +1,4 @@
+import {nodeIPAdmission} from '../apps/control-next/src/ip-admission.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import https from 'node:https';
@@ -106,4 +107,21 @@ test('后台通信使用独立端口，不开放网页；安装命令不依赖�
  worker.acceptEnrollment(await transport(enrollmentPath,worker.beginEnrollment(invite.data,'1.1.1.1')));
  await exchangeOnce(worker,transport);
  await assert.rejects(new Promise((resolve,reject)=>{const req=https.get('https://127.0.0.1:'+port+'/',{ca:tls.cert},resolve);req.on('error',reject);}),/socket hang up|ECONNRESET/);
+});
+
+test('同一来源连续 100 次准入后，独立快照与心跳仍可完成',async t=>{
+ const f=await fixture(t),headers=await f.login();
+ const invite=await f.call(f.prefix+'control-next/invites',{method:'POST',value:{name:'中转',role:'relay'},headers});
+ const worker=createWorker(f.state),transport=controlTransport(f.base,{ca:tls.cert});
+ worker.acceptEnrollment(await transport(enrollmentPath,worker.beginEnrollment(invite.data,'1.1.1.1')));
+ f.state.set('next-current-origin',f.base);
+ const admit=nodeIPAdmission({store:f.state,ca:tls.cert});
+ for(let i=0;i<100;i++){
+  const result=await admit({userId:'unassigned',stream:'hy2.direct',connection:'test'+i,ip:'203.0.113.5'});
+  assert.equal(result.allowed,false);
+ }
+ const snapshot=await admit({operation:'snapshot',snapshot:{version:1,lines:[]},leases:[]});
+ assert.equal(snapshot.allowed,true);
+ assert.notEqual(snapshot.monitoring,'unknown');
+ await exchangeOnce(worker,transport);
 });

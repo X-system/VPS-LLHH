@@ -1,3 +1,4 @@
+import{lineIds}from'../../../src/line-permissions.mjs';
 import{tcpJobs}from'./tcp-jobs.mjs';
 import{notificationProfiles}from'../../../src/alert-settings.mjs';
 import {createCoordinator} from './coordinator.mjs';
@@ -34,7 +35,7 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
   });
   const controls=model?serverControls({store,model,coordinator}):null;
   const metrics=model?serverMetrics({store,model}):null;
-  function protectionAlerts(id,input){const faults=input.next?.protectiveStops;if(!Array.isArray(faults)||faults.length>6||faults.some(f=>!['vmess.att','vmess.direct','hy2.att','hy2.direct','trojan.att','trojan.direct'].includes(f?.stream)||f.reason!=='guard'||!Number.isSafeInteger(f.at)))return;const node=model?.nodes().find(n=>n.id===id);if(!node)return;for(const line of node.lines){const fault=faults.find(f=>f.stream===line.id),key='next-line:'+id+':'+line.id;if(fault)observeIncident(store,key,{failed:true,type:'service.failed',line:line.name,body:`服务器「${node.name}」的「${line.name}」因出口保护异常已保护性停止，正在等待保护恢复。`});else if(['available','stopped'].includes(line.state))observeIncident(store,key,{failed:false,line:line.name,recoveryType:line.state==='stopped'?'monitor.closed':'monitor.recovered',recoveryBody:line.state==='stopped'?`「${line.name}」已主动停止，自动恢复已取消。`:`「${line.name}」已确认恢复运行。`});}}
+  function protectionAlerts(id,input){const faults=input.next?.protectiveStops;if(!Array.isArray(faults)||faults.length>lineIds.length||faults.some(f=>!lineIds.includes(f?.stream)||f.reason!=='guard'||!Number.isSafeInteger(f.at)))return;const node=model?.nodes().find(n=>n.id===id);if(!node)return;for(const line of node.lines){const fault=faults.find(f=>f.stream===line.id),key='next-line:'+id+':'+line.id;if(fault)observeIncident(store,key,{failed:true,type:'service.failed',line:line.name,body:`服务器「${node.name}」的「${line.name}」因出口保护异常已保护性停止，正在等待保护恢复。`});else if(['available','stopped'].includes(line.state))observeIncident(store,key,{failed:false,line:line.name,recoveryType:line.state==='stopped'?'monitor.closed':'monitor.recovered',recoveryBody:line.state==='stopped'?`「${line.name}」已主动停止，自动恢复已取消。`:`「${line.name}」已确认恢复运行。`});}}
   const paths = new Set([machinePath, enrollmentPath,'/machine/v2/update','/machine/v2/ip-admission']);
   const tcp=tcpJobs({store,coordinator});
   const jobs=configurationJobs({store,coordinator,fetch,tcp});
@@ -52,7 +53,7 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
   }
   function machine(path, envelope) {
     try {
-      if(path==='/machine/v2/ip-admission')return coordinator.ipAdmission(envelope,input=>{if(!model)throw new HttpError(501,'当前实例不支持在线IP监控');if(input.operation==='snapshot'){model.onlineIPs.accept(input.nodeId,{sampledAt:input.at,onlineIps:input.snapshot});model.onlineIPs.renew(input.nodeId,input.leases||[],input.at);for(const u of model.users())model.onlineIPs.alert(u.id);return{allowed:true};}const granted=store.db.prepare('SELECT 1 FROM cc_grants g JOIN cc_users u ON u.id=g.user_id WHERE g.node_id=? AND g.user_id=? AND g.stream=? AND g.enabled=1 AND u.deleted IS NULL AND u.enabled=1').get(input.nodeId,input.userId,input.stream);if(!granted&&!input.release)return{allowed:false,reason:'用户或线路未授权'};return model.onlineIPs.admit(input);});
+      if(path==='/machine/v2/ip-admission')return coordinator.ipAdmission(envelope,input=>{if(!model)throw new HttpError(501,'当前实例不支持在线IP监控');if(input.operation==='snapshot'){model.onlineIPs.accept(input.nodeId,{sampledAt:input.at,onlineIps:input.snapshot});model.onlineIPs.renew(input.nodeId,input.leases||[],input.at);model.onlineIPs.alertNode(input.nodeId);return{allowed:true};}const granted=store.db.prepare('SELECT 1 FROM cc_grants g JOIN cc_users u ON u.id=g.user_id WHERE g.node_id=? AND g.user_id=? AND g.stream=? AND g.enabled=1 AND u.deleted IS NULL AND u.enabled=1').get(input.nodeId,input.userId,input.stream);if(!granted&&!input.release)return{allowed:false,reason:'用户或线路未授权'};return model.onlineIPs.admit(input);});
       if(path==='/machine/v2/update'){
         let bundle;
         // Authenticate before accessing the installation cache, including when it is missing.

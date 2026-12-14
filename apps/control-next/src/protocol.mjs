@@ -8,13 +8,22 @@ export function identity() {
   const pair = generateKeyPairSync('ed25519');
   return {publicKey: pair.publicKey.export({type: 'spki', format: 'pem'}), privateKey: pair.privateKey.export({type: 'pkcs8', format: 'pem'})};
 }
-export function checkedPublicKey(value) {
+// Cache parsed public keys only, keyed by the exact PEM. Every message still
+// requires a fresh signature check, including after a node rotates its key.
+const verificationKeys=new Map();
+function verificationKey(value) {
+  if(verificationKeys.has(value))return verificationKeys.get(value);
   try {
     if (typeof value !== 'string' || value.length > 256 || value.includes('PRIVATE')) throw Error();
     const key = createPublicKey(value);
     if (key.asymmetricKeyType !== 'ed25519') throw Error();
-    return key.export({type: 'spki', format: 'pem'});
+    if(verificationKeys.size>=256)verificationKeys.delete(verificationKeys.keys().next().value);
+    verificationKeys.set(value,key);
+    return key;
   } catch { throw new HttpError(400, '服务器公钥格式不正确'); }
+}
+export function checkedPublicKey(value) {
+  return verificationKey(value).export({type:'spki',format:'pem'});
 }
 function encoded(purpose, value) {
   const raw = JSON.stringify([purpose, value]);
@@ -26,7 +35,7 @@ export function signed(purpose, value, privateKey) {
 }
 export function verified(purpose, envelope, publicKey) {
   try {
-    if (!envelope || typeof envelope.signature !== 'string' || !/^[A-Za-z0-9_-]{86}$/.test(envelope.signature) || !verify(null, encoded(purpose, envelope.value), checkedPublicKey(publicKey), Buffer.from(envelope.signature, 'base64url'))) throw Error();
+    if (!envelope || typeof envelope.signature !== 'string' || !/^[A-Za-z0-9_-]{86}$/.test(envelope.signature) || !verify(null, encoded(purpose, envelope.value), verificationKey(publicKey), Buffer.from(envelope.signature, 'base64url'))) throw Error();
     return envelope.value;
   } catch { throw new HttpError(401, '通信身份验证失败'); }
 }

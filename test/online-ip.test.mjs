@@ -1,7 +1,9 @@
+import {lineIds} from '../src/line-permissions.mjs';
+import {checkedIPSnapshots} from '../src/online-ip.mjs';
 import test from'node:test';import assert from'node:assert/strict';import{mkdtempSync,rmSync}from'node:fs';import{join}from'node:path';import{tmpdir}from'node:os';import{randomUUID}from'node:crypto';
 import{normalizeIP,publicSourceIP,checkedIPPolicy}from'../src/online-ip.mjs';import{openStore}from'../src/store.mjs';import{createControllerModel}from'../apps/controller/src/model.mjs';
 import{configureBark,dispatchEvents}from'../src/bark.mjs';
-async function fixture(t){let now=Date.now(),sequence=0;const directory=mkdtempSync(join(tmpdir(),'online-ip-')),store=await openStore({directory,password:'fixture',clock:()=>now}),model=createControllerModel(store),nodeId=randomUUID(),reportToken='r'.repeat(43),snapshot={nodeId,serverName:'中转',role:'relay',lines:['hy2.direct','hy2.att','vmess.direct'].map((id,i)=>({id,name:id,host:'relay.example.com',port:40001+i,state:'available'}))};model.addNode({snapshot,target:{mode:'pull'},reportToken,pull:true});store.set('next-info-'+nodeId,{onlineIp:{gateway:true}});const user=model.saveUser({name:'A',grants:snapshot.lines.map(l=>({nodeId,stream:l.id})),onlineIpPolicy:{threshold:5,action:'notify'}}),other=model.saveUser({name:'B',grants:user.grants});const report=(rows=[],complete=true,at=now)=>model.report(nodeId,reportToken,{sequence:++sequence,sampledAt:at,appliedRevision:model.command(nodeId).revision,snapshot,counters:[],presence:[user,other].map(u=>({userId:u.id,online:rows.some(r=>r.userId===u.id&&r.ips.length),up:0,down:0})),onlineIps:{version:1,lines:snapshot.lines.map(l=>({stream:l.id,complete,users:rows.map(r=>({...r,ips:r.ips.map(ip=>({ip,seen:at}))}))}))}});t.after(()=>{store.close();rmSync(directory,{recursive:true,force:true});});return{store,model,nodeId,user,other,report,advance:ms=>now+=ms};}
+async function fixture(t,streams=['hy2.direct','hy2.att','vmess.direct']){let now=Date.now(),sequence=0;const directory=mkdtempSync(join(tmpdir(),'online-ip-')),store=await openStore({directory,password:'fixture',clock:()=>now}),model=createControllerModel(store),nodeId=randomUUID(),reportToken='r'.repeat(43),snapshot={nodeId,serverName:'中转',role:'relay',lines:streams.map((id,i)=>({id,name:id,host:'relay.example.com',port:40001+i,state:'available'}))};model.addNode({snapshot,target:{mode:'pull'},reportToken,pull:true});store.set('next-info-'+nodeId,{onlineIp:{gateway:true}});const user=model.saveUser({name:'A',grants:snapshot.lines.map(l=>({nodeId,stream:l.id})),onlineIpPolicy:{threshold:5,action:'notify'}}),other=model.saveUser({name:'B',grants:user.grants});const report=(rows=[],complete=true,at=now)=>model.report(nodeId,reportToken,{sequence:++sequence,sampledAt:at,appliedRevision:model.command(nodeId).revision,snapshot,counters:[],presence:[user,other].map(u=>({userId:u.id,online:rows.some(r=>r.userId===u.id&&r.ips.length),up:0,down:0})),onlineIps:{version:1,lines:snapshot.lines.map(l=>({stream:l.id,complete,users:rows.map(r=>({...r,ips:r.ips.map(ip=>({ip,seen:at}))}))}))}});t.after(()=>{store.close();rmSync(directory,{recursive:true,force:true});});return{store,model,nodeId,user,other,report,snapshot,reportToken,advance:ms=>now+=ms};}
 test('公网IP规范化、IPv4映射合并，IPv6独立地址不冒充设备数',()=>{assert.equal(normalizeIP('[::ffff:203.0.113.1]:3456'),'203.0.113.1');assert.equal(normalizeIP('203.0.113.1:1234'),'203.0.113.1');assert.equal(normalizeIP('2001:db8:0:0::1'),'2001:db8::1');for(const ip of['127.0.0.1','10.76.0.1','192.168.1.1','fe80::1','::1'])assert.equal(publicSourceIP(ip),null);assert.throws(()=>checkedIPPolicy({threshold:11,action:'notify'}));});
 test('同账号跨线路来源去重、账号独立计数；断开立即归零，不保留旧IP',async t=>{const f=await fixture(t);f.report([{userId:f.user.id,ips:['203.0.113.1']},{userId:f.other.id,ips:['203.0.113.1']}]);assert.equal(f.model.onlineIPs.view(f.user.id).count,1);assert.equal(f.model.onlineIPs.view(f.other.id).count,1);f.report([{userId:f.user.id,ips:['203.0.113.1','203.0.113.2']},{userId:f.other.id,ips:['203.0.113.1']}]);assert.equal(f.model.onlineIPs.view(f.user.id).count,2);assert.equal(f.model.onlineIPs.view(f.other.id).count,1);f.report([]);assert.equal(f.model.onlineIPs.view(f.user.id).count,0);assert.equal(f.model.onlineIPs.view(f.user.id).online,false);});
 test('陈旧、部分及缺失快照显示待确认，旧采样不覆盖新快照',async t=>{const f=await fixture(t);assert.equal(f.model.onlineIPs.view(f.user.id).count,null);f.report([{userId:f.user.id,ips:['203.0.113.1']}]);f.advance(16000);assert.equal(f.model.onlineIPs.view(f.user.id).count,null);f.report([],false);assert.equal(f.model.onlineIPs.view(f.user.id).state,'unknown');f.report([{userId:f.user.id,ips:['203.0.113.2']}]);f.report([],true,Date.now()-20000);assert.equal(f.model.onlineIPs.view(f.user.id).count,1);});
@@ -14,3 +16,31 @@ test('未支持阻断的节点不能通过用户编辑或代理编辑绕过校�
 test('单个用户的IP来源缺失不拖累其他用户，核心已确认在线时不改成待确认或离线',async t=>{const f=await fixture(t);f.report([]);f.model.onlineIPs.accept(f.nodeId,{sampledAt:f.store.clock(),onlineIps:{version:1,lines:['hy2.att','hy2.direct','vmess.direct'].map(stream=>({stream,complete:false,onlineComplete:true,users:[{userId:f.user.id,complete:false,online:true,ips:[]},{userId:f.other.id,complete:true,online:false,ips:[]}]}))}});assert.equal(f.model.onlineIPs.view(f.user.id).state,'unknown');assert.equal(f.model.users().find(u=>u.id===f.user.id).online,true);assert.equal(f.model.onlineIPs.view(f.other.id).count,0);assert.equal(f.model.users().find(u=>u.id===f.other.id).online,false);});
 test('正常后台任务延迟普通上报时，已验签的新IP快照更新心跳，不把所有用户改为待确认',async t=>{const f=await fixture(t);f.report([{userId:f.user.id,ips:['203.0.113.1']}]);const row=f.store.db.prepare('SELECT snapshot FROM cc_ip_samples WHERE node_id=?').get(f.nodeId),sample=JSON.parse(f.store.unseal(row.snapshot));f.advance(30000);sample.at=f.store.clock();f.model.onlineIPs.accept(f.nodeId,{sampledAt:f.store.clock(),onlineIps:sample});assert.equal(f.model.onlineIPs.view(f.user.id).count,1);assert.equal(f.model.users().find(u=>u.id===f.user.id).online,true);});
 test('达到阈值的Bark立即发送，不被初始化宽限延迟；总开关关闭不发送',async t=>{const f=await fixture(t),sent=[];configureBark(f.store,{pushUrl:'https://api.day.app/testIPOnly',events:['user.online-ip']});f.store.set('notification-ready-at',f.store.clock()+300000);f.report([{userId:f.user.id,ips:Array.from({length:5},(_,i)=>'203.0.113.'+(i+1))}]);await dispatchEvents(f.store,{fetchImpl:async(_url,o)=>{sent.push(JSON.parse(o.body));return{ok:true,json:async()=>({code:200})};}});assert.equal(sent.length,1);assert.equal(sent[0].title,'LLHH');assert.match(sent[0].body,/提醒阈值：5，当前数量：5/);assert.match(sent[0].body,/未限制用户连接/);configureBark(f.store,{pushUrl:'https://api.day.app/testIPOnly',events:[]});f.report([{userId:f.user.id,ips:Array.from({length:6},(_,i)=>'203.0.113.'+(i+1))}]);await dispatchEvents(f.store,{fetchImpl:async()=>{throw Error('关闭后不应发送');}});assert.equal(sent.length,1);});
+
+test('线路清单中的全部线路及缺任一条的组合都能上报，非法线路、重复线路和未授权用户仍被拒绝',()=>{
+ const line=stream=>({stream,complete:true,users:[]});
+ const check=lines=>checkedIPSnapshots({version:1,lines},{at:Date.now(),allowed:()=>false});
+ for(const streams of [lineIds,...lineIds.map(id=>lineIds.filter(s=>s!==id))]){
+  assert.deepEqual(check(streams.map(line)).lines,streams.map(line));
+ }
+ assert.throws(()=>check([line('unknown.direct')]),/线路快照/);
+ assert.throws(()=>check([line(lineIds[0]),line(lineIds[0])]),/线路快照/);
+ assert.throws(()=>check([...lineIds.map(line),line(lineIds[0])]),/快照格式/);
+ assert.throws(()=>check([{...line(lineIds[0]),users:[{userId:'other',ips:[]}]}]),/用户快照/);
+});
+
+for(const streams of [lineIds.slice(0,-1),lineIds]){
+ test(streams.length+'条线路联合上报，拒绝坏快照后重试，流量只记一次、同IP只算一个',async t=>{
+  const {model,nodeId,snapshot,reportToken,user,store}=await fixture(t,streams);
+  const sampledAt=store.clock(),userId=user.id;
+  const lines=streams.map(stream=>({stream,complete:true,users:[{userId,ips:[{ip:'203.0.113.1',seen:sampledAt}]}]}));
+  const counters=streams.map(stream=>({stream,userId,epoch:'test',up:1000,down:2000}));
+  const send=rows=>model.report(nodeId,reportToken,{sequence:1,sampledAt,appliedRevision:0,snapshot,counters,presence:[],onlineIps:{version:1,lines:rows}});
+  assert.throws(()=>send([...lines.slice(1),lines.at(-1)]),/线路快照/);
+  assert.equal(model.usage(userId).quota.used,0);
+  assert.equal(send(lines).ack,1);
+  assert.equal(send(lines).ack,1);
+  assert.equal(model.usage(userId).quota.used,streams.length*3000);
+  assert.equal(model.onlineIPs.view(userId).count,1);
+ });
+}

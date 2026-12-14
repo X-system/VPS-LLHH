@@ -128,7 +128,16 @@ export async function createApp(options = {}) {
   const pairingChannel=createPairingChannel({origin:options.origin,tls,material:pairingMux?options.pairingCertificateProvider||(()=>systemRequest('pairing-certificate')):undefined,ipMaterial:managementMux?()=>systemRequest('pairing-ip-certificate'):undefined,enable:material=>{server.addPairingCertificate(material);communicationServer?.addPairingCertificate(material);},inspect:()=>systemRequest('inspect'),resolveDomain:options.pairingResolveDomain,allowLocal:!!options.allowLocalPairing,clock:options.pairingClock});
   const communication=createAttCommunication({store,endpoint:()=>pairingChannel.endpoint(),request:options.attIdentityRequest,allowLocal:!!options.allowLocalPairing});
   const pairing=createPairing({store,channel:pairingChannel,request:systemRequest,origin:options.origin,tls,transport:options.pairingTransport,fetchImpl:options.fetchImpl,allowLocal:!!options.allowLocalPairing,applyServices:options=>onboarding.apply({},options)});
-  const pairingLimiter=new RateLimiter({max:60,window:60000,capacity:1024,clock:store.clock});
+  const machineLimit=max=>new RateLimiter({max,window:60000,capacity:1024,clock:store.clock});
+  const pairingLimiter=machineLimit(60),legacyReports=machineLimit(60);
+  // Keys are socket addresses, never caller-provided identities. Keep separate
+  // budgets for heartbeats and IP monitoring even behind a shared NAT.
+  const machineLimits=new Map([
+    ['/machine/v2/exchange',machineLimit(180)],
+    ['/machine/v2/update',machineLimit(60)],
+    ['/machine/v2/ip-admission',machineLimit(1440)]
+  ]);
+  const snapshots=machineLimit(120),admissions=machineLimit(1200);
   if (options.httpFallback&&(!options.origin||new URL(options.origin).protocol!=='http:'||isIP(new URL(options.origin).hostname)!==4)) {store.close();throw new Error('临时HTTP入口仅支持明确的IPv4地址');}
   if (options.production && !tls&&!options.httpFallback) { store.close(); throw new Error('生产环境必须配置 HTTPS'); }
   const json = (res, status, payload, extra = {}) => {
@@ -193,15 +202,18 @@ export async function createApp(options = {}) {
     try {
       if(controlNext?.download(req,res,pathname))return;
       if(controlNext?.paths.has(pathname)){
-        if(req.method!=='POST'||!req.socket.encrypted||!pairingLimiter.allow(req.socket.remoteAddress))return res.destroy();
-        return json(res,200,controlNext.machine(pathname,await machineBody(1024*1024)));
+        const address=req.socket.remoteAddress;
+        if(req.method!=='POST'||!req.socket.encrypted||!(machineLimits.get(pathname)??pairingLimiter).allow(address))return res.destroy();
+        const envelope=await machineBody(1024*1024);
+        if(pathname==='/machine/v2/ip-admission'&&!(envelope.value?.operation==='snapshot'?snapshots:admissions).allow(address))return res.destroy();
+        return json(res,200,controlNext.machine(pathname,envelope));
       }
       const diagnosticSuffix=pathname.startsWith(prefix)?pathname.slice(prefix.length):null;
       diagnosticResource=assets.has(diagnosticSuffix)?diagnosticSuffix||'index.html':controllerAssets.has(diagnosticSuffix)||['panel.css','appearance.css'].includes(diagnosticSuffix)?diagnosticSuffix:diagnosticSuffix?.startsWith('api/')?'api/'+(['meta','session','bootstrap','onboarding','diagnostics','diagnostic-log','client-diagnostics','services','certificate','panel-network','updates','controller','users','settings','health','logs','bark','network','relay','notification-settings','notification-test'].includes(diagnosticSuffix.split('/')[1])?diagnosticSuffix.split('/')[1]:'other'):null;
       const auxiliaryTls=pairingMux&&req.socket.encrypted&&(!tls||!requestOrigin(req));
       if(pairingMux&&!requestOrigin(req)&&((tls&&!req.socket.encrypted)||auxiliaryTls)&&pathname!==pairingPath&&pathname!==attIdentityPath&&pathname!==controllerPath)return res.destroy();
       if(pathname===controllerPath||pathname===controllerReportPath){
-        if(req.method!=='POST'||!req.socket.encrypted||options.origin&&!requestOrigin(req)&&!(controllerNode&&pathname===controllerPath&&pairingChannel.accepts(req))||!pairingLimiter.allow(req.socket.remoteAddress))return res.destroy();
+        if(req.method!=='POST'||!req.socket.encrypted||options.origin&&!requestOrigin(req)&&!(controllerNode&&pathname===controllerPath&&pairingChannel.accepts(req))||!legacyReports.allow(req.socket.remoteAddress))return res.destroy();
         const match=/^Bearer ([A-Za-z0-9_-]{32,128})$/.exec(req.headers.authorization||'');if(!match)return res.destroy();
         const input=await machineBody(1024*1024);
         if(controller&&pathname===controllerReportPath){controller.model.authorizeReport(input.nodeId,match[1]);const phase=(await updateView())?.job?.step;if(['installing','checking'].includes(phase))return json(res,503,{error:'总控正在完成升级自检，请保留报告稍后重试'});return json(res,200,input.action==='port-change'?controller.model.portChange(input.nodeId,match[1],input):controller.model.report(input.nodeId,match[1],input));}

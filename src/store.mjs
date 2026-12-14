@@ -44,7 +44,8 @@ export async function openStore({ directory, password, clock = Date.now }) {
     PRAGMA user_version=2;`);
   if (!db.prepare('PRAGMA table_info(events)').all().some(column=>column.name==='next_at')) db.exec('ALTER TABLE events ADD COLUMN next_at INTEGER NOT NULL DEFAULT 0');
   db.exec(diagnosticSchema);
-  const get = name => { const row = db.prepare('SELECT value FROM config WHERE key=?').get(name); return row ? JSON.parse(row.value) : undefined; };
+  const getConfig=db.prepare('SELECT value FROM config WHERE key=?');
+  const get = name => { const row = getConfig.get(name); return row ? JSON.parse(row.value) : undefined; };
   const set = (name, value) => db.prepare('INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(name, JSON.stringify(value));
   if(get('line-metering-started')===undefined)set('line-metering-started',clock());
   if(get('user-metering-started')===undefined)set('user-metering-started',clock());

@@ -1,18 +1,20 @@
-import {randomUUID} from 'node:crypto';
+import {statementCache} from '../../../src/statements.mjs';
+import {randomUUID,createPrivateKey} from 'node:crypto';
 import {isIP} from 'node:net';
 import {token, digest} from '../../../src/security.mjs';
 import {HttpError, text} from '../../../src/validation.mjs';
 import {identity, checkedPublicKey, checkedOperation, identifier, signed, verified} from './protocol.mjs';
 
 export function createCoordinator(store, {onEnroll = () => {}, onReport = () => null,onResult=()=>{}} = {}) {
-  const {db, clock} = store;
+  const {db, clock} = store, prepared=statementCache(db);
   if (!store.get('control-identity')) store.set('control-identity', {id: store.get('identity') || randomUUID(), ...identitySealed()});
   function identitySealed() { const pair = identity(); return {publicKey: pair.publicKey, secret: store.seal(pair.privateKey)}; }
   const controller = store.get('control-identity');
   db.exec(`CREATE TABLE IF NOT EXISTS next_invites(id TEXT PRIMARY KEY,name TEXT NOT NULL,role TEXT NOT NULL,secret_hash TEXT NOT NULL,expires INTEGER NOT NULL,node_id TEXT);
     CREATE TABLE IF NOT EXISTS next_nodes(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,role TEXT NOT NULL,public_key TEXT NOT NULL,ipv4 TEXT NOT NULL,contact INTEGER NOT NULL,sequence INTEGER NOT NULL DEFAULT 0,request_hash TEXT,response TEXT,revoked INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS next_tasks(id TEXT PRIMARY KEY,node_id TEXT NOT NULL,operation TEXT NOT NULL,args TEXT NOT NULL,status TEXT NOT NULL,created INTEGER NOT NULL,expires INTEGER NOT NULL,result TEXT);`);
-  const signingKey = () => store.unseal(controller.secret);
+  let signer;
+  const signingKey = () => signer??=createPrivateKey(store.unseal(controller.secret));
   function createInvite({name, role}, ttl = 15 * 60000) {
     name = text(name, '服务器名称', {max: 48});
     if (!['relay', 'exit'].includes(role) || !Number.isSafeInteger(ttl) || ttl < 60000 || ttl > 3600000) throw new HttpError(400, '接入设置不正确');
@@ -43,7 +45,7 @@ export function createCoordinator(store, {onEnroll = () => {}, onReport = () => 
     });
   }
   function node(id) {
-    const row = db.prepare('SELECT * FROM next_nodes WHERE id=? AND revoked=0').get(id);
+    const row = prepared('SELECT * FROM next_nodes WHERE id=? AND revoked=0').get(id);
     if (!row) throw new HttpError(401, '服务器未接入或已移除');
     return row;
   }
@@ -102,6 +104,7 @@ export function createCoordinator(store, {onEnroll = () => {}, onReport = () => 
   function rename(id,name){node(id);name=text(name,'服务器名称',{max:48});if(db.prepare('SELECT id FROM next_nodes WHERE name=? AND id<>?').get(name,id))throw new HttpError(409,'已有同名服务器，请更换名称');db.prepare('UPDATE next_nodes SET name=? WHERE id=?').run(name,id);return{name};}
   function revoke(id) { node(id); db.prepare("UPDATE next_nodes SET revoked=1,name=? WHERE id=?").run('disconnected-'+id,id);db.prepare("UPDATE next_tasks SET status='expired' WHERE node_id=? AND status='queued'").run(id); }
   function packageResponse(envelope,metadata){const input=envelope?.value;if(!input||!identifier(input.nodeId)||!Number.isSafeInteger(input.at)||Math.abs(clock()-input.at)>60000||typeof input.nonce!=='string'||!/^[a-f0-9-]{36}$/.test(input.nonce))throw new HttpError(401,'更新请求已失效');verified('node-package-request',envelope,node(input.nodeId).public_key);return signed('node-package',{...(typeof metadata==='function'?metadata():metadata),nodeId:input.nodeId,nonce:input.nonce},signingKey());}
-  function ipAdmission(envelope,decide){const input=envelope?.value;if(!input||!identifier(input.nodeId)||!Number.isSafeInteger(input.at)||Math.abs(clock()-input.at)>60000||typeof input.nonce!=='string'||!/^[a-f0-9-]{36}$/.test(input.nonce))throw new HttpError(401,'在线IP请求已失效');verified('ip-admission-request',envelope,node(input.nodeId).public_key);db.exec('CREATE TABLE IF NOT EXISTS next_ip_requests(node_id TEXT,nonce TEXT,at INTEGER NOT NULL,result TEXT NOT NULL,PRIMARY KEY(node_id,nonce))');return store.transaction(()=>{db.prepare('DELETE FROM next_ip_requests WHERE at<?').run(clock()-120000);const previous=db.prepare('SELECT result FROM next_ip_requests WHERE node_id=? AND nonce=?').get(input.nodeId,input.nonce);if(previous)return JSON.parse(store.unseal(previous.result));const decision=decide(input);db.prepare('UPDATE next_nodes SET contact=? WHERE id=? AND revoked=0').run(clock(),input.nodeId);const response=signed('ip-admission',{...decision,nodeId:input.nodeId,nonce:input.nonce},signingKey());db.prepare('INSERT INTO next_ip_requests VALUES(?,?,?,?)').run(input.nodeId,input.nonce,clock(),store.seal(JSON.stringify(response)));return response;});}
+  db.exec('CREATE TABLE IF NOT EXISTS next_ip_requests(node_id TEXT,nonce TEXT,at INTEGER NOT NULL,result TEXT NOT NULL,PRIMARY KEY(node_id,nonce));CREATE INDEX IF NOT EXISTS next_ip_requests_at ON next_ip_requests(at)');
+  function ipAdmission(envelope,decide){const input=envelope?.value;if(!input||!identifier(input.nodeId)||!Number.isSafeInteger(input.at)||Math.abs(clock()-input.at)>60000||typeof input.nonce!=='string'||!/^[a-f0-9-]{36}$/.test(input.nonce))throw new HttpError(401,'在线IP请求已失效');verified('ip-admission-request',envelope,node(input.nodeId).public_key);return store.transaction(()=>{prepared('DELETE FROM next_ip_requests WHERE at<?').run(clock()-120000);const previous=prepared('SELECT result FROM next_ip_requests WHERE node_id=? AND nonce=?').get(input.nodeId,input.nonce);if(previous)return JSON.parse(store.unseal(previous.result));const decision=decide(input);prepared('UPDATE next_nodes SET contact=? WHERE id=? AND revoked=0').run(clock(),input.nodeId);const response=signed('ip-admission',{...decision,nodeId:input.nodeId,nonce:input.nonce},signingKey());prepared('INSERT INTO next_ip_requests VALUES(?,?,?,?)').run(input.nodeId,input.nonce,clock(),store.seal(JSON.stringify(response)));return response;});}
   return {ipAdmission,packageResponse,createInvite, enroll, queue, exchange, taskView, nodes, rename,revoke, publicIdentity: {id: controller.id, publicKey: controller.publicKey}};
 }
