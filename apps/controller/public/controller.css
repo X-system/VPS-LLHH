@@ -95,7 +95,8 @@
  .cc-users-full[data-mobile-table] .cc-user-avatar{width:30px;height:30px;border-radius:9px;font-size:13px}
  .cc-users-full[data-mobile-table] .cc-user-lines{white-space:nowrap;font-size:10px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
  .cc-users-full[data-mobile-table] .cc-mobile-user-summary{display:grid;grid-template-columns:minmax(0,1fr);align-items:center;gap:3px;min-width:0;opacity:1;visibility:visible}
- .cc-users-full[data-mobile-table] .cc-mobile-user-summary .presence{grid-row:1;justify-self:end;font-size:11px;white-space:nowrap}
+ .cc-users-full[data-mobile-table] .cc-mobile-user-summary .presence{grid-row:1;justify-self:end;max-width:100%;font-size:11px;line-height:1.25;white-space:normal;text-align:right;text-wrap:balance}
+ .cc-users-full[data-mobile-table] .cc-mobile-user-summary .presence i{flex:none}
  .cc-users-full[data-mobile-table] .cc-mobile-usage{grid-row:2;min-width:0}
  .cc-users-full[data-mobile-table] .cc-mobile-usage .usage-cell{width:100%;min-width:0;max-width:none}
  .cc-users-full[data-mobile-table] .cc-mobile-usage .usage-numbers{display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;gap:2px;font-size:10px;line-height:1.35;white-space:nowrap}
