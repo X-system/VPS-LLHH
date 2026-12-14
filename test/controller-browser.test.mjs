@@ -144,3 +144,34 @@ test('总控面板设置展示北京时间的实际下次更换时间，保存�
  await page.waitForFunction(value=>document.querySelector('[data-next-rotation]')?.textContent===value,expected(7),{timeout:5000});
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
 });
+
+test('总控切换页面时侧栏和手机标题图标持续显示，不重新下载',async t=>{
+ const {page,url}=await fixture(t,false,{controlNext:true});
+ let requests=0;
+ page.on('request',req=>{if(req.resourceType()==='image'&&req.url()===url+'app-icon.png')requests++;});
+ await page.goto(url);
+ await page.locator('[name=username]').fill('admin');
+ await page.locator('[name=password]').fill('fixture-only');
+ await page.locator('#login-form button').click();
+ await page.locator('#cc-page:not([data-page-loading]) .cc-card').first().waitFor({timeout:8000});
+ const logos=await page.evaluateHandle(async()=>{
+  const images=[document.querySelector('.sidebar-logo'),document.querySelector('.mobile-site-logo')];
+  await Promise.all(images.map(img=>img.decode()));
+  return images;
+ });
+ const initial=requests;
+ await page.route('**/api/controller/overview',async route=>{await new Promise(r=>setTimeout(r,350));await route.continue();});
+ for(const [target,title,width] of [['users','用户管理',1440],['lines','线路管理',1440],['bark','Bark推送',390],['overview','运行总览',390]]){
+  await page.setViewportSize({width,height:844});
+  const mobile=width<600;
+  await page.locator((mobile?'.mobile-bottom-nav':'.sidebar')+' [data-page="'+target+'"]').click();
+  await page.locator('#cc-page[data-page-loading]').waitFor({timeout:4000});
+  assert.ok(await logos.evaluate(images=>images.every(img=>img.isConnected&&img.complete&&img.naturalWidth>0)),'切页时应保留已加载的图标 '+target);
+  assert.ok(await page.locator(mobile?'.mobile-site-logo':'.sidebar-logo').isVisible());
+  assert.equal(await page.locator('#breadcrumb-page').textContent(),title);
+  assert.equal(await page.locator('.section-intro h2').textContent(),title);
+  for(const nav of ['.sidebar','.mobile-bottom-nav'])assert.equal(await page.locator(nav+' .active[data-page]').getAttribute('data-page'),target);
+  await page.locator('#cc-page[data-page-loading]').waitFor({state:'detached',timeout:6000});
+  assert.equal(requests,initial);
+ }
+});
