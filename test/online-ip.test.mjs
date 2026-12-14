@@ -18,7 +18,26 @@ test('达到5个持续15秒才提醒，同轮去重，低于阈值60秒重置',a
  step(1,0);for(let i=0;i<4;i++)step(15,0);
  step(1,5);step(15,5);assert.equal(count(),3);
 });
-test('阻断模式保留前5个来源，第6个拒绝；同一IP不额外占名额，其他账号不受影响',async t=>{const f=await fixture(t);f.model.onlineIPs.save(f.user.id,{threshold:5,action:'block'});f.report([]);for(let i=1;i<=5;i++)assert.equal(f.model.onlineIPs.admit({userId:f.user.id,ip:'203.0.113.'+i,nodeId:f.nodeId,connection:'connection-'+i}).allowed,true);assert.equal(f.model.onlineIPs.admit({userId:f.user.id,ip:'203.0.113.6',nodeId:f.nodeId,connection:'connection-6'}).allowed,false);assert.equal(f.model.onlineIPs.admit({userId:f.user.id,ip:'203.0.113.1',nodeId:f.nodeId,connection:'same-ip'}).allowed,true);assert.equal(f.model.onlineIPs.admit({userId:f.other.id,ip:'203.0.113.6',nodeId:f.nodeId,connection:'other'}).allowed,true);f.model.onlineIPs.admit({userId:f.user.id,ip:'203.0.113.2',nodeId:f.nodeId,connection:'connection-2',release:true});assert.equal(f.model.onlineIPs.admit({userId:f.user.id,ip:'203.0.113.6',nodeId:f.nodeId,connection:'connection-6'}).allowed,true);});
+test('批量测试不占位，满15秒后保留前5个，跨线路同IP不重复，其他账号独立',async t=>{
+ const f=await fixture(t),m=f.model.onlineIPs,userId=f.user.id,nodeId=f.nodeId;
+ m.save(userId,{threshold:5,action:'block'});f.report([]);
+ const rows=Array.from({length:6},(_,i)=>({userId,nodeId,ip:'203.0.113.'+(i+1),connection:'test'+i}));
+ rows.push({...rows[0],connection:'same-IP'});
+ for(const r of rows)assert.equal(m.admit(r).allowed,true);
+ const check=ms=>{
+  f.advance(ms);
+  m.accept(nodeId,{onlineIps:{version:1,at:f.store.clock(),lines:f.snapshot.lines.map(l=>({stream:l.id,complete:true,users:[{userId,ips:rows.map(r=>({ip:r.ip,seen:f.store.clock()}))}]}))}});
+  m.renew(nodeId,rows,f.store.clock());
+  m.alertNode(nodeId);
+  return m.denied(nodeId,rows);
+ };
+ assert.deepEqual(check(14999),[]);assert.equal(m.details(userId).counted,0);
+ assert.deepEqual(check(1),['test5']);assert.equal(m.details(userId).counted,6);
+ assert.equal(m.admit({...rows[5],connection:'retry'}).allowed,false);
+ assert.equal(m.admit({...rows[5],userId:f.other.id}).allowed,true);
+ m.admit({...rows[1],release:true});
+ assert.deepEqual(m.denied(nodeId,rows),[]);
+});
 test('陈旧IP采样不能由新报告刷新时间；监控中断不误重置报警轮次',async t=>{const f=await fixture(t),ips=Array.from({length:5},(_,i)=>'203.0.113.'+(i+1));f.report([{userId:f.user.id,ips}]);f.advance(15000);f.report([{userId:f.user.id,ips}]);f.report([]);f.advance(20000);f.model.onlineIPs.alert(f.user.id);f.advance(50000);f.report([{userId:f.user.id,ips}]);f.advance(15000);f.report([{userId:f.user.id,ips}]);assert.equal(f.store.db.prepare("SELECT COUNT(*) n FROM events WHERE type='user.online-ip'").get().n,1);const raw=f.store.db.prepare('SELECT snapshot FROM cc_ip_samples WHERE node_id=?').get(f.nodeId);const previous=JSON.parse(f.store.unseal(raw.snapshot));f.advance(20000);f.model.onlineIPs.accept(f.nodeId,{sampledAt:f.store.clock(),onlineIps:previous});assert.equal(f.model.onlineIPs.view(f.user.id).state,'unknown');});
 
 test('乱序续租不会复活已释放连接或删除后来连接；监控未知不会阻断正常业务',async t=>{const f=await fixture(t),v={userId:f.user.id,ip:'203.0.113.1',nodeId:f.nodeId,stream:'hy2.direct',connection:'old'};f.model.onlineIPs.save(f.user.id,{threshold:1,action:'block'});f.report([]);f.model.onlineIPs.admit(v);const at=f.store.clock();f.model.onlineIPs.admit({...v,release:true});f.model.onlineIPs.renew(f.nodeId,[v],at);assert.equal(f.store.db.prepare('SELECT COUNT(*) n FROM cc_ip_leases').get().n,0);f.advance(1000);f.model.onlineIPs.admit({...v,connection:'new'});f.model.onlineIPs.renew(f.nodeId,[],at);assert.equal(f.store.db.prepare('SELECT COUNT(*) n FROM cc_ip_leases').get().n,1);f.advance(16000);assert.equal(f.model.onlineIPs.admit({...v,ip:'203.0.113.2',connection:'unknown'}).allowed,true);});
@@ -55,7 +74,7 @@ for(const streams of [lineIds.slice(0,-1),lineIds]){
  });
 }
 
-test('短连接不突破5个IP同时在线上限；批量短连接消失后独立展示',async t=>{
+test('五个短连接不占名额；批量短连接消失后独立展示',async t=>{
  const f=await fixture(t),m=f.model,id=f.user.id;
  m.onlineIPs.save(id,{threshold:5,action:'block'});
  const sample=ips=>{f.report([{userId:id,ips}]);m.onlineIPs.observe(m.users());return m.onlineIPs.details(id);};
@@ -63,7 +82,7 @@ test('短连接不突破5个IP同时在线上限；批量短连接消失后独�
  const first=sample(ips);
  assert.equal(first.count,5);
  assert.equal(first.observation.stable,0);
- assert.equal(m.onlineIPs.admit({userId:id,nodeId:f.nodeId,connection:'extra',ip:'203.0.113.6'}).allowed,false);
+ assert.equal(m.onlineIPs.admit({userId:id,nodeId:f.nodeId,connection:'extra',ip:'203.0.113.6'}).allowed,true);
  f.advance(3000);
  assert.equal(sample([]).observation.short,5);
 });
@@ -131,10 +150,10 @@ test('切网时确认最后一个连接已释放即可用新IP，旧快照不能
  assert.ok(request('a'));assert.ok(request('b'));
  m.accept(nodeId,{onlineIps:{version:1,at:f.store.clock(),lines:f.snapshot.lines.map(l=>({stream:l.id,complete:true,users:[{userId,ips:[{ip,seen:f.store.clock()}]}]}))}});
  f.advance(500);
- request('a',ip,true);assert.equal(request('new',next),false);
- request('b',next,true);assert.equal(request('new',next),false);
+ request('a',ip,true);assert.equal(m.view(userId).count,1);
+ request('b',next,true);assert.equal(m.view(userId).count,1);
  request('b',ip,true);assert.equal(m.view(userId).count,0);
- assert.ok(request('new',next));assert.equal(request('extra',ip),false);
+ assert.ok(request('new',next));assert.equal(request('extra',ip),true);
  f.advance(500);f.report([{userId,ips:[ip]}]);assert.equal(m.view(userId).count,1);
 });
 test('短时测速不告警，反复出现三次后计入提醒',async t=>{
@@ -145,4 +164,18 @@ test('短时测速不告警，反复出现三次后计入提醒',async t=>{
   f.report([{userId,ips:['203.0.113.1']}]);assert.equal(count(),i===3?1:0);
   f.advance(1000);f.report([]);f.advance(1000);
  }
+});
+
+test('已有稳定来源时新IP前两次短连允许，第三次按同一阈值阻断，窗口结束后可试用',async t=>{
+ const f=await fixture(t),m=f.model.onlineIPs,userId=f.user.id,nodeId=f.nodeId;
+ m.save(userId,{threshold:1,action:'block'});
+ const stable=()=>f.report([{userId,ips:['203.0.113.1']}]);
+ stable();f.advance(15000);stable();
+ for(let i=0;i<3;i++){
+  const r={userId,nodeId,ip:'203.0.113.2',connection:'short'+i};
+  assert.equal(m.admit(r).allowed,i<2);
+  m.admit({...r,release:true});f.advance(1000);
+ }
+ for(let i=0;i<7;i++){f.advance(10000);stable();}
+ assert.equal(m.admit({userId,nodeId,ip:'203.0.113.2',connection:'later'}).allowed,true);
 });

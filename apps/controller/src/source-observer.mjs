@@ -99,5 +99,9 @@ export function createSourceObserver(clock){
  function prune(ids){
   for(const map of [accounts,hints])for(const id of map.keys())if(!ids.has(id))map.delete(id);
  }
- return {hint,forget,sample,details,prune};
+ function eligibleAt(id,ip){
+  const row=accounts.get(id)?.live.get(ip);
+  return row?(row.repeated?row.first:row.first+trial):Infinity;
+ }
+ return {hint,forget,sample,details,prune,eligibleAt};
 }

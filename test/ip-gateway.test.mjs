@@ -12,4 +12,23 @@ test('真实SOCKS网关：前5个正常转发，第6个在目标收到数据前�
  clients.push(await gateConnection(port,{ip:'203.0.113.1',id:a,secret,stream:'vmess.att'}));assert.equal([...active.keys()].filter(k=>k.startsWith(a+'|')).length,5);clients.push(await gateConnection(port,{ip:'203.0.113.6',id:b,secret}));
  const released=clients[1];released.destroy();for(let i=0;i<100&&active.has(a+'|203.0.113.2');i++)await new Promise(r=>setTimeout(r,10));assert.equal(active.has(a+'|203.0.113.2'),false);clients.push(await gateConnection(port,{ip:'203.0.113.6',id:a,secret}));
  await assert.rejects(gateConnection(port,{ip:'203.0.113.8',id:a,secret,password:'wrong-secret'}));assert.ok(gateway.sources().some(r=>r.userId===a&&r.ip==='203.0.113.6'));
+ const last=clients.at(-1),closed=once(last,'close');
+ gateway.enforce(['expired-lease']);assert.equal(last.destroyed,false);
+ gateway.enforce([active.get(a+'|203.0.113.6')]);await closed;
+ assert.ok(!clients[0].destroyed);
+ const echoBack=once(clients[0],'data');clients[0].write('still connected');
+ assert.equal((await echoBack)[0].toString(),'still connected');
+});
+
+test('HY2 仅在完整采样且账号下所有来源都被阻断时才断开，混合或过期结果不误踢',async()=>{
+ const {hy2DisconnectTargets}=await import('../apps/control-next/src/online-ip-node.mjs');
+ const a={userId:'a',ip:'203.0.113.1',connection:'first'},b={...a,ip:'203.0.113.2',connection:'second'};
+ const u={userId:'a',online:true,complete:true,ips:[a]};
+ const line={stream:'hy2.direct',complete:true,onlineComplete:true,users:[u]};
+ const blocked=new Set(['first']);
+ assert.deepEqual(hy2DisconnectTargets(line,[a],blocked),[u]);
+ assert.deepEqual(hy2DisconnectTargets(line,[a,b],blocked),[]);
+ assert.deepEqual(hy2DisconnectTargets({...line,complete:false},[a],blocked),[]);
+ assert.deepEqual(hy2DisconnectTargets(line,[{...a,connection:'later'}],blocked),[]);
+ assert.deepEqual(hy2DisconnectTargets({...line,users:[{...u,ips:[a,b]}]},[a],blocked),[]);
 });

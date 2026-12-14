@@ -1,3 +1,4 @@
+import{kickHy2}from'../../../src/collectors.mjs';
 import{createHash}from'node:crypto';
 import{createIPGateway}from'../../../src/ip-gateway.mjs';
 import{createIPCollector}from'../../../src/online-ip-collector.mjs';
@@ -6,11 +7,37 @@ import{controllerAuthorizationValid}from'../../../src/controller-mode.mjs';
 import{linePermissions}from'../../../src/line-permissions.mjs';
 import{nodeIPAdmission}from'./ip-admission.mjs';
 
+export function hy2DisconnectTargets(line,live,ids){
+ if(!line.stream.startsWith('hy2.')||!line.complete||!line.onlineComplete)return [];
+ return line.users.filter(u=>{
+  if(!u.online||!u.complete||!u.ips.length)return false;
+  const sources=live.filter(l=>l.userId===u.userId);
+  return sources.length>0&&sources.every(l=>ids.has(l.connection))&&
+   u.ips.every(p=>sources.some(l=>l.ip===p.ip));
+ });
+}
+
 export function createNodeIPMonitor({store,request,transport}){
  const remote=nodeIPAdmission({store,transport});let gateway=null,collector=null,timer=null,starting=false,closed=false,latest=null,sending=false,lastSent=0,setup=null;
  const internal=ip=>!ip||(store.get('online-ip-internal')||[]).includes(normalizeIP(ip));
  const config=()=>{const raw=store.get('relay-config');return raw?JSON.parse(store.unseal(raw)):null;};
- async function publish(snapshot){latest=snapshot;if(sending||closed)return;sending=true;try{while(latest&&!closed){const value=latest;latest=null;lastSent=store.clock();await remote({operation:'snapshot',snapshot:value,leases:gateway?.activeLeases()||[]});}}finally{sending=false;}}
+ // The official HY2 API only accepts account IDs. Never kick a mixed or
+ // incomplete account on a line where another source could be disconnected.
+ async function enforce(blocked,snapshot){
+  if(closed||!gateway||!Array.isArray(blocked))return;
+  gateway.enforce(blocked);
+  if(!blocked.length||latest)return;
+  const ids=new Set(blocked);
+  for(const line of snapshot.lines){
+   if(!line.stream.startsWith('hy2.')||!line.complete||!line.onlineComplete)continue;
+   const live=gateway.activeLeases();
+   const targets=hy2DisconnectTargets(line,live,ids);
+   if(targets.length&&!latest&&!closed)try{
+    await kickHy2(config().stats[line.stream],targets.map(u=>u.userId));
+   }catch{/* Retry only after another signed decision. */}
+  }
+ }
+ async function publish(snapshot){latest=snapshot;if(sending||closed)return;sending=true;try{while(latest&&!closed){const value=latest;latest=null;lastSent=store.clock();const reply=await remote({operation:'snapshot',snapshot:value,leases:gateway?.activeLeases()||[]});await enforce(reply?.blocked,value);}}finally{sending=false;}}
  async function finishSetup(){if(!setup)return;const{prepared,digest}=setup;try{const status=await request('status');store.set('service-status',{at:store.clock(),profiles:status.profiles,desired:status.desired});if(store.get('online-ip-tcp-installed')!==digest){const access=store.get('access-applied')||{};for(const stream of['vmess.att','vmess.direct','trojan.att','trojan.direct'])delete access[stream];store.set('access-applied',access);store.set('online-ip-tcp-installed',digest);}const applied=store.get('online-ip-hy2-installed')||{};for(const stream of['hy2.att','hy2.direct'])if(status.profiles[stream]?.active&&applied[stream]!==digest){await request('reload-hy2-access',{stream});applied[stream]=digest;store.set('online-ip-hy2-installed',applied);}store.set('online-ip-installed',digest);store.set('online-ip-support',{version:1,gateway:true,at:store.clock()});setup=null;}catch{store.set('online-ip-support',{version:1,gateway:false,at:store.clock()});}}
  async function ensure(){if(starting||closed||store.get('settings').role!=='relay'||!config())return;if(gateway){await finishSetup();return;}starting=true;let prepared;
   try{
