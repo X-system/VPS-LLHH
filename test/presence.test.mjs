@@ -13,3 +13,11 @@ test('最后在线时间按分钟展示相对时间，同时提供完整时间�
  assert.equal(lastOnline({online:null,last_online:null}).label,'从未上线');
  assert.equal(lastOnline({online:false,last_online:seen},{now:seen-120000}).label,'时间待校准');
 });
+
+test('手机折叠摘要只展示最大的时间单位',()=>{
+ const now=Date.now();
+ for(const [age,label] of [[0,'刚刚在线'],[59,'59分钟前在线'],[119,'1小时前在线'],[2900,'2天前在线']]){
+  assert.equal(lastOnline({last_online:now-age*60000},{now,compact:true}).label,label);
+ }
+ assert.equal(lastOnline({last_online:null},{now,compact:true}).label,'从未上线');
+});

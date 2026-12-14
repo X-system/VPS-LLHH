@@ -6,6 +6,8 @@ test('手机用户卡片默认折叠：摘要迁移、独立展开、刷新保�
  const dir=mkdtempSync(join(tmpdir(),'llhh-fold-')),app=await createApp({directory:dir,controller:true,controlNext:true,password:'fixture-only',healthEnabled:false});app.store.set('onboarded',true);
  const model=app.controller.model,nodeId='fold-node',snapshot={nodeId,role:'relay',serverName:'测试节点',lines:[{id:'hy2.direct',host:'node.example.com',port:40000,name:'测试线路',state:'available'}]};model.addNode({snapshot,pull:true,reportToken:'r'.repeat(43)});
  for(let n=0;n<21;n++)model.saveUser({name:n===20?'很长的用户名用于检查卡片边界':'用户'+n,quota:10*1024**3,grants:[{nodeId,stream:'hy2.direct'}]});
+ const offline=model.users()[1];
+ app.store.db.prepare('INSERT INTO cc_last_seen VALUES(?,?)').run(offline.id,Date.now()-23*3600000);
  const user=model.users()[0];let sequence=0;
  const report=(up,down)=>model.report(nodeId,'r'.repeat(43),{sequence:++sequence,appliedRevision:model.command(nodeId).revision,snapshot,counters:[{userId:user.id,stream:'hy2.direct',epoch:'epoch-1',up,down}],presence:[{userId:user.id,online:true,up:100,down:200}]});report(1048576,2097152);
  await new Promise(r=>app.server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({headless:true,args:process.platform==='win32'?['--disable-gpu','--disable-gpu-compositing']:[],...(process.platform==='win32'?{executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'}:{})});
@@ -21,7 +23,11 @@ test('手机用户卡片默认折叠：摘要迁移、独立展开、刷新保�
  assert.ok((await row.locator('[data-user-fold]').boundingBox()).height>=44);
  assert.equal(await row.locator('[data-user-fold]').evaluate(b=>b.getAttribute('aria-controls').split(' ').every(id=>document.getElementById(id))),true);
  assert.equal(await row.locator('.cc-user-actions').isVisible(),false);assert.match(await row.locator('.cc-mobile-user-summary').innerText(),/在线/);
- for(const width of[320,360,393,430,768,900]){await page.setViewportSize({width,height:680});const layout=await row.evaluate(n=>{const r=n.getBoundingClientRect();return{height:r.height,overflow:document.documentElement.scrollWidth>innerWidth+1,summary:n.querySelector('.cc-mobile-user-summary').getBoundingClientRect().right,toggle:n.querySelector('[data-user-fold]').getBoundingClientRect().left};});assert.ok(layout.height<=110,JSON.stringify({width,...layout}));assert.equal(layout.overflow,false);assert.ok(layout.summary<=layout.toggle+1,JSON.stringify(layout));}
+ const lastSeen=page.locator('tr[data-key="'+offline.id+'"] .cc-mobile-user-summary .presence');
+ assert.equal(await lastSeen.textContent(),'23小时前在线');
+ for(const width of[320,360,393,430,768,900]){await page.setViewportSize({width,height:680});
+ assert.ok(await lastSeen.evaluate(n=>n.getBoundingClientRect().left>=n.parentElement.getBoundingClientRect().left-1),'时间超出摘要 '+width);
+ const layout=await row.evaluate(n=>{const r=n.getBoundingClientRect();return{height:r.height,overflow:document.documentElement.scrollWidth>innerWidth+1,summary:n.querySelector('.cc-mobile-user-summary').getBoundingClientRect().right,toggle:n.querySelector('[data-user-fold]').getBoundingClientRect().left};});assert.ok(layout.height<=110,JSON.stringify({width,...layout}));assert.equal(layout.overflow,false);assert.ok(layout.summary<=layout.toggle+1,JSON.stringify(layout));}
  await page.setViewportSize({width:393,height:680});
  async function toggle(){await page.evaluate(id=>document.querySelector('[data-user-fold="'+id+'"]').click(),user.id);await page.waitForFunction(()=>!document.querySelector('[data-user-folding]'),{},{polling:30});}
  await toggle();assert.equal(await row.locator('[data-user-fold]').getAttribute('aria-expanded'),'true');assert.equal(await row.locator('.cc-user-actions').isVisible(),true);
