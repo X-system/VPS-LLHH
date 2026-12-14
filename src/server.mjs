@@ -235,7 +235,7 @@ export async function createApp(options = {}) {
       }
       if(req.method==='GET'&&subscriptionMatch){
         if(options.origin&&!requestOrigin(req))return res.destroy();
-        const result=controller?controller.model.resolveSubscription(subscriptionMatch[1],{consume:true,allow:()=>subscriptionLimiter.allow(req.socket.remoteAddress)}):controllerManaged(store)?null:subscription(store,subscriptionMatch[1]);if(!result)return res.destroy();
+        const result=controller?controller.model.resolveSubscription(subscriptionMatch[1],{consume:true,hwid:req.headers['x-hwid'],allow:()=>subscriptionLimiter.allow(req.socket.remoteAddress)}):controllerManaged(store)?null:subscription(store,subscriptionMatch[1]);if(!result)return res.destroy();
         if(result.rateLimited||!controller&&!subscriptionLimiter.allow(req.socket.remoteAddress))return json(res,429,{error:'请求过于频繁'});
         const presentation=subscriptionResponse(result,req.headers['user-agent']);res.writeHead(200,presentation.headers);return res.end(presentation.body);
       }

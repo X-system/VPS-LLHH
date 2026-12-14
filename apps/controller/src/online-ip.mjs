@@ -1,3 +1,4 @@
+import {createSourceObserver} from './source-observer.mjs';
 import {statementCache} from '../../../src/statements.mjs';
 import{randomUUID}from'node:crypto';
 import{checkedIPPolicy,checkedIPSnapshots,publicSourceIP}from'../../../src/online-ip.mjs';
@@ -8,6 +9,11 @@ export function createOnlineIPMonitor(store){
  const db=store.db,prepared=statementCache(db),now=store.clock;store.transaction(()=>db.exec(`CREATE TABLE IF NOT EXISTS cc_ip_policy(user_id TEXT PRIMARY KEY,threshold INTEGER NOT NULL DEFAULT 0,action TEXT NOT NULL DEFAULT 'notify');CREATE TABLE IF NOT EXISTS cc_ip_samples(node_id TEXT PRIMARY KEY,at INTEGER NOT NULL,snapshot TEXT NOT NULL);CREATE TABLE IF NOT EXISTS cc_ip_leases(user_id TEXT NOT NULL,ip TEXT NOT NULL,node_id TEXT NOT NULL,connection TEXT NOT NULL,expires INTEGER NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(user_id,node_id,connection));CREATE TABLE IF NOT EXISTS cc_ip_alerts(user_id TEXT PRIMARY KEY,round TEXT NOT NULL,highest INTEGER NOT NULL DEFAULT 0,below_since INTEGER);`));
  db.exec('CREATE INDEX IF NOT EXISTS cc_grants_node_user ON cc_grants(node_id,user_id,stream);CREATE INDEX IF NOT EXISTS cc_ip_leases_node ON cc_ip_leases(node_id,connection);CREATE INDEX IF NOT EXISTS cc_ip_leases_expires ON cc_ip_leases(expires)');
  if(!prepared('PRAGMA table_info(cc_ip_leases)').all().some(c=>c.name==='updated'))db.exec('ALTER TABLE cc_ip_leases ADD COLUMN updated INTEGER NOT NULL DEFAULT 0');
+ db.exec(`CREATE TABLE IF NOT EXISTS cc_ip_released(
+  node_id TEXT NOT NULL,user_id TEXT NOT NULL,ip TEXT NOT NULL,at INTEGER NOT NULL,expires INTEGER NOT NULL,
+  PRIMARY KEY(node_id,user_id,ip));
+  CREATE INDEX IF NOT EXISTS cc_ip_released_expiry ON cc_ip_released(expires)`);
+ const observer=createSourceObserver(now);
  const policy=id=>{const r=prepared('SELECT threshold,action FROM cc_ip_policy WHERE user_id=?').get(id);return r||{threshold:0,action:'notify'};};
  function save(id,input,{touch=true}={}){const p=checkedIPPolicy(input),old=policy(id);if(touch&&p.action==='block'&&p.threshold>0){const pending=prepared('SELECT DISTINCT n.id,n.name FROM cc_grants g JOIN cc_nodes n ON n.id=g.node_id WHERE g.user_id=? AND g.enabled=1 AND n.removed IS NULL').all(id).filter(n=>store.get('next-info-'+n.id)?.onlineIp?.gateway!==true);if(pending.length)throw new HttpError(409,'这些服务器尚未准备好在线IP阻断，请先更新或等待同步：'+pending.map(n=>n.name).join('、'));}if(old.threshold===p.threshold&&old.action===p.action)return p;if(touch)prepared('UPDATE cc_nodes SET revision=revision+1 WHERE id IN (SELECT node_id FROM cc_grants WHERE user_id=?)').run(id);prepared('INSERT INTO cc_ip_policy VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET threshold=excluded.threshold,action=excluded.action').run(id,p.threshold,p.action);prepared('DELETE FROM cc_ip_alerts WHERE user_id=?').run(id);store.audit('设置在线IP监控',{id,...p});if(touch)alert(id);return p;}
  function accept(nodeId,report){if(report.onlineIps===undefined)return;const observed=report.onlineIps.at??report.sampledAt??now();if(!Number.isSafeInteger(observed)||observed<0||observed>now()+60000)throw new HttpError(400,'在线IP采样时间不正确');const grants=new Map();
@@ -26,7 +32,12 @@ export function createOnlineIPMonitor(store){
     const row=prepared('SELECT snapshot FROM cc_ip_samples WHERE node_id=?').get(g.node_id);
     const sample=row?JSON.parse(store.unseal(row.snapshot)):null;
     const parts=new Map(sample?.lines.map(l=>[l.stream,{...l,users:new Map(l.users.map(u=>[u.userId,u]))}]));
-    nodes.set(g.node_id,{node:JSON.parse(g.snapshot),sample,parts});
+    const released=new Set();
+    if(sample){
+     const rows=prepared('SELECT user_id,ip FROM cc_ip_released WHERE node_id=? AND at>=? AND expires>?').all(g.node_id,sample.at,now());
+     for(const r of rows)released.add(r.user_id+'|'+r.ip);
+    }
+    nodes.set(g.node_id,{node:JSON.parse(g.snapshot),sample,parts,released});
    }
    return nodes.get(g.node_id);
   }
@@ -36,12 +47,12 @@ export function createOnlineIPMonitor(store){
   }
   return function read(id){
   const p=policy(id),grants=prepared('SELECT g.node_id,g.stream,n.contact,n.snapshot FROM cc_grants g JOIN cc_nodes n ON n.id=g.node_id WHERE g.user_id=? AND g.enabled=1 AND n.removed IS NULL').all(id),ips=new Map();let complete=true,observed=false,provenOnline=false;
-  for(const g of grants){const {node,sample,parts}=load(g),line=node.lines.find(l=>l.id===g.stream);if(line?.state==='stopped')continue;if(sample)observed=true;
+  for(const g of grants){const {node,sample,parts,released}=load(g),line=node.lines.find(l=>l.id===g.stream);if(line?.state==='stopped')continue;if(sample)observed=true;
    const part=parts.get(g.stream);if(!sample||!part||g.contact===null||now()<sample.at||now()-sample.at>15000||now()-g.contact>20000){complete=false;continue;}
    const user=part.users.get(id);if(user?.online===true)provenOnline=true;if(!(user?.complete??(!user&&part.onlineComplete===true?true:part.complete))){complete=false;continue;}
-   for(const source of user?.ips||[]){const entry=ips.get(source.ip)||{ip:source.ip,seen:source.seen,lines:[]};entry.seen=Math.max(entry.seen,source.seen);entry.lines.push({nodeId:g.node_id,stream:g.stream});ips.set(source.ip,entry);}
+   for(const source of user?.ips||[]){if(released.size&&released.has(id+'|'+source.ip))continue;const entry=ips.get(source.ip)||{ip:source.ip,seen:source.seen,lines:[]};entry.sampledAt=Math.max(entry.sampledAt??0,sample.at);entry.seen=Math.max(entry.seen,source.seen);entry.lines.push({nodeId:g.node_id,stream:g.stream});ips.set(source.ip,entry);}
   }
-  if(hasProxy&&prepared('SELECT 1 FROM cc_proxy WHERE user_id=? AND enabled=1').get(id)){if(proxy===undefined)proxy=proxySnapshot();const sample=proxy;if(sample)observed=true;if(!sample||!sample.complete||now()<sample.at||now()-sample.at>15000)complete=false;else for(const source of sample.sources.filter(r=>r.userId===id)){const entry=ips.get(source.ip)||{ip:source.ip,seen:source.seen,lines:[]};entry.seen=Math.max(entry.seen,source.seen);if(!entry.lines.some(l=>l.nodeId===source.nodeId&&l.stream===source.stream))entry.lines.push({nodeId:source.nodeId,stream:source.stream});ips.set(source.ip,entry);}}
+  if(hasProxy&&prepared('SELECT 1 FROM cc_proxy WHERE user_id=? AND enabled=1').get(id)){if(proxy===undefined)proxy=proxySnapshot();const sample=proxy;if(sample)observed=true;if(!sample||!sample.complete||now()<sample.at||now()-sample.at>15000)complete=false;else for(const source of sample.sources.filter(r=>r.userId===id)){const entry=ips.get(source.ip)||{ip:source.ip,seen:source.seen,lines:[]};entry.sampledAt=Math.max(entry.sampledAt??0,sample.at);entry.seen=Math.max(entry.seen,source.seen);if(!entry.lines.some(l=>l.nodeId===source.nodeId&&l.stream===source.stream))entry.lines.push({nodeId:source.nodeId,stream:source.stream});ips.set(source.ip,entry);}}
   return{...p,enforcing:p.action==='block'&&p.threshold>0&&grants.every(gateway),observed,state:complete?'known':'unknown',count:complete?ips.size:null,online:provenOnline||ips.size>0?true:complete?false:null,ips:[...ips.values()].sort((a,b)=>a.ip.localeCompare(b.ip))};
  }
  }
@@ -56,21 +67,44 @@ export function createOnlineIPMonitor(store){
  function acceptProxy(sources,complete=true){const at=now();const snapshot={version:1,at,complete,sources:sources.map(r=>({...r,ip:publicSourceIP(r.ip)})).filter(r=>r.ip)};prepared("INSERT INTO cc_ip_samples VALUES('@proxy',?,?) ON CONFLICT(node_id) DO UPDATE SET at=excluded.at,snapshot=excluded.snapshot").run(at,store.seal(JSON.stringify(snapshot)));for(const id of new Set(snapshot.sources.map(r=>r.userId)))alert(id);}
  function nodeConnections(nodeId){const row=prepared('SELECT snapshot FROM cc_ip_samples WHERE node_id=?').get(nodeId);if(!row)return null;const sample=JSON.parse(store.unseal(row.snapshot)),contact=prepared('SELECT contact FROM cc_nodes WHERE id=?').get(nodeId)?.contact,connections=new Map();let complete=now()>=sample.at&&now()-sample.at<=15000&&contact!==null&&now()-contact<=20000;for(const line of sample.lines){if(!line.complete&&!line.onlineComplete)complete=false;for(const user of line.users)if(user.online===true||user.online===undefined&&user.ips.length){const value=connections.get(user.userId)||{userId:user.userId,lines:[]};value.lines.push(line.stream);connections.set(user.userId,value);}}const proxy=proxySnapshot();if(proxy&&proxy.complete&&now()>=proxy.at&&now()-proxy.at<=15000)for(const source of proxy.sources.filter(r=>r.nodeId===nodeId)){const value=connections.get(source.userId)||{userId:source.userId,lines:[]};if(!value.lines.includes(source.stream))value.lines.push(source.stream);connections.set(source.userId,value);}return{complete,connections:[...connections.values()]};}
  function alert(id,value=view(id)){
+  const long=observer.sample(id,value);
+  if(long){
+   const user=prepared('SELECT name FROM cc_users WHERE id=? AND enabled=1 AND deleted IS NULL').get(id);
+   if(user)enqueueEvent(store,'user.online-ip',{user:user.name,threshold:value.threshold,current:long,
+    body:`用户「${user.name}」有 ${long} 个公网 IP 连续在线至少 2 分钟。请核对是否共享，公网 IP 数量不能代表设备数。`},
+    {key:'sustained-ip:'+id,cooldown:1800000});
+  }
   if(value.state!=='known'){prepared('UPDATE cc_ip_alerts SET below_since=NULL WHERE user_id=?').run(id);return;}const p=value;if(!p.threshold){prepared('DELETE FROM cc_ip_alerts WHERE user_id=?').run(id);return;}
-  const current=value.count,old=prepared('SELECT * FROM cc_ip_alerts WHERE user_id=?').get(id);
+  const current=observer.details(id,value).stable??value.count,old=prepared('SELECT * FROM cc_ip_alerts WHERE user_id=?').get(id);
   if(current<p.threshold){if(old&&old.below_since===null)prepared('UPDATE cc_ip_alerts SET below_since=? WHERE user_id=?').run(now(),id);else if(old&&now()-old.below_since>=60000)prepared('DELETE FROM cc_ip_alerts WHERE user_id=?').run(id);return;}
   const reset=old?.below_since!==null&&old?.below_since!==undefined&&now()-old.below_since>=60000,round=!old||reset?randomUUID():old.round,highest=!old||reset?0:old.highest;
-  if(current>highest){const name=prepared('SELECT name FROM cc_users WHERE id=? AND deleted IS NULL').get(id)?.name;if(!name)return;const event=enqueueEvent(store,'user.online-ip',{user:name,threshold:p.threshold,current,body:`用户「${name}」在线IP数量已达到提醒阈值，疑似订阅共享或泄露。提醒阈值：${p.threshold}，当前数量：${current}。${p.action==='block'?'已启用超额新IP阻断，已有连接保持。':'本次未限制用户连接。'}`},{key:'online-ip:'+round+':'+current,cooldown:0});if(event)prepared('INSERT INTO cc_ip_alerts VALUES(?,?,?,NULL) ON CONFLICT(user_id) DO UPDATE SET round=excluded.round,highest=excluded.highest,below_since=NULL').run(id,round,current);}
+  if(current>highest){const name=prepared('SELECT name FROM cc_users WHERE id=? AND deleted IS NULL').get(id)?.name;if(!name)return;const event=enqueueEvent(store,'user.online-ip',{user:name,threshold:p.threshold,current,body:`用户「${name}」在线IP数量已达到提醒阈值，测速或切换网络也可能触发。提醒阈值：${p.threshold}，当前数量：${current}。${p.action==='block'?'已启用超额新IP阻断，已有连接保持。':'本次未限制用户连接。'}`},{key:'online-ip:'+round+':'+current,cooldown:0});if(event)prepared('INSERT INTO cc_ip_alerts VALUES(?,?,?,NULL) ON CONFLICT(user_id) DO UPDATE SET round=excluded.round,highest=excluded.highest,below_since=NULL').run(id,round,current);}
   else if(old?.below_since!==null)prepared('UPDATE cc_ip_alerts SET below_since=NULL WHERE user_id=?').run(id);
  }
  // Admission is serialized by SQLite across all ingress nodes. Existing IPs do not
  // consume another slot; disconnected leases are released independently of alert debounce.
- function admit({userId,ip,nodeId,connection,release=false}){ip=publicSourceIP(ip);if(!ip||typeof connection!=='string'||connection.length>128)return{allowed:true,monitoring:'unknown'};return store.transaction(()=>{
-  prepared('DELETE FROM cc_ip_leases WHERE expires<=?').run(now());if(release){prepared('DELETE FROM cc_ip_leases WHERE user_id=? AND node_id=? AND connection=?').run(userId,nodeId,connection);return{allowed:true};}
+ function admit({userId,ip,nodeId,connection,release=false,at=now()}){ip=publicSourceIP(ip);if(!ip||typeof connection!=='string'||connection.length>128)return{allowed:true,monitoring:'unknown'};return store.transaction(()=>{
+  prepared('DELETE FROM cc_ip_leases WHERE expires<=?').run(now());if(release){
+   const lease=prepared('DELETE FROM cc_ip_leases WHERE user_id=? AND node_id=? AND connection=? AND ip=? RETURNING updated').get(userId,nodeId,connection,ip);
+   // A confirmed last release supersedes only this node's older snapshots.
+   // No grace slot for live connections, including concurrent leases on other nodes.
+   if(lease&&nodeId!=='@proxy'&&Number.isSafeInteger(at)&&at>=lease.updated&&Math.abs(now()-at)<=15000&&
+      !prepared('SELECT 1 FROM cc_ip_leases WHERE user_id=? AND node_id=? AND ip=?').get(userId,nodeId,ip)){
+    prepared('DELETE FROM cc_ip_released WHERE expires<=?').run(now());
+    prepared('INSERT INTO cc_ip_released VALUES(?,?,?,?,?) ON CONFLICT(node_id,user_id,ip) DO UPDATE SET at=MAX(at,excluded.at),expires=excluded.expires').run(nodeId,userId,ip,Math.min(at,now()),now()+15000);
+   }
+   return{allowed:true};
+  }
   const sample=view(userId),p=sample,active=new Set([...sample.ips.map(s=>s.ip),...prepared('SELECT DISTINCT ip FROM cc_ip_leases WHERE user_id=?').all(userId).map(s=>s.ip)]),allowed=sample.state!=='known'||p.action!=='block'||!p.threshold||active.has(ip)||active.size<p.threshold;
   if(!allowed)return{allowed:false,monitoring:sample.state};
+  prepared('DELETE FROM cc_ip_released WHERE node_id=? AND user_id=? AND ip=?').run(nodeId,userId,ip);
   prepared('INSERT INTO cc_ip_leases VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,node_id,connection) DO UPDATE SET ip=excluded.ip,expires=excluded.expires,updated=excluded.updated').run(userId,ip,nodeId,connection,now()+15000,now());return{allowed:true,monitoring:sample.state};
  });}
  function renew(nodeId,leases,at){if(!Number.isSafeInteger(at)||!Array.isArray(leases)||leases.length>10000||now()-at>15000||at>now()+60000||leases.some(l=>!l||typeof l.connection!=='string'||l.connection.length>128||typeof l.userId!=='string'||!publicSourceIP(l.ip)))return;const active=new Set(leases.map(l=>l.connection));for(const row of prepared('SELECT connection,updated FROM cc_ip_leases WHERE node_id=?').all(nodeId))if(row.updated<=at&&!active.has(row.connection))prepared('DELETE FROM cc_ip_leases WHERE node_id=? AND connection=?').run(nodeId,row.connection);for(const l of leases)prepared('UPDATE cc_ip_leases SET expires=?,updated=? WHERE node_id=? AND user_id=? AND connection=? AND ip=? AND updated<=?').run(now()+15000,at,nodeId,l.userId,l.connection,publicSourceIP(l.ip),at);}
- return{policy,save,batch,alertNode,accept,acceptProxy,nodeConnections,view,alert,admit,renew};
+ function observe(users){
+  observer.prune(new Set(users.map(u=>u.id)));
+  prepared('DELETE FROM cc_ip_released WHERE expires<=?').run(now());
+ }
+ function details(id){const value=view(id);return{...value,observation:observer.details(id,value)};}
+ return{observe,details,hint:observer.hint,forget:observer.forget,policy,save,batch,alertNode,accept,acceptProxy,nodeConnections,view,alert,admit,renew};
 }

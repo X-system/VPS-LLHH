@@ -58,7 +58,7 @@ export function notificationTestMessage(store,input){
  const details={
   'monitor.recovered':'示例监控项目已恢复正常，本次异常已解除。','monitor.unresolved':'示例监控项目自首次发现异常已超过1小时，当前仍未恢复，请立即处理。','monitor.closed':'该项目已主动停止监控，本次异常提醒已结束。',
   'entrance.rotated':'安全入口已更新。测试不会更换入口，也不会发送真实入口地址。','panel.changed':'面板管理连接已变更。测试不会修改地址或端口。','login.failures':'登录面板正在被多轮尝试登录，已禁止该来源5分钟登录。如非本人操作，可能入口已泄露，请立即重置入口；解封后再次异常尝试将自动更换入口。','user.quota':'用户“示例用户”已使用流量额度的90%。',
-  'user.online-ip':'用户「示例用户」在线IP数量已达到提醒阈值，疑似订阅共享或泄露。提醒阈值：5，当前数量：5。本次未限制用户连接。','user.spike':'用户“示例用户”持续占用较高带宽，当前约40 MB/s，请立即检查。','user.bandwidth':'用户“示例用户”持续占用带宽10分钟，当前约40 MB/s，请立即检查。','host.bandwidth':'当前带宽持续占用37.5 MB/s，且已满10分钟，请立即检查。',
+  'user.online-ip':'用户「示例用户」在线IP数量已达到提醒阈值，测速或切换网络也可能触发。提醒阈值：5，当前数量：5。本次未限制用户连接。','user.spike':'用户“示例用户”持续占用较高带宽，当前约40 MB/s，请立即检查。','user.bandwidth':'用户“示例用户”持续占用带宽10分钟，当前约40 MB/s，请立即检查。','host.bandwidth':'当前带宽持续占用37.5 MB/s，且已满10分钟，请立即检查。',
   'host.cpu':'CPU占用持续达到90%，且已满5分钟，请立即检查。','host.memory':'内存占用持续达到90%，且已满5分钟，请立即检查。','host.disk':'磁盘占用持续达到90%，请及时清理空间。',
   'service.failed':'Hy2 → ATT线路运行异常，请立即检查。','service.started':'Hy2直出线路已启动。','service.stopped':'Hy2直出线路已主动停止。','service.recovered':'Hy2 → ATT线路已恢复正常。','tunnel.failed':'ATT隧道连接异常，TCP及Hy2 → ATT线路不可用，请立即检查。',
   'upstream.disconnected':'中转机“示例中转”连接已断开，请立即检查。','upstream.connected':'中转机“示例中转”连接已恢复。','update.status':'发现新版本，可在面板查看更新内容；高危版本请立即更新。','certificate.failed':'证书自动续签失败，请检查域名解析和DNS授权。','repair.started':'正在自动修复Hy2 → ATT线路。','repair.succeeded':'Hy2 → ATT线路已修复。','repair.failed':'Hy2 → ATT线路自动修复失败，请检查日志。','maintenance.failed':'面板更新未完成，已尝试回退，请检查维护日志。'
