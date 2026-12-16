@@ -1,6 +1,7 @@
 import net from'node:net';
 import http from'node:http';
 import dgram from'node:dgram';
+import {resources} from './resource-budget.mjs';
 import{once}from'node:events';
 import{randomUUID,randomInt,createHmac,timingSafeEqual}from'node:crypto';
 import{normalizeIP,publicSourceIP}from'./online-ip.mjs';
@@ -18,6 +19,9 @@ async function udpBackend({port,credentials}){
 }
 export function createIPGateway({port=0,secret,authenticate,admit=async()=>({allowed:true}),returnProfile,hy2Authenticate,internalIP=()=>false,onChange=()=>{},clock=Date.now}){
  const sockets=new Set(),leases=new Map(),pending=new Map(),tcp=new Map(),clients=new Map();let closing=false;
+ // Reserve extra queue capacity only for a bounded number of associations.
+ // Linux doubles SO_RCVBUF and charges pages on demand, not at bind time.
+ const udpPairs=new Map(),boostLimit=resources.tier===512?4:resources.tier===768?8:16;
  const announce=()=>{try{onChange();}catch{}};
  async function acquire(userId,ip,stream){const key=userId+'|'+ip;if(leases.has(key)){const e=leases.get(key);return e.blocked?null:e;}if(pending.has(key))return pending.get(key);const operation=(async()=>{const connection=randomUUID();let result;try{result=internalIP(ip)?{allowed:true}:await admit({userId,ip,stream,connection});}catch{result={allowed:true};}if(!result.allowed)return null;const entry={userId,ip,stream,connection,refs:0,hy2:0,pendingUntil:0};leases.set(key,entry);return entry;})();pending.set(key,operation);try{return await operation;}finally{pending.delete(key);}}
  function releaseIdle(entry){if(entry.refs||entry.hy2||entry.pendingUntil>clock())return;const key=entry.userId+'|'+entry.ip;if(leases.get(key)!==entry)return;leases.delete(key);if(!internalIP(entry.ip))void admit({...entry,release:true}).catch(()=>{});announce();}
@@ -26,14 +30,21 @@ export function createIPGateway({port=0,secret,authenticate,admit=async()=>({all
   const hello=await reader.read(2);if(hello[0]!==5||!hello[1]||!(await reader.read(hello[1])).includes(2))throw Error();socket.write(Buffer.from([5,2]));const auth=await reader.read(2);if(auth[0]!==1)throw Error();const username=(await reader.read(auth[1])).toString(),password=(await reader.read((await reader.read(1))[0])).toString(),match=/^([a-f0-9-]{36})\/((?:vmess|trojan)\.(?:att|direct))$/.exec(username);if(!match||!equal(password,gatewayCredential(secret,match[1],match[2]))||!await authenticate(match[1],match[2]))throw Error();
   const[userId,stream]=match.slice(1);entry=await acquire(userId,source,stream);if(!entry||socket.destroyed)throw Error();entry.refs++;clients.set(socket,entry);counted=true;socket.write(Buffer.from([1,0]));
   const request=await reader.read(4);if(request[0]!==5||![1,3].includes(request[1])||request[2]!==0)throw Error();const host=await address(reader,request[3]),targetPort=(await reader.read(2)).readUInt16BE(),profile=returnProfile(stream);tcp.set(id,{userId,stream,ip:source,seen:clock()});announce();
-  if(request[1]===1){const target=proxyTarget(host,targetPort);back=await connectSocks(profile,target);const rest=reader.release();socket.write(reply());if(rest.length)back.write(rest);socket.pipe(back);back.pipe(socket);back.on('error',()=>socket.destroy());back.once('close',()=>socket.destroy());socket.resume();back.resume();await once(socket,'close');}
-  else{back=await udpBackend(profile);peerUDP=dgram.createSocket('udp4');const alias='127.'+(64+randomInt(128))+'.'+randomInt(256)+'.'+(1+randomInt(254));peerUDP.bind(server.address().port,alias);await once(peerUDP,'listening');socket.write(reply(peerUDP.address().port,alias));reader.release();socket.resume();let front=null;
+  if(request[1]===1){const target=proxyTarget(host,targetPort);back=await connectSocks(profile,target);if(socket.destroyed||back.destroyed)throw Error();const rest=reader.release();socket.write(reply());if(rest.length)back.write(rest);socket.pipe(back);back.pipe(socket);back.on('error',()=>socket.destroy());back.once('close',()=>socket.destroy());socket.resume();back.resume();await once(socket,'close');}
+  else{back=await udpBackend(profile);if(socket.destroyed)throw Error();peerUDP=dgram.createSocket('udp4');const alias='127.'+(64+randomInt(128))+'.'+randomInt(256)+'.'+(1+randomInt(254));peerUDP.bind(server.address().port,alias);await once(peerUDP,'listening');
+   if(socket.destroyed||back.control.destroyed)throw Error();
+   if(udpPairs.size<boostLimit)for(const udp of [peerUDP,back.udp]){
+    try{if(udp.getRecvBufferSize()<262144)udp.setRecvBufferSize(262144);}catch{/* Keep OS defaults when unsupported. */}
+   }
+   udpPairs.set(id,{stream,addresses:[peerUDP.address(),back.udp.address()]});
+   socket.write(reply(peerUDP.address().port,alias));reader.release();socket.resume();let front=null;
    peerUDP.on('message',(packet,peer)=>{if(!loopback(peer.address)||packet.length<4||packet[0]||packet[1]||packet[2])return;if(front&&(front.port!==peer.port||front.address!==peer.address))return;front=peer;back.udp.send(packet,back.port,'127.0.0.1');});
    back.udp.on('message',(packet,peer)=>{if(front&&loopback(peer.address)&&peer.port===back.port)peerUDP.send(packet,front.port,front.address);});peerUDP.on('error',()=>socket.destroy());back.udp.on('error',()=>socket.destroy());back.control.on('error',()=>socket.destroy());back.control.once('close',()=>socket.destroy());await once(socket,'close');
   }
- }catch{socket.destroy();}finally{reader.release();if(back?.close)back.close();else back?.destroy();try{peerUDP?.close();}catch{}tcp.delete(id);clients.delete(socket);if(entry){if(counted)entry.refs=Math.max(0,entry.refs-1);releaseIdle(entry);}announce();}}
+ }catch{socket.destroy();}finally{reader.release();if(back?.close)back.close();else back?.destroy();try{peerUDP?.close();}catch{}udpPairs.delete(id);tcp.delete(id);clients.delete(socket);if(entry){if(counted)entry.refs=Math.max(0,entry.refs-1);releaseIdle(entry);}announce();}}
  const server=net.createServer(async socket=>{if(!loopback(socket.remoteAddress)||closing)return socket.destroy();sockets.add(socket);socket.on('error',()=>{});socket.once('close',()=>sockets.delete(socket));const reader=socketReader(socket,{limit:65536,timeout:5000});try{const first=await reader.read(12);if(first.equals(signature)){const tail=await reader.read(4),header=Buffer.concat([first,tail]),length=header.readUInt16BE(14);if(length>256)throw Error();const source=publicSourceIP(parseProxySource(header,await reader.read(length)));if(!source)throw Error();await socks(socket,source,reader);}else{const rest=reader.release();socket.unshift(Buffer.concat([first,rest]));web.emit('connection',socket);socket.resume();}}catch{reader.release();socket.destroy();}});
  return{server,async listen(){server.listen(port,'127.0.0.1');await once(server,'listening');return server.address().port;},
+  udpEndpoints:()=>Array.from(udpPairs.values()),
   enforce(blocked){
    if(!Array.isArray(blocked))return;
    const denied=new Set(blocked);

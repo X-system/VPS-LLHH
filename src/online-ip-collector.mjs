@@ -3,6 +3,7 @@ import{promisify}from'node:util';
 import{componentValue}from'./component.mjs';
 import{publicSourceIP}from'./online-ip.mjs';
 import {resources,querySlot} from './resource-budget.mjs';
+import {transportObserver} from './transport-health.mjs';
 const invoke=promisify(execFile);
 const execute=(...args)=>querySlot(()=>invoke(...args));
 
@@ -22,6 +23,7 @@ export function normalizeXrayIPs(data,at,internalIP=()=>false){
  if(!data||typeof data!=='object'||Array.isArray(data)||data.users!==undefined&&!Array.isArray(data.users))throw Error('TCP在线IP数据不完整');const seen=new Set();return(data.users||[]).map(user=>{if(!/^[a-f0-9-]{36}$/.test(user?.email||'')||seen.has(user.email)||user.ips!==undefined&&!Array.isArray(user.ips))throw Error('TCP在线IP身份错误');seen.add(user.email);const ips=new Map();for(const row of user.ips||[]){const ip=publicSourceIP(row?.ip),time=Number(row?.lastSeen??row?.last_seen);if(!Number.isSafeInteger(time)||time<0)throw Error('TCP在线IP时间错误');if(ip&&!internalIP(ip))ips.set(ip,{ip,seen:Math.min(at,time<1e12?time*1000:time)});}return{userId:user.email,ips:[...ips.values()]};});
 }
 export function createIPCollector({store,request,runner=execute,fetchImpl=fetch,gateway,internalIP=()=>false,onChange=()=>{}}){
+ const transport=process.platform==='linux'&&gateway?.udpEndpoints?transportObserver(store):null;
  const probe=pairedProbes(runner,resources.probes);
  let busy=false,last='',stopped=false;
  async function tick(){if(busy||stopped)return;busy=true;try{
@@ -38,6 +40,8 @@ export function createIPCollector({store,request,runner=execute,fetchImpl=fetch,
     return{stream,complete,onlineComplete,users:users.filter(u=>ids.has(u.userId))};
    }catch{return{stream,complete:false,users:[]};}
   }));
+  // Diagnostics never hold up IP admission or snapshot publication.
+  if(transport&&!stopped)void transport.tick(config,status,lines,journal,gateway.udpEndpoints);
   gateway?.synchronizeHy2(lines.filter(l=>l.stream.startsWith('hy2.')));
   // The core tracks the gateway's internal return legs too. Only the external
   // gateway-side source belongs to the user; merge that source once.
@@ -45,5 +49,5 @@ export function createIPCollector({store,request,runner=execute,fetchImpl=fetch,
   const snapshot={version:1,at,lines};store.set('online-ip-local',store.seal(JSON.stringify(snapshot)));store.set('online-ip-leases',gateway?.activeLeases()||[]);
   const fingerprint=JSON.stringify(lines.map(l=>[l.stream,l.complete,l.users.map(u=>[u.userId,u.ips.map(p=>p.ip).sort()]).sort()]));if(fingerprint!==last){last=fingerprint;onChange(snapshot);}return snapshot;
  }finally{busy=false;}}
- return{tick,close(){stopped=true;}};
+ return{tick,close(){stopped=true;transport?.close();}};
 }
