@@ -1,0 +1,295 @@
+diff --git a/core/server/config.go b/core/server/config.go
+--- a/core/server/config.go
++++ b/core/server/config.go
+@@ -51,6 +51,11 @@
+ 	}
+ 	if c.QUICConfig.InitialStreamReceiveWindow == 0 {
+ 		c.QUICConfig.InitialStreamReceiveWindow = defaultStreamReceiveWindow
++		// Only auto-tune implicit defaults. Keep the original 8 MiB growth
++		// ceiling and 20 MiB total while allowing several slow destinations.
++		if c.QUICConfig.MaxStreamReceiveWindow == 0 && c.QUICConfig.InitialConnectionReceiveWindow == 0 && c.QUICConfig.MaxConnectionReceiveWindow == 0 {
++			c.QUICConfig.InitialStreamReceiveWindow = 4 << 20
++		}
+ 	} else if c.QUICConfig.InitialStreamReceiveWindow < 16384 {
+ 		return errors.ConfigError{Field: "QUICConfig.InitialStreamReceiveWindow", Reason: "must be at least 16384"}
+ 	}
+@@ -332,3 +337,16 @@
+ 		s.HookedReqAddr.Store(addr)
+ 	}
+ }
++
++// Require at least three blocked writers and the full initial
++// connection window before shortening the single-target timeout.
++func (q QUICConfig) pressureAt() int32 {
++	if q.InitialStreamReceiveWindow == 0 {
++		return 3
++	}
++	target := q.InitialConnectionReceiveWindow
++	if target == 0 {
++		return 3
++	}
++	return int32(min(uint64(1<<30), max(uint64(3), 1+(target-1)/q.InitialStreamReceiveWindow)))
++}
+diff --git a/core/server/server.go b/core/server/server.go
+--- a/core/server/server.go
++++ b/core/server/server.go
+@@ -6,8 +6,10 @@
+ 	"crypto/tls"
+ 	"errors"
+ 	"math/rand"
++	"net"
+ 	"net/http"
+ 	"sync"
++	"sync/atomic"
+ 	"time"
+ 
+ 	"github.com/apernet/quic-go"
+@@ -129,7 +131,7 @@
+ 	}
+ 	err := h3s.ServeQUICConn(conn)
+ 	// If the client is authenticated, we need to log the disconnect event
+-	if handler.authenticated {
++	if handler.authenticated.Load() {
+ 		if tl := s.config.TrafficLogger; tl != nil {
+ 			tl.LogOnlineState(handler.authID, false)
+ 		}
+@@ -144,7 +146,8 @@
+ 	config *Config
+ 	conn   *quic.Conn
+ 
+-	authenticated bool
++	stalled       atomic.Int32 // per authenticated QUIC connection
++	authenticated atomic.Bool
+ 	authMutex     sync.Mutex
+ 	authID        string
+ 	connID        uint32 // a random id for dump streams
+@@ -164,7 +167,7 @@
+ 	if r.Method == http.MethodPost && r.Host == protocol.URLHost && r.URL.Path == protocol.URLPath {
+ 		h.authMutex.Lock()
+ 		defer h.authMutex.Unlock()
+-		if h.authenticated {
++		if h.authenticated.Load() {
+ 			// Already authenticated
+ 			protocol.AuthResponseToHeader(w.Header(), protocol.AuthResponse{
+ 				UDPEnabled: !h.config.DisableUDP,
+@@ -178,8 +181,6 @@
+ 		actualTx := authReq.Rx
+ 		ok, id := h.config.Authenticator.Authenticate(h.conn.RemoteAddr(), authReq.Auth, actualTx)
+ 		if ok {
+-			// Set authenticated flag
+-			h.authenticated = true
+ 			h.authID = id
+ 			if h.config.IgnoreClientBandwidth {
+ 				// Ignore client bandwidth and use the configured congestion controller.
+@@ -199,6 +200,8 @@
+ 					congestion.UseConfigured(h.conn, h.config.CongestionConfig.Type, h.config.CongestionConfig.BBRProfile)
+ 				}
+ 			}
++			// Publish the identity only once it is ready for concurrent streams.
++			h.authenticated.Store(true)
+ 			// Auth OK, send response
+ 			protocol.AuthResponseToHeader(w.Header(), protocol.AuthResponse{
+ 				UDPEnabled: !h.config.DisableUDP,
+@@ -245,11 +248,15 @@
+ }
+ 
+ func (h *h3sHandler) ProxyStreamHijacker(ft http3.FrameType, stream *quic.Stream, err error) (bool, error) {
+-	if err != nil || !h.authenticated {
++	if err != nil || !h.authenticated.Load() {
+ 		return false, nil
+ 	}
+ 
+ 	switch ft {
++	case 0: // DATA cannot open an HTTP/3 request. Isolate this authenticated stream.
++		stream.CancelRead(0x10e)
++		stream.CancelWrite(0x10e)
++		return true, nil
+ 	case protocol.FrameTypeTCPRequest:
+ 		// StreamDispatcher only peeks the frame type. Consume it so ReadTCPRequest
+ 		// starts at address length, matching pre-upgrade StreamHijacker behavior.
+@@ -332,11 +339,20 @@
+ 	if !hooked {
+ 		_ = protocol.WriteTCPResponse(stream, true, "Connected")
+ 	}
++	tConn = &progressConn{Conn: tConn, stalled: &h.stalled, pressureAt: h.config.QUICConfig.pressureAt()}
+ 	streamStats.State.Store(StreamStateEstablished)
+ 	// Put back the data if the hook requested
+ 	if len(putback) > 0 {
+-		n, _ := tConn.Write(putback)
++		n, writeErr := tConn.Write(putback)
+ 		streamStats.Tx.Add(uint64(n))
++		if writeErr != nil {
++			_ = tConn.Close()
++			_ = stream.Close()
++			if h.config.EventLogger != nil {
++				h.config.EventLogger.TCPError(h.conn.RemoteAddr(), h.authID, reqAddr, writeErr)
++			}
++			return
++		}
+ 	}
+ 	// Start proxying
+ 	if trafficLogger != nil {
+@@ -453,3 +469,89 @@
+ 		l.EventLogger.UDPError(l.Conn.RemoteAddr(), l.AuthID, sessionID, err)
+ 	}
+ }
++
++// One writer per target. Inspect pending writes without interrupting them to
++// sample progress. Never retry a timed-out write: the peer may have received it.
++type progressConn struct {
++	net.Conn
++	stalled    *atomic.Int32
++	pressureAt int32
++	mu         sync.Mutex
++	started    time.Time
++	timer      *time.Timer
++	counted    bool
++	expired    bool
++	closed     bool
++}
++
++func (c *progressConn) Write(b []byte) (int, error) {
++	c.mu.Lock()
++	if c.closed {
++		c.mu.Unlock()
++		return 0, net.ErrClosed
++	}
++	c.started = time.Now()
++	if c.timer == nil {
++		c.timer = time.AfterFunc(time.Second, c.inspect)
++	}
++	c.mu.Unlock()
++	n, err := c.Conn.Write(b)
++	c.mu.Lock()
++	c.started = time.Time{}
++	if c.counted {
++		c.stalled.Add(-1)
++		c.counted = false
++	}
++	if c.expired && err == nil {
++		_ = c.Conn.SetWriteDeadline(time.Time{})
++		c.expired = false
++	}
++	c.mu.Unlock()
++	return n, err
++}
++func (c *progressConn) inspect() {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	if c.closed || c.started.IsZero() {
++		c.timer = nil
++		return
++	}
++	age := time.Since(c.started)
++	if age >= time.Second && !c.counted {
++		c.stalled.Add(1)
++		c.counted = true
++	}
++	// Escalate only when blocked writers could occupy most of the initial window.
++	// Only retire excess writers on the same QUIC connection, one at a time.
++	n := c.stalled.Load()
++	excess := age >= 2500*time.Millisecond && c.counted && n >= c.pressureAt && c.stalled.CompareAndSwap(n, n-1)
++	if excess {
++		c.counted = false
++	}
++	if age >= 5*time.Second || excess {
++		if c.counted {
++			c.stalled.Add(-1)
++			c.counted = false
++		}
++		c.expired = true
++		_ = c.Conn.SetWriteDeadline(time.Now())
++		c.timer = nil
++		return
++	}
++	c.timer.Reset(500 * time.Millisecond)
++}
++
++func (c *progressConn) Close() error {
++	c.mu.Lock()
++	c.closed = true
++	if c.timer != nil {
++		c.timer.Stop()
++		c.timer = nil
++	}
++	if c.counted {
++		c.stalled.Add(-1)
++		c.counted = false
++	}
++	c.mu.Unlock()
++	return c.Conn.Close()
++}
+diff --git a/core/server/progress_test.go b/core/server/progress_test.go
+new file mode 100644
+--- /dev/null
++++ b/core/server/progress_test.go
+@@ -0,0 +1,69 @@
++package server
++
++import (
++	"crypto/tls"
++	"errors"
++	"io"
++	"net"
++	"os"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++func TestProgressWriter(t *testing.T) {
++	var count atomic.Int32
++	a, b := net.Pipe()
++	defer b.Close()
++	c := &progressConn{Conn: a, stalled: &count, pressureAt: 5}
++	defer c.Close()
++	done := make(chan error, 1)
++	go func() { _, e := c.Write([]byte("abcdef")); done <- e }()
++	time.Sleep(3 * time.Second)
++	buf := make([]byte, 6)
++	if _, e := io.ReadFull(b, buf); e != nil || string(buf) != "abcdef" {
++		t.Fatal("delayed reader", e)
++	}
++	if err := <-done; err != nil || count.Load() != 0 {
++		t.Fatal("single slow writer", err)
++	}
++	if _, e := c.Write(buf); !errors.Is(e, os.ErrDeadlineExceeded) || count.Load() != 0 {
++		t.Fatal("timeout", e)
++	}
++}
++func TestCloseDuringWrite(t *testing.T) {
++	var count atomic.Int32
++	a, b := net.Pipe()
++	defer b.Close()
++	c := &progressConn{Conn: a, stalled: &count, pressureAt: 5}
++	done := make(chan error, 1)
++	go func() { _, e := c.Write([]byte("close")); done <- e }()
++	time.Sleep(1200 * time.Millisecond)
++	c.Close()
++	if err := <-done; err == nil || count.Load() != 0 {
++		t.Fatal("closed connection", err)
++	}
++	if _, e := c.Write([]byte("late")); !errors.Is(e, net.ErrClosed) {
++		t.Fatal(e)
++	}
++}
++
++func TestInitialGrowthWindow(t *testing.T) {
++	for _, v := range []uint64{0, 3 << 20, 8 << 20} {
++		c := Config{TLSConfig: TLSConfig{Certificates: []tls.Certificate{{}}}, QUICConfig: QUICConfig{InitialStreamReceiveWindow: v}}
++		// fill stops at the missing transport after validating all window settings.
++		if err := c.fill(); err == nil || c.QUICConfig.MaxConnectionReceiveWindow != 20<<20 || c.QUICConfig.MaxStreamReceiveWindow != 8<<20 {
++			t.Fatal("window ceilings")
++		}
++		expected := v
++		if expected == 0 {
++			expected = 4 << 20
++		}
++		if c.QUICConfig.InitialStreamReceiveWindow != expected {
++			t.Fatal("initial window", v)
++		}
++		if v == 0 && c.QUICConfig.pressureAt() != 5 {
++			t.Fatal("pressure threshold")
++		}
++	}
++}

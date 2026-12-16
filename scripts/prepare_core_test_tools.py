@@ -1,4 +1,4 @@
-"""Prepare checksum-pinned official cores for local-only integration fixtures."""
+"""Prepare checksum-pinned release cores for local-only integration fixtures."""
 import hashlib
 import io
 import json
