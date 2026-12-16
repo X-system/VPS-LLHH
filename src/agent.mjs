@@ -17,7 +17,8 @@ export function createAgent({driver}){
   try{
    let size=0;const chunks=[];
    for await(const chunk of req){size+=chunk.length;if(size>8*1024*1024)return answer(413,{error:'请求过大'});chunks.push(chunk);}
-   const payload=JSON.parse(Buffer.concat(chunks));
+   const payload=JSON.parse(chunks.length===1?chunks[0]:Buffer.concat(chunks,size));
+   chunks.length=0;
    if(typeof payload.action!=='string'||!/^[a-z][a-z0-9-]{0,39}$/.test(payload.action)||!payload.data||typeof payload.data!=='object'||Array.isArray(payload.data))return answer(400,{error:'系统请求格式错误'});
    actionName=payload.action;
    const emergency=['stop','stop-all','network-down','emergency-stop','protective-stop'].includes(payload.action);

@@ -59,15 +59,12 @@ export function createOnlineIPMonitor(store){
  }
  const policy=id=>{const r=prepared('SELECT threshold,action FROM cc_ip_policy WHERE user_id=?').get(id);return r||{threshold:0,action:'notify'};};
  function save(id,input,{touch=true}={}){const p=checkedIPPolicy(input),old=policy(id);if(touch&&p.action==='block'&&p.threshold>0){const pending=prepared('SELECT DISTINCT n.id,n.name FROM cc_grants g JOIN cc_nodes n ON n.id=g.node_id WHERE g.user_id=? AND g.enabled=1 AND n.removed IS NULL').all(id).filter(n=>store.get('next-info-'+n.id)?.onlineIp?.gateway!==true);if(pending.length)throw new HttpError(409,'这些服务器尚未准备好在线IP阻断，请先更新或等待同步：'+pending.map(n=>n.name).join('、'));}if(old.threshold===p.threshold&&old.action===p.action)return p;if(touch)prepared('UPDATE cc_nodes SET revision=revision+1 WHERE id IN (SELECT node_id FROM cc_grants WHERE user_id=?)').run(id);prepared('INSERT INTO cc_ip_policy VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET threshold=excluded.threshold,action=excluded.action').run(id,p.threshold,p.action);prepared('DELETE FROM cc_ip_alerts WHERE user_id=?').run(id);store.audit('设置在线IP监控',{id,...p});if(touch)alert(id);return p;}
- function accept(nodeId,report){if(report.onlineIps===undefined)return;const observed=report.onlineIps.at??report.sampledAt??now();if(!Number.isSafeInteger(observed)||observed<0||observed>now()+60000)throw new HttpError(400,'在线IP采样时间不正确');const grants=new Map();
- for(const row of prepared('SELECT user_id,stream FROM cc_grants WHERE node_id=?').all(nodeId)){
-  if(!grants.has(row.user_id))grants.set(row.user_id,new Set());
-  grants.get(row.user_id).add(row.stream);
- }
- const at=Math.min(observed,report.sampledAt??now(),now()),snapshot=checkedIPSnapshots(report.onlineIps,{at,allowed:(userId,stream)=>grants.get(userId)?.has(stream)});const internal=new Set(store.get('online-ip-server-addresses')||[]);for(const l of snapshot.lines)for(const u of l.users)u.ips=u.ips.filter(p=>!internal.has(p.ip));prepared('INSERT INTO cc_ip_samples VALUES(?,?,?) ON CONFLICT(node_id) DO UPDATE SET at=excluded.at,snapshot=excluded.snapshot WHERE excluded.at>=cc_ip_samples.at').run(nodeId,at,store.seal(JSON.stringify(snapshot)));if(now()-at<=15000)prepared('UPDATE cc_nodes SET contact=MAX(COALESCE(contact,0),?) WHERE id=? AND removed IS NULL').run(now(),nodeId);}
+ function accept(nodeId,report){if(report.onlineIps===undefined)return;const observed=report.onlineIps.at??report.sampledAt??now();if(!Number.isSafeInteger(observed)||observed<0||observed>now()+60000)throw new HttpError(400,'在线IP采样时间不正确');const previous=candidates(nodeId);const allowed=prepared('SELECT 1 FROM cc_grants WHERE node_id=? AND user_id=? AND stream=?');
+  const at=Math.min(observed,report.sampledAt??now(),now()),snapshot=checkedIPSnapshots(report.onlineIps,{at,allowed:(userId,stream)=>!!allowed.get(nodeId,userId,stream)});const internal=new Set(store.get('online-ip-server-addresses')||[]);for(const l of snapshot.lines)for(const u of l.users)u.ips=u.ips.filter(p=>!internal.has(p.ip));prepared('INSERT INTO cc_ip_samples VALUES(?,?,?) ON CONFLICT(node_id) DO UPDATE SET at=excluded.at,snapshot=excluded.snapshot WHERE excluded.at>=cc_ip_samples.at').run(nodeId,at,store.seal(JSON.stringify(snapshot)));if(now()-at<=15000)prepared('UPDATE cc_nodes SET contact=MAX(COALESCE(contact,0),?) WHERE id=? AND removed IS NULL').run(now(),nodeId);return previous;}
  // Never share decrypted samples or permissions across requests.
  function batch(){
   const nodes=new Map(),gateways=new Map();
+  const at=now();
   let proxy;
   const hasProxy=!!prepared("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cc_proxy'").get();
   function load(g){
@@ -80,7 +77,9 @@ export function createOnlineIPMonitor(store){
      const rows=prepared('SELECT user_id,ip FROM cc_ip_released WHERE node_id=? AND at>=? AND expires>?').all(g.node_id,sample.at,now());
      for(const r of rows)released.add(r.user_id+'|'+r.ip);
     }
-    nodes.set(g.node_id,{node:JSON.parse(g.snapshot),sample,parts,released});
+    const meta=prepared('SELECT snapshot,contact,removed FROM cc_nodes WHERE id=?').get(g.node_id);
+    const states=new Map(JSON.parse(meta.snapshot).lines.map(l=>[l.id,l.state]));
+    nodes.set(g.node_id,{states,removed:meta.removed!==null,contact:meta.contact,sample,parts,released});
    }
    return nodes.get(g.node_id);
   }
@@ -89,9 +88,9 @@ export function createOnlineIPMonitor(store){
    return gateways.get(g.node_id);
   }
   return function read(id){
-  const p=policy(id),grants=prepared('SELECT g.node_id,g.stream,n.contact,n.snapshot FROM cc_grants g JOIN cc_nodes n ON n.id=g.node_id WHERE g.user_id=? AND g.enabled=1 AND n.removed IS NULL').all(id),ips=new Map();let complete=true,observed=false,provenOnline=false;
-  for(const g of grants){const {node,sample,parts,released}=load(g),line=node.lines.find(l=>l.id===g.stream);if(line?.state==='stopped')continue;if(sample)observed=true;
-   const part=parts.get(g.stream);if(!sample||!part||g.contact===null||now()<sample.at||now()-sample.at>15000||now()-g.contact>20000){complete=false;continue;}
+  const p=policy(id),grants=prepared('SELECT g.node_id,g.stream FROM cc_grants g WHERE g.user_id=? AND g.enabled=1').all(id).filter(g=>!load(g).removed),ips=new Map();let complete=true,observed=false,provenOnline=false;
+  for(const g of grants){const {states,contact,sample,parts,released}=load(g);if(states.get(g.stream)==='stopped')continue;if(sample)observed=true;
+   const part=parts.get(g.stream);if(!sample||!part||contact===null||at<sample.at||at-sample.at>15000||at-contact>20000){complete=false;continue;}
    const user=part.users.get(id);if(user?.online===true)provenOnline=true;if(!(user?.complete??(!user&&part.onlineComplete===true?true:part.complete))){complete=false;continue;}
    for(const source of user?.ips||[]){if(released.size&&released.has(id+'|'+source.ip))continue;const entry=ips.get(source.ip)||{ip:source.ip,seen:source.seen,lines:[]};entry.sampledAt=Math.max(entry.sampledAt??0,sample.at);entry.seen=Math.max(entry.seen,source.seen);entry.lines.push({nodeId:g.node_id,stream:g.stream});ips.set(source.ip,entry);}
   }
@@ -100,11 +99,38 @@ export function createOnlineIPMonitor(store){
  }
  }
  function view(id){return batch()(id);}
- function alertNode(nodeId){
-  // Include users absent from the new snapshot so a falling count resets alerts.
-  const read=batch();
-  const rows=prepared('SELECT DISTINCT g.user_id FROM cc_grants g JOIN cc_ip_policy p ON p.user_id=g.user_id JOIN cc_users u ON u.id=g.user_id WHERE g.node_id=? AND p.threshold>0 AND u.deleted IS NULL').all(nodeId);
-  for(const {user_id:id} of rows)alert(id,read(id));
+ function candidates(nodeId,confirmed){
+  const ids=new Set(),at=now();
+  // A fresh positive on one authorized, running line is sufficient for the
+  // overview's online flag. Full IP counts still require all line snapshots.
+  const granted=confirmed&&prepared('SELECT 1 FROM cc_grants WHERE node_id=? AND stream=? AND user_id=? AND enabled=1');
+  const rows=nodeId?prepared('SELECT node_id,snapshot FROM cc_ip_samples WHERE node_id=?').iterate(nodeId):prepared('SELECT node_id,snapshot FROM cc_ip_samples').iterate();
+  for(const row of rows){
+   const data=JSON.parse(store.unseal(row.snapshot));
+   const meta=confirmed&&data.lines&&prepared('SELECT snapshot FROM cc_nodes WHERE id=? AND removed IS NULL AND contact>=?').get(row.node_id,at-20000);
+   const live=meta&&data.at<=at&&at-data.at<=15000?new Set(JSON.parse(meta.snapshot).lines.filter(l=>l.state!=='stopped').map(l=>l.id)):null;
+   for(const line of data.lines||[])for(const u of line.users){
+    if(u.online||u.ips?.length)ids.add(u.userId);
+    if(u.online===true&&live?.has(line.stream)&&!confirmed.has(u.userId)&&granted.get(row.node_id,line.stream,u.userId))confirmed.add(u.userId);
+   }
+   for(const u of data.sources||[])ids.add(u.userId);
+  }
+  return ids;
+ }
+ function alertNode(nodeId,previous){
+  // Include disappearing sources while their trials or alert rounds are open.
+  const ids=candidates(nodeId),read=batch();
+  for(const id of previous||[])ids.add(id);
+  for(const row of prepared('SELECT user_id FROM cc_ip_alerts UNION SELECT user_id FROM cc_ip_leases WHERE node_id=? AND expires>?').iterate(nodeId,now()))ids.add(row.user_id);
+  const granted=prepared('SELECT 1 FROM cc_grants g JOIN cc_ip_policy p ON p.user_id=g.user_id JOIN cc_users u ON u.id=g.user_id WHERE g.node_id=? AND g.user_id=? AND p.threshold>0 AND u.deleted IS NULL');
+  for(const id of ids)if(granted.get(nodeId,id))alert(id,read(id));
+ }
+ function monitor(){
+  const ids=candidates(),read=batch();
+  for(const r of prepared('SELECT user_id FROM cc_ip_alerts UNION SELECT user_id FROM cc_ip_trials UNION SELECT user_id FROM cc_ip_leases WHERE expires>?').iterate(now()))ids.add(r.user_id);
+  const all=prepared('SELECT id FROM cc_users WHERE deleted IS NULL').all();
+  observe(all);
+  for(const {id} of all)if(ids.has(id))alert(id,read(id));
  }
  function proxySnapshot(){const row=prepared("SELECT snapshot FROM cc_ip_samples WHERE node_id='@proxy'").get();return row?JSON.parse(store.unseal(row.snapshot)):null;}
  function acceptProxy(sources,complete=true){const at=now();const snapshot={version:1,at,complete,sources:sources.map(r=>({...r,ip:publicSourceIP(r.ip)})).filter(r=>r.ip)};prepared("INSERT INTO cc_ip_samples VALUES('@proxy',?,?) ON CONFLICT(node_id) DO UPDATE SET at=excluded.at,snapshot=excluded.snapshot").run(at,store.seal(JSON.stringify(snapshot)));for(const id of new Set(snapshot.sources.map(r=>r.userId)))alert(id);}
@@ -156,5 +182,5 @@ export function createOnlineIPMonitor(store){
   prepared('DELETE FROM cc_ip_released WHERE expires<=?').run(now());
  }
  function details(id){const value=display(id,view(id));return{...value,observation:{...observer.details(id,value),stable:value.counted}};}
- return{observe,display,denied,details,hint:observer.hint,forget:observer.forget,policy,save,batch,alertNode,accept,acceptProxy,nodeConnections,view,alert,admit,renew};
+ return{monitor,candidates,observe,display,denied,details,hint:observer.hint,forget:observer.forget,policy,save,batch,alertNode,accept,acceptProxy,nodeConnections,view,alert,admit,renew};
 }

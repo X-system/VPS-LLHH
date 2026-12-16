@@ -1,6 +1,7 @@
 import{trojanAddition}from'./protocol-addition.mjs';
 import{checkedIPPolicy}from'./online-ip.mjs';
 import{protectionRecovery}from'./protection-recovery.mjs';
+import{journalRows}from'./journal-rows.mjs';
 import{hy2SourceJournal}from'./hy2-sources.mjs';
 import{freeProxyPort}from'../apps/control-next/src/proxy-settings.mjs';
 import{listenPorts}from'./listen-ports.mjs';
@@ -103,7 +104,8 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
   unitFor(stream);const stopToken=tripFuse(directory,stream);
   await call('systemctl',['kill','--kill-whom=all','--signal=SIGKILL',unitFor(stream)]).catch(()=>{});
   const unit=unitFor(stream),current=await state();
-  await save({...current,desired:{...current.desired,[stream]:false}});
+  const protection={...current.protectiveStops};delete protection[stream];
+  await save({...current,protectiveStops:protection,desired:{...current.desired,[stream]:false}});
   await call('systemctl',['disable',unit]);await call('systemctl',['stop',unit]);
   await firewall.removeOwned([componentValue('vps-panel-')+stream.replace('.','-')]);return{...await status(stream),stopToken};
  }
@@ -315,10 +317,16 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
    return{uids,controlUid:accounts[componentValue('vps-panel')].uid,panelPort:Number(env.VPS_PORT),panelPorts:[Number(env.VPS_PORT),Number((await otherPanelEnvironment())?.VPS_PORT)].filter(Number.isInteger),publicIPv4,physicalInterface:iface||null,systemChangesEnabled:true,stopTokens:Object.fromEntries(['emergency','network','automation',...streams].map(name=>[name,readFuse(directory,name)]))};
  }
  const portChanges=createLinePortDriver({directory,coreDirectory,state,save,atomicWrite,call,runner,unitFor,firewall,inspect:actionInspect,status,validate:validateRelay,verifyListener:async(stream,port)=>{for(let attempt=0;attempt<8;attempt++){const profile=await status(stream),rows=listenPorts((await runner('/usr/bin/ss',['-H','-lntup'],{timeout:8000,maxBuffer:1024*1024,windowsHide:true})).stdout);if(profile.active&&rows.some(row=>row.port===port&&row.protocol===(stream.startsWith('hy2')?'udp':'tcp')&&row.pids.includes(profile.pid)))return true;await portWait(250);}return false;},guard:async config=>applyRules('guard',await guardRules(config),[['inet',componentValue('vps_panel_guard')]])});
- const collectIPSource=hy2SourceJournal({run:args=>call('journalctl',args,{maxBuffer:16*1024*1024,timeout:5000}),status,unitFor});
- const protection=protectionRecovery({load:state,save,stop,start:(stream,options)=>start(stream,{...options,protective:true}),status,readToken:stream=>readFuse(directory,stream),readAutomation:()=>readFuse(directory,'automation'),emergency:()=>tripped(directory,'emergency'),protectedCheck:guardStatus});
+ const collectIPSource=hy2SourceJournal({rows:runner===execute?journalRows:undefined,run:args=>call('journalctl',args,{maxBuffer:16*1024*1024,timeout:5000}),status,unitFor});
+ const protection=protectionRecovery({load:state,save,stop,start:(stream,options)=>start(stream,{...options,protective:true,expectedNetworkToken:null}),status,readToken:stream=>readFuse(directory,stream),readAutomation:()=>readFuse(directory,'automation'),emergency:()=>tripped(directory,'emergency'),protectedCheck:guardStatus,
+  canRecover:async stream=>{
+   if(await portChanges.pending())return false;
+   if(!stream.endsWith('.att'))return true;
+   const network=await networkStatus();
+   return !!network.up&&network.protected===true&&!tripped(directory,'network');
+  }});
  async function action(action,data={}){
-  if(action==='protective-stop')return protection.halt(data.reason);
+  if(action==='protective-stop')return protection.halt(data.reason,data.stream);
   if(action==='recover-protected'){await assertMaintenanceIdle();return protection.recover();}
   if(action==='online-ip-sources')return collectIPSource();
   if(action==='online-ip-state'){const current=await state();if(typeof data.ready!=='boolean'||data.secret!==current.relay?.onlineIp?.secret)throw new Error('在线IP网关配置已变化');await save({...current,relay:{...current.relay,onlineIp:{...current.relay.onlineIp,ready:data.ready}}});return{...current.relay.onlineIp,ready:data.ready};}

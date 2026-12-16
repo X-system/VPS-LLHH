@@ -35,7 +35,7 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
   });
   const controls=model?serverControls({store,model,coordinator}):null;
   const metrics=model?serverMetrics({store,model}):null;
-  function protectionAlerts(id,input){const faults=input.next?.protectiveStops;if(!Array.isArray(faults)||faults.length>lineIds.length||faults.some(f=>!lineIds.includes(f?.stream)||f.reason!=='guard'||!Number.isSafeInteger(f.at)))return;const node=model?.nodes().find(n=>n.id===id);if(!node)return;for(const line of node.lines){const fault=faults.find(f=>f.stream===line.id),key='next-line:'+id+':'+line.id;if(fault)observeIncident(store,key,{failed:true,type:'service.failed',line:line.name,body:`服务器「${node.name}」的「${line.name}」因出口保护异常已保护性停止，正在等待保护恢复。`});else if(['available','stopped'].includes(line.state))observeIncident(store,key,{failed:false,line:line.name,recoveryType:line.state==='stopped'?'monitor.closed':'monitor.recovered',recoveryBody:line.state==='stopped'?`「${line.name}」已主动停止，自动恢复已取消。`:`「${line.name}」已确认恢复运行。`});}}
+  function protectionAlerts(id,input){const faults=input.next?.protectiveStops;if(!Array.isArray(faults)||faults.length>lineIds.length||faults.some(f=>!lineIds.includes(f?.stream)||!['guard','access','metering'].includes(f.reason)||!Number.isSafeInteger(f.at)))return;const node=model?.nodes().find(n=>n.id===id);if(!node)return;for(const line of node.lines){const fault=faults.find(f=>f.stream===line.id),key='next-line:'+id+':'+line.id;if(fault)observeIncident(store,key,{failed:true,type:'service.failed',line:line.name,body:`服务器「${node.name}」的「${line.name}」因${fault.reason==='access'?'用户权限同步失败':fault.reason==='metering'?'流量统计异常':'出口保护异常'}已保护性停止。`});else if(['available','stopped'].includes(line.state))observeIncident(store,key,{failed:false,line:line.name,recoveryType:line.state==='stopped'?'monitor.closed':'monitor.recovered',recoveryBody:line.state==='stopped'?`「${line.name}」已主动停止，自动恢复已取消。`:`「${line.name}」已确认恢复运行。`});}}
   const paths = new Set([machinePath, enrollmentPath,'/machine/v2/update','/machine/v2/ip-admission']);
   const tcp=tcpJobs({store,coordinator});
   const jobs=configurationJobs({store,coordinator,fetch,tcp});
@@ -51,9 +51,9 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
     const script=readFileSync(new URL('../bootstrap-node.sh',import.meta.url),'utf8').replace('@@JOIN@@',Buffer.from(JSON.stringify(join)).toString('base64')).replace('@@CHECKSUM@@',createHash('sha256').update(bundle).digest('hex'));
     res.writeHead(200,{'Content-Type':'text/x-shellscript; charset=utf-8'});res.end(script);return true;
   }
-  function machine(path, envelope) {
+  function machine(path, envelope, {deferFull=false}={}) {
     try {
-      if(path==='/machine/v2/ip-admission')return coordinator.ipAdmission(envelope,input=>{if(!model)throw new HttpError(501,'当前实例不支持在线IP监控');if(input.operation==='snapshot'){model.onlineIPs.accept(input.nodeId,{sampledAt:input.at,onlineIps:input.snapshot});model.onlineIPs.renew(input.nodeId,input.leases||[],input.at);model.onlineIPs.alertNode(input.nodeId);return{allowed:true,blocked:model.onlineIPs.denied(input.nodeId,input.leases)};}const granted=store.db.prepare('SELECT 1 FROM cc_grants g JOIN cc_users u ON u.id=g.user_id WHERE g.node_id=? AND g.user_id=? AND g.stream=? AND g.enabled=1 AND u.deleted IS NULL AND u.enabled=1').get(input.nodeId,input.userId,input.stream);if(!granted&&!input.release)return{allowed:false,reason:'用户或线路未授权'};return model.onlineIPs.admit(input);});
+      if(path==='/machine/v2/ip-admission')return coordinator.ipAdmission(envelope,input=>{if(!model)throw new HttpError(501,'当前实例不支持在线IP监控');if(input.operation==='snapshot'){const previous=model.onlineIPs.accept(input.nodeId,{sampledAt:input.at,onlineIps:input.snapshot});model.onlineIPs.renew(input.nodeId,input.leases||[],input.at);model.onlineIPs.alertNode(input.nodeId,previous);return{allowed:true,blocked:model.onlineIPs.denied(input.nodeId,input.leases)};}const granted=store.db.prepare('SELECT 1 FROM cc_grants g JOIN cc_users u ON u.id=g.user_id WHERE g.node_id=? AND g.user_id=? AND g.stream=? AND g.enabled=1 AND u.deleted IS NULL AND u.enabled=1').get(input.nodeId,input.userId,input.stream);if(!granted&&!input.release)return{allowed:false,reason:'用户或线路未授权'};return model.onlineIPs.admit(input);});
       if(path==='/machine/v2/update'){
         let bundle;
         // Authenticate before accessing the installation cache, including when it is missing.
@@ -63,7 +63,7 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
         });
         return{metadata,archive:bundle.toString('base64')};
       }
-      return path === enrollmentPath ? coordinator.enroll(envelope) : coordinator.exchange(envelope);
+      return path === enrollmentPath ? coordinator.enroll(envelope) : coordinator.exchange(envelope,deferFull);
     }catch(error){if([400,401].includes(error.status))error.silent=true;throw error;}
   }
   function disconnectView(id){const task=store.db.prepare("SELECT id FROM next_tasks WHERE node_id=? AND operation='node.disconnect' ORDER BY created DESC,rowid DESC LIMIT 1").get(id);return task?coordinator.taskView(task.id):null;}
@@ -76,7 +76,10 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
       return{domains:await cloudflareDomains({token:store.unseal(secret),fetch}).matching(info.publicIPv4),currentDomain:cert.certificateDomain||cert.domain||null};
     }
     if (path === 'nodes' && method === 'GET') return {nodes: coordinator.nodes()};
-    if(path==='state'&&method==='GET')return{nodes:coordinator.nodes().map(n=>({...n,info:store.get('next-info-'+n.id)||null,disconnect:disconnectView(n.id),job:store.get('next-job-'+n.id)||null,tcpJob:tcp.view(n.id),service:controls?.view(n.id),metrics:metrics?.view(n.id)})),cloudflare:!!store.get('next-cf-token'),bandwidthNotifications:{configured:!!store.get('bark'),enabled:notificationProfiles(store).enabled!==false&&notificationProfiles(store)[notificationProfiles(store).active].events.includes('host.bandwidth')},communication:{preferred:origins[0]||null,origins}};
+    if(path==='state'&&method==='GET'){
+     const nodes=metrics?model.nodes():[];
+     return{nodes:coordinator.nodes().map(n=>({...n,info:store.get('next-info-'+n.id)||null,disconnect:disconnectView(n.id),job:store.get('next-job-'+n.id)||null,tcpJob:tcp.view(n.id),service:controls?.view(n.id),metrics:metrics?.view(n.id,nodes)})),cloudflare:!!store.get('next-cf-token'),bandwidthNotifications:{configured:!!store.get('bark'),enabled:notificationProfiles(store).enabled!==false&&notificationProfiles(store)[notificationProfiles(store).active].events.includes('host.bandwidth')},communication:{preferred:origins[0]||null,origins}};
+    }
     const disconnect=/^nodes\/([A-Za-z0-9_-]{1,80})\/disconnect$/.exec(path);
     if(disconnect&&method==='POST'){
       if(input.confirmed!==true)throw new HttpError(400,'请确认断开服务器');

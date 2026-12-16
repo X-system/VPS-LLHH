@@ -11,13 +11,14 @@ import {certificate} from './tls-fixture.mjs';
 import {openControlState} from '../apps/control-next/src/state.mjs';
 import {createWorker} from '../apps/control-next/src/worker.mjs';
 import {controlTransport, exchangeOnce} from '../apps/control-next/src/transport.mjs';
-import {enrollmentPath} from '../apps/control-next/src/protocol.mjs';
+import {enrollmentPath,machinePath,identity,signed,verified} from '../apps/control-next/src/protocol.mjs';
+import {randomUUID,createPrivateKey} from 'node:crypto';
 import {startControlNext} from '../apps/control-next/src/server.mjs';
 
 const tls = certificate();
-async function fixture(t, next = true,communicationPort) {
+async function fixture(t, next = true,communicationPort,clock) {
   const directory = mkdtempSync(join(tmpdir(), 'llhh-next-http-'));
-  const app = await createApp({directory: join(directory, 'controller'), controller: true, controlNext: next,communicationPort, password: 'fixture-only', origin: 'https://127.0.0.1', tls, healthEnabled: false});
+  const app = await createApp({directory: join(directory, 'controller'), controller: true, controlNext: next,communicationPort,clock, password: 'fixture-only', origin: 'https://127.0.0.1', tls, healthEnabled: false});
   const state = openControlState(join(directory, 'agent'));
   app.store.set('onboarded', true);
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
@@ -124,4 +125,55 @@ test('同一来源连续 100 次准入后，独立快照与心跳仍可完成',a
  assert.equal(snapshot.allowed,true);
  assert.notEqual(snapshot.monitoring,'unknown');
  await exchangeOnce(worker,transport);
+});
+
+test('同一 HTTPS 来源十个签名节点跨分钟心跳、分片和快照独立计数，伪造身份不消耗节点额度', {timeout:90000},async t=>{
+ let now=Date.now();
+ const f=await fixture(t,true,undefined,()=>now),headers=await f.login();
+ const send=controlTransport(f.base,{ca:tls.cert}),nodes=[],ipPath='/machine/v2/ip-admission';
+ for(let i=0;i<10;i++){
+  const name='shared-'+i,invite=(await f.call(f.prefix+'control-next/invites',{method:'POST',value:{name,role:'relay'},headers})).data;
+  const keys=identity(),key=createPrivateKey(keys.privateKey),nodeId=randomUUID();
+  const enrolled=verified('enrolled',await send(enrollmentPath,signed('enroll',{inviteId:invite.id,secret:invite.secret,nodeId,publicKey:keys.publicKey,ipv4:'192.0.2.10'},key)),invite.controllerKey);
+  assert.equal(enrolled.nodeId,nodeId);
+  nodes.push({key,nodeId,name,pub:invite.controllerKey,seq:0,revision:0});
+ }
+ async function beat(n){
+  const sequence=++n.seq;
+  const report={sequence,sampledAt:now,counters:[],presence:[],configSync:1,receivedRevision:n.revision,appliedRevision:n.revision,snapshot:{nodeId:n.nodeId,serverName:n.name,role:'relay',lines:[]}};
+  const result=verified('response',await send(machinePath,signed('exchange',{nodeId:n.nodeId,sequence,report,receipts:[]},n.key)),n.pub);
+  assert.equal(result.report.ack,sequence);
+  n.revision=result.report.command.transfer?.header.revision??result.report.command.revision;
+ }
+ async function snapshot(n,key=n.key){
+  const nonce=randomUUID();
+  const reply=verified('ip-admission',await send(ipPath,signed('ip-admission-request',{nodeId:n.nodeId,at:now,nonce,operation:'snapshot',snapshot:{version:1,lines:[]},leases:[]},key)),n.pub);
+  assert.equal(reply.nonce,nonce);assert.equal(reply.allowed,true);
+ }
+ async function page(n){
+  const nonce=randomUUID();
+  const reply=verified('config-page',await send(machinePath,signed('config-page-request',{operation:'config-page',nodeId:n.nodeId,at:now,nonce,sequence:n.seq,index:0},n.key)),n.pub);
+  assert.equal(reply.nonce,nonce);assert.equal(reply.part,'fixture');
+ }
+ for(let second=0;second<60;second++){
+  if(second%3===0)await Promise.all(nodes.map(beat));
+  if(second%5===0)await Promise.all(nodes.map(n=>snapshot(n)));
+  if(second===0){
+   // A minimal encrypted test page exercises purpose-specific verification.
+   for(const n of nodes)f.app.store.db.prepare('INSERT INTO next_config_pages VALUES(?,?,0,?)').run(n.nodeId,n.seq,f.app.store.seal('fixture'));
+   await Promise.all(nodes.map(page));
+   await assert.rejects(snapshot(nodes[0],nodes[1].key));
+   await Promise.all(nodes.map(n=>snapshot(n)));
+  }
+  now+=1000;
+ }
+ now-=1000;
+ // Exactly 120 valid snapshots, plus one bad signature that must not count.
+ for(let i=13;i<120;i++)await snapshot(nodes[0]);
+ await assert.rejects(snapshot(nodes[0]));
+ await snapshot(nodes[1]);await beat(nodes[0]);
+ now+=1000;
+ await Promise.all(nodes.map(n=>snapshot(n)));
+ await Promise.all(nodes.map(beat));
+ assert.equal(f.app.store.db.prepare('SELECT COUNT(*) n FROM next_config_pages').get().n,0);
 });

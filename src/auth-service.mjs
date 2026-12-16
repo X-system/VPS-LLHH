@@ -1,3 +1,5 @@
+import {resources} from './resource-budget.mjs';
+import {statementCache} from './statements.mjs';
 import{controllerAuthorizationValid}from'./controller-mode.mjs';
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
@@ -10,9 +12,11 @@ import { decrypt,RateLimiter } from './security.mjs';
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 export function createAuthService({directory,clock=Date.now}){
   const db=new DatabaseSync(join(directory,'panel.sqlite'),{readOnly:true});
+  db.exec(`PRAGMA cache_size=-${resources.cacheKiB}`);
   const key=readFileSync(join(directory,'master.key'));
   const limiter=new RateLimiter({max:200,window:1000,capacity:16,clock});
-  function get(name){const row=db.prepare('SELECT value FROM config WHERE key=?').get(name);return row?JSON.parse(row.value):undefined;}
+  const prepare=statementCache(db);
+  function get(name){const row=prepare('SELECT value FROM config WHERE key=?').get(name);return row?JSON.parse(row.value):undefined;}
   const server=http.createServer(async(req,res)=>{
     const answer=(ok,id='')=>{res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({ok,id}));};
     try{
@@ -33,24 +37,24 @@ export function createAuthService({directory,clock=Date.now}){
       // Resolve to a user first so quotas, revocation and accounting remain identical.
       if(separator<0){
         if(!/^[A-Za-z0-9_-]{24,128}$/.test(payload.auth))return answer(false);
-        const matches=[];
-        for(const row of db.prepare('SELECT id,credentials FROM users').all()){
+        let match;
+        for(const row of prepare('SELECT id,credentials FROM users').iterate()){
           const credentials=JSON.parse(decrypt(row.credentials,key));
           if(credentials.hy2LegacyAuth!==true)continue;
           const actual=Buffer.from(payload.auth),expected=Buffer.from(credentials.hy2);
-          if(actual.length===expected.length&&timingSafeEqual(actual,expected))matches.push(row.id);
+          if(actual.length===expected.length&&timingSafeEqual(actual,expected)){if(match)return answer(false);match=row.id;}
         }
-        if(matches.length!==1)return answer(false);
-        id=matches[0];password=payload.auth;
+        if(!match)return answer(false);
+        id=match;password=payload.auth;
       }
       if(!uuid.test(id)||!password)return answer(false);
       const runtime=get('runtime');if(!runtime||runtime.maintenance||runtime.emergencyStop||get('settings')?.role!=='relay')return answer(false);
       if(!controllerAuthorizationValid({get,clock}))return answer(false);
-      const user=db.prepare('SELECT * FROM users WHERE id=?').get(id);
+      const user=prepare('SELECT * FROM users WHERE id=?').get(id);
       if(!user||!user.enabled||(user.expires!==null&&user.expires<=clock())||!JSON.parse(user.protocols).includes('hy2')||!JSON.parse(user.exits).includes(route[1]))return answer(false);
-      const permissions=db.prepare('SELECT lines FROM user_lines WHERE user_id=?').get(id);
+      const permissions=prepare('SELECT lines FROM user_lines WHERE user_id=?').get(id);
       if(permissions&&!JSON.parse(permissions.lines).includes('hy2.'+route[1]))return answer(false);
-      const total=db.prepare('SELECT up,down FROM totals WHERE user_id=?').get(id);
+      const total=prepare('SELECT up,down FROM totals WHERE user_id=?').get(id);
       if(user.quota!==null&&(total?.up||0)+(total?.down||0)>=user.quota)return answer(false);
       const credentials=JSON.parse(decrypt(user.credentials,key));
       const actual=Buffer.from(password),secret=Buffer.from(credentials.hy2);

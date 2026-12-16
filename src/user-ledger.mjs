@@ -1,10 +1,12 @@
 import{trafficPeriod}from'./line-usage.mjs';
 import{HttpError}from'./validation.mjs';
 
-export function usageDay(now){return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);}
+const shanghaiDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'});
+export function usageDay(now){return shanghaiDate.format(now);}
 export function addUserUsage(store,{userId,up,down,at}){
+ const prepare=store.prepare??store.db.prepare.bind(store.db);
  const period=trafficPeriod(at).id,day=usageDay(at);
- store.db.prepare('INSERT INTO user_days VALUES(?,?,?,?,?) ON CONFLICT(user_id,day) DO UPDATE SET up=up+excluded.up,down=down+excluded.down').run(userId,day,period,up,down);
+ prepare('INSERT INTO user_days VALUES(?,?,?,?,?) ON CONFLICT(user_id,day) DO UPDATE SET up=up+excluded.up,down=down+excluded.down').run(userId,day,period,up,down);
 }
 export function userUsage(store,id){
  const month=trafficPeriod(store.clock()).id,day=usageDay(store.clock());

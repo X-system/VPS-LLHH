@@ -41,8 +41,9 @@ export async function createHeadlessNode({store,origin,request=agentRequest,tran
   if(!targets.length&&candidates.length)targets.push(candidates[0]);
   for(const target of targets){
    try{
-    const response=await (transport||controlTransport(target))(machinePath,envelope);
-    await worker.acceptResponse(response);
+    const send=transport||controlTransport(target);
+    const response=await send(machinePath,envelope);
+    await worker.acceptResponse(response,send);
     if(store.get('next-disconnected'))throw new Error('服务器已断开总控');
     if(!response.value.report)throw new Error('总控尚未确认用户权限报告');
     const name=response.value.report.serverName;if(typeof name==='string'&&name.trim()&&name.length<=48)store.set('settings',{...store.get('settings'),serverName:name});

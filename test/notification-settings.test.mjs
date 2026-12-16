@@ -40,3 +40,15 @@ test('线路真实运行与ATT握手联合判断，主动停机独立通知；�
  system.profiles['hy2.att'].active=true;system.desired['hy2.att']=true;system.network.up=false;assert.equal(connectionStates(f.store,system).lines.find(r=>r.id==='hy2.att').status,'error');evaluateConnectionAlerts(f.store,system);f.advance(180000);evaluateConnectionAlerts(f.store,system);assert.equal(f.store.db.prepare("SELECT COUNT(*) AS n FROM events WHERE type='service.failed'").get().n,1);
  f.store.set('settings',{...f.store.get('settings'),role:'exit'});f.store.set('network-config',f.store.seal(JSON.stringify({peers:[{publicKey:key,name:'测试中转',address:'10.76.0.2'}]})));evaluateConnectionAlerts(f.store,system);f.advance(180000);evaluateConnectionAlerts(f.store,system);assert.equal(f.store.db.prepare("SELECT COUNT(*) AS n FROM events WHERE type='upstream.disconnected'").get().n,1);system.network.up=true;system.network.peers[0].handshakeAt=f.clock();evaluateConnectionAlerts(f.store,system);assert.equal(f.store.db.prepare("SELECT COUNT(*) AS n FROM events WHERE type='upstream.connected'").get().n,1);
 });
+
+test('权限保护停线显示具体原因且不误报管理员主动停止',async t=>{
+ const {store}=await fixture(t);
+ store.set('runtime',{maintenance:false,emergencyStop:false});
+ const stream='hy2.att',profiles={[stream]:{active:false,state:'inactive'}};
+ const system={profiles,desired:{[stream]:false},protectiveStops:[{stream,reason:'access'}]};
+ const line=connectionStates(store,system).lines.find(l=>l.id===stream);
+ assert.equal(line.status,'error');
+ assert.match(line.detail,/权限同步失败/);
+ evaluateConnectionAlerts(store,system);
+ assert.equal(store.db.prepare("SELECT count(*) n FROM events WHERE type='service.stopped'").get().n,0);
+});

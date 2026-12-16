@@ -18,6 +18,11 @@ export function connectionStates(store,system){
   if(status==='normal'&&!blocked&&id.endsWith('.att')&&!tunnelReady){status='error';detail='ATT隧道未就绪或超过3分钟没有握手';}
   const protectedStops=store.get('fault-stopped-lines')||{},protectedStop=protectedStops[id];
   if(protectedStop&&!manuallyStopped(store,'line:'+id,id)&&!(profile?.active&&store.get('collector-health.'+id)?.ok&&store.get('collector-health.'+id).at>=protectedStop.at)){status='error';detail=protectedStop.reason;}
+  const fault=system?.protectiveStops?.find(f=>f.stream===id);
+  if(fault&&!blocked){
+   status='error';
+   detail=({access:'用户权限同步失败',metering:'流量统计异常',guard:'出口保护异常'}[fault.reason]||'线路故障')+'，已保护性停止';
+  }
   return{id,name,status,active:!!profile?.active,wanted:!!wanted,detail};
  });
  return{lines,upstream,tunnelReady};

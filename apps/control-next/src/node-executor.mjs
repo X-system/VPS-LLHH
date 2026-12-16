@@ -1,5 +1,4 @@
 import {randomUUID} from 'node:crypto';
-import * as acme from 'acme-client';
 import {checkedOperation} from './protocol.mjs';
 import {networkIdentity,readSecret,saveNetwork,saveRelay,serviceAction} from '../../../src/deployment.mjs';
 import {certificateInfo} from '../../../src/certificates.mjs';
@@ -24,6 +23,7 @@ export function nodeExecutor({store,request}){
    }
    if(operation==='certificate.prepare'){
     const existing=readSecret(store,'next-csr'),pair=existing?.domain===args.domain?existing:null;
+    const acme=pair?null:await import('acme-client');
     const[key,csr]=pair?[pair.key,pair.csr]:await acme.crypto.createCsr({commonName:args.domain,altNames:[args.domain]},await acme.crypto.createPrivateEcdsaKey());
     store.set('next-csr',store.seal(JSON.stringify({domain:args.domain,key:key.toString(),csr:csr.toString()})));
     return{ok:true,data:{domain:args.domain,csr:csr.toString()}};

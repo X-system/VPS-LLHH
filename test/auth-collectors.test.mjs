@@ -129,3 +129,12 @@ test('总控离线多日仍使用已接收权限，首次未授权、用户到�
  f.store.db.prepare('UPDATE users SET expires=? WHERE id=?').run(f.store.clock()-1,f.id);assert.equal((await f.request()).ok,false);f.store.db.prepare('UPDATE users SET expires=NULL,enabled=0 WHERE id=?').run(f.id);assert.equal((await f.request()).ok,false);
  f.store.db.prepare('UPDATE users SET enabled=1 WHERE id=?').run(f.id);f.store.set('runtime',{maintenance:true,emergencyStop:false});assert.equal((await f.request()).ok,false);
 });
+test('HY2权限复核仅请求在线名单，不因额外流量接口异常而停线',async()=>{
+ const id=randomUUID(),paths=[];
+ const rows=await readHy2({port:19003,secret:'x'.repeat(32)},{onlineOnly:true,fetchImpl:async url=>{
+  paths.push(new URL(url).pathname);
+  return {ok:true,json:async()=>({[id]:2})};
+ }});
+ assert.deepEqual(paths,['/online']);
+ assert.deepEqual(rows,[{id,connections:2,up:null,down:null}]);
+});

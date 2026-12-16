@@ -130,14 +130,13 @@ export async function createApp(options = {}) {
   const pairing=createPairing({store,channel:pairingChannel,request:systemRequest,origin:options.origin,tls,transport:options.pairingTransport,fetchImpl:options.fetchImpl,allowLocal:!!options.allowLocalPairing,applyServices:options=>onboarding.apply({},options)});
   const machineLimit=max=>new RateLimiter({max,window:60000,capacity:1024,clock:store.clock});
   const pairingLimiter=machineLimit(60),legacyReports=machineLimit(60);
-  // Keys are socket addresses, never caller-provided identities. Keep separate
-  // budgets for heartbeats and IP monitoring even behind a shared NAT.
+  // Bound unauthenticated traffic by socket address, including behind NAT.
+  // The coordinator separately charges verified identities and operations.
   const machineLimits=new Map([
-    ['/machine/v2/exchange',machineLimit(180)],
+    ['/machine/v2/exchange',machineLimit(1024)],
     ['/machine/v2/update',machineLimit(60)],
     ['/machine/v2/ip-admission',machineLimit(1440)]
   ]);
-  const snapshots=machineLimit(120),admissions=machineLimit(1200);
   if (options.httpFallback&&(!options.origin||new URL(options.origin).protocol!=='http:'||isIP(new URL(options.origin).hostname)!==4)) {store.close();throw new Error('临时HTTP入口仅支持明确的IPv4地址');}
   if (options.production && !tls&&!options.httpFallback) { store.close(); throw new Error('生产环境必须配置 HTTPS'); }
   const json = (res, status, payload, extra = {}) => {
@@ -205,8 +204,7 @@ export async function createApp(options = {}) {
         const address=req.socket.remoteAddress;
         if(req.method!=='POST'||!req.socket.encrypted||!(machineLimits.get(pathname)??pairingLimiter).allow(address))return res.destroy();
         const envelope=await machineBody(1024*1024);
-        if(pathname==='/machine/v2/ip-admission'&&!(envelope.value?.operation==='snapshot'?snapshots:admissions).allow(address))return res.destroy();
-        return json(res,200,controlNext.machine(pathname,envelope));
+        return json(res,200,await controlNext.machine(pathname,envelope,{deferFull:true}));
       }
       const diagnosticSuffix=pathname.startsWith(prefix)?pathname.slice(prefix.length):null;
       diagnosticResource=assets.has(diagnosticSuffix)?diagnosticSuffix||'index.html':controllerAssets.has(diagnosticSuffix)||['panel.css','appearance.css'].includes(diagnosticSuffix)?diagnosticSuffix:diagnosticSuffix?.startsWith('api/')?'api/'+(['meta','session','bootstrap','onboarding','diagnostics','diagnostic-log','client-diagnostics','services','certificate','panel-network','updates','controller','users','settings','health','logs','bark','network','relay','notification-settings','notification-test'].includes(diagnosticSuffix.split('/')[1])?diagnosticSuffix.split('/')[1]:'other'):null;
@@ -332,7 +330,7 @@ export async function createApp(options = {}) {
       if(controller){
         if(controlNext&&(suffix.startsWith('api/controller/backup/')||['api/tcp-acceleration','api/controller-system/logs','api/updates','api/updates/logs'].includes(suffix)))throw new HttpError(404,'新总控不提供此功能');
         const shared=new Set(['api/diagnostic-log','api/diagnostics','api/audit','api/att-communication','api/health','api/onboarding','api/logout','api/entrance/rotate','api/settings','api/appearance','api/account','api/bark','api/bark/test','api/notification-settings','api/notification-settings/test','api/notification-settings/preview','api/notification-control','api/notification-test','api/alerts','api/tcp-acceleration','api/controller-system/logs','api/certificate','api/panel-network','api/updates','api/updates/logs']);
-        if(suffix.startsWith('api/controller/')){if(!store.get('onboarded'))throw new HttpError(409,'请先完成总控首次设置');return json(res,200,await controller.api(suffix.slice(15),req.method,['GET','HEAD'].includes(req.method)?null:await body(req,12*1024*1024),origin));}
+        if(suffix.startsWith('api/controller/')){if(!store.get('onboarded'))throw new HttpError(409,'请先完成总控首次设置');return json(res,200,await controller.api(suffix.slice(15),req.method,['GET','HEAD'].includes(req.method)?null:await body(req,12*1024*1024),origin,new URLSearchParams(req.url.split('?')[1]||'')));}
         if(!shared.has(suffix))throw new HttpError(404,'总控不提供该节点操作');
       }
       if(controller&&suffix==='api/controller-system/logs'&&req.method==='GET'){if(!systemRequest)throw new HttpError(501,'此实例未连接Linux系统管理器');return json(res,200,await systemRequest('logs',{target:'tcp-apply'}));}

@@ -71,3 +71,17 @@ test('统计接口瞬时失败复测成功后继续计量，不停止有限额�
 });
 
 test('出口保护故障使用可恢复的保护性停止，不写成维护停机；保护恢复后继续恢复原线路',async t=>{const f=await fixture(t);let faults=[],guard=false,recover=true;const request=async(action,data)=>{f.calls.push([action,data]);if(action==='status')return{profiles:f.profiles,desired:{'hy2.att':true},autoRepair:true,guardPresent:guard,protectiveStops:faults};if(action==='repair-guard')return{protected:guard};if(action==='protective-stop'){faults=[{stream:'hy2.att',reason:'guard',at:f.store.clock()}];f.profiles['hy2.att']={active:false,state:'inactive',epoch:null};return{faults};}if(action==='recover-protected'){if(recover){faults=[];f.profiles['hy2.att']={active:true,state:'active',epoch:'recovered'};}return{faults};}return{};};const worker=createRuntimeWorker({...f,request,collectHy2:async()=>[],kick:async()=>{}});await worker.tick();assert.ok(f.calls.some(([a])=>a==='protective-stop'));assert.ok(!f.calls.some(([a])=>a==='stop-all'));assert.equal(f.store.get('runtime').maintenance,false);assert.equal(f.store.get('protective-stops').length,1);guard=true;recover=false;await worker.tick();assert.ok(!f.calls.some(([a])=>a==='repair-profile'),'保护恢复中的线路不能绕过退避流程走通用修复');recover=true;await worker.tick();assert.ok(f.calls.some(([a])=>a==='recover-protected'));assert.equal(f.store.get('protective-stops').length,0);});
+test('权限复核在线名单瞬时失败重试，持续失败记录单线路保护原因',async t=>{
+ for(const fail of [false,true]){
+  const f=await fixture(t);let count=0;
+  const worker=createRuntimeWorker({...f,request:async(action,data)=>{
+   if(action==='status')return{profiles:f.profiles,desired:{'hy2.att':true},autoRepair:true};
+   if(action==='protective-stop'){assert.deepEqual(data,{stream:'hy2.att',reason:'access'});return{faults:[data]};}
+   return f.request(action,data);
+  },collectHy2:async()=>{if(++count===1||(!fail&&count===3))return[];throw Error('timeout');}});
+  await worker.tick();
+  assert.equal(count,fail?4:3);
+  assert.equal(f.store.get('protective-stops')[0]?.reason,fail?'access':undefined);
+  assert.equal(f.calls.some(([name])=>name==='stop'),false);
+ }
+});

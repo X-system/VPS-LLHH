@@ -18,15 +18,15 @@ export function serverMetrics({store,model}){
  function accept(id,report){
   const raw=report.next?.measurements,now=store.clock();if(!raw||!Number.isSafeInteger(raw.at)||raw.at>now+60000||raw.at<0)return;
   const at=Math.min(raw.at,report.sampledAt??now,now),h=raw.host;
-  const allowed=new Map(store.db.prepare('SELECT user_id,stream FROM cc_grants WHERE node_id=? AND enabled=1').all(id).map(r=>[r.user_id+':'+r.stream,true]));
+  const allowed=store.db.prepare('SELECT 1 FROM cc_grants WHERE node_id=? AND user_id=? AND stream=? AND enabled=1');
   const online=new Set(report.presence.filter(p=>p.online).map(p=>p.userId)),seen=new Set(),connections=[];
-  for(const r of Array.isArray(raw.connections)?raw.connections.slice(0,10000):[]){if(!online.has(r?.userId)||seen.has(r.userId)||!Array.isArray(r.lines))continue;seen.add(r.userId);const lines=[...new Set(r.lines)].filter(s=>lineIds.includes(s)&&allowed.has(r.userId+':'+s)&&report.snapshot.lines.some(l=>l.id===s&&l.state==='available'));if(lines.length)connections.push({userId:r.userId,lines});}
+  for(const r of Array.isArray(raw.connections)?raw.connections.slice(0,10000):[]){if(!online.has(r?.userId)||seen.has(r.userId)||!Array.isArray(r.lines))continue;seen.add(r.userId);const lines=[...new Set(r.lines)].filter(s=>lineIds.includes(s)&&allowed.get(id,r.userId,s)&&report.snapshot.lines.some(l=>l.id===s&&l.state==='available'));if(lines.length)connections.push({userId:r.userId,lines});}
   store.set('next-measurements-'+id,{at,host:h&&Number.isSafeInteger(h.at)&&h.at<=raw.at&&h.at>=0&&finite(h.up)&&finite(h.down)?{at:Math.min(h.at,at),up:h.up,down:h.down}:null,connections});
  }
  const fresh=value=>value&&store.clock()>=value.at&&store.clock()-value.at<=FRESH;
  const currentUsers=id=>store.db.prepare('SELECT DISTINCT p.user_id FROM cc_presence p JOIN cc_users u ON u.id=p.user_id JOIN cc_nodes n ON n.id=p.node_id WHERE p.node_id=? AND u.deleted IS NULL AND u.enabled=1 AND (u.expires IS NULL OR u.expires>?) AND p.online=1 AND p.at>? AND p.at<=? AND n.removed IS NULL AND n.contact>? AND EXISTS(SELECT 1 FROM cc_grants g WHERE g.node_id=p.node_id AND g.user_id=p.user_id AND g.enabled=1)').all(id,store.clock(),store.clock()-15000,store.clock(),store.clock()-20000);
- function view(id){
-  const nodes=model.nodes(),node=nodes.find(n=>n.id===id),sample=store.get('next-measurements-'+id),h=fresh(sample)&&fresh(sample.host)?sample.host:null,cfg=config(id);let connectedUsers=null;
+ function view(id,nodes=model.nodes()){
+  const node=nodes.find(n=>n.id===id),sample=store.get('next-measurements-'+id),h=fresh(sample)&&fresh(sample.host)?sample.host:null,cfg=config(id);let connectedUsers=null;
   if(node?.online&&node.role==='relay'){
    const source=model.onlineIPs?.nodeConnections(id);connectedUsers=source?source.complete?source.connections.length:null:currentUsers(id).length;
   }else if(node?.online&&node.role==='exit'){
@@ -49,8 +49,8 @@ export function serverMetrics({store,model}){
   if(!input||Object.keys(input).some(k=>!['enabled','bandwidthMbps','thresholdPercent','durationMinutes'].includes(k))||typeof input.enabled!=='boolean'||typeof input.bandwidthMbps!=='number'||!Number.isFinite(input.bandwidthMbps)||input.bandwidthMbps<0.1||input.bandwidthMbps>1e6||!Number.isFinite(input.thresholdPercent)||input.thresholdPercent<1||input.thresholdPercent>100||!Number.isInteger(input.durationMinutes)||input.durationMinutes<1||input.durationMinutes>1440)throw new HttpError(400,'请填写有效带宽、1–100%阈值及1–1440分钟持续时间');
   store.set('next-bandwidth-'+id,input);store.set('next-bandwidth-window-'+id,null);store.audit('设置服务器带宽告警',{nodeId:id,...input});return input;
  }
- function tick(){captureNetwork();for(const n of model.nodes()){
-  const m=view(n.id),cfg=m.bandwidth,key='server-bandwidth:'+n.id,windowKey='next-bandwidth-window-'+n.id,old=store.get(windowKey),now=store.clock();
+ function tick(){captureNetwork();const nodes=model.nodes();for(const n of nodes){
+  const m=view(n.id,nodes),cfg=m.bandwidth,key='server-bandwidth:'+n.id,windowKey='next-bandwidth-window-'+n.id,old=store.get(windowKey),now=store.clock();
   if(!cfg.enabled){store.set(windowKey,null);observeIncident(store,key,{failed:false,recoveryType:'monitor.closed',line:n.name,recoveryBody:`“${n.name}”带宽提醒已关闭。`});continue;}
   if(m.at===null||!n.online){store.set(windowKey,null);continue;}
   if(old?.at===m.at)continue;

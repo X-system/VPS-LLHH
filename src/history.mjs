@@ -22,7 +22,7 @@ export function captureHistory(store){
 export function readHistory(store,range='5m'){
  if(!Object.hasOwn(historyRanges,range))throw new HttpError(400,'请选择5分钟、1小时或24小时');
  const now=store.clock(),cached=cache.get(store)?.get(range);if(cached&&now>=cached.at&&now-cached.at<2000)return cached.data;
- const {span,step}=historyRanges[range],from=now-span,rows=store.db.prepare('SELECT at,data FROM monitor_history WHERE at>=? AND at<=? ORDER BY at').all(from,now),buckets=new Map(),peaks=Object.fromEntries(historyMetrics.map(k=>[k,null]));
+ const {span,step}=historyRanges[range],from=now-span,rows=store.db.prepare('SELECT at,data FROM monitor_history WHERE at>=? AND at<=? ORDER BY at').iterate(from,now),buckets=new Map(),peaks=Object.fromEntries(historyMetrics.map(k=>[k,null]));
  for(const row of rows){
   let data;try{data=JSON.parse(row.data);}catch{continue;}if(!data||typeof data!=='object')continue;
   const id=Math.floor(row.at/step);let bucket=buckets.get(id);if(!bucket){bucket={times:0,count:0,totals:{},counts:{}};buckets.set(id,bucket);}bucket.times+=row.at;bucket.count++;

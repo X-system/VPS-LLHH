@@ -1,3 +1,4 @@
+import {assembleConfig} from './config-sync.mjs';
 import {randomUUID} from 'node:crypto';
 import {platform, arch, release} from 'node:os';
 import {isIP} from 'node:net';
@@ -60,17 +61,22 @@ export function createWorker(store, {execute,onAcknowledged=async()=>{}, inspect
     return envelope;
   }
   let processing = null;
-  function acceptResponse(envelope) {
+  function acceptResponse(envelope,fetchPart) {
     if (processing) return processing;
-    processing = processResponse(envelope).finally(() => { processing = null; });
+    processing = processResponse(envelope,fetchPart).finally(() => { processing = null; });
     return processing;
   }
-  async function processResponse(envelope) {
+  async function processResponse(envelope,fetchPart) {
     const bound = binding(), response = verified('response', envelope, bound.controllerKey);
     const pending = store.get('agent-pending-request');
     if (!pending) throw new HttpError(409, '没有待确认的通信请求');
     const sent = JSON.parse(store.unseal(pending)).value;
     if (response.nodeId !== self.id || response.controllerId !== bound.controllerId || response.sequence !== sent.sequence || !Array.isArray(response.acknowledged) || response.acknowledged.some(id => !sent.receipts.some(r => r.taskId === id))) throw new HttpError(401, '通信响应与请求不匹配');
+    if(response.report?.command?.transfer){
+      const full={...response,report:{...response.report}};
+      await assembleConfig(store,full,bound,key,fetchPart,sent);
+      envelope.value=full;
+    }
     let command,unsupported=false;
     if (response.command) {
       command = verified('task', response.command, bound.controllerKey);

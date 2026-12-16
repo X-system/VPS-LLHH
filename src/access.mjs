@@ -2,7 +2,7 @@ import{controllerAuthorizationValid}from'./controller-mode.mjs';
 import{recordDiagnostic}from'./diagnostic-log.mjs';
 import { createHash } from 'node:crypto';
 import { kickHy2 } from './collectors.mjs';
-import{allowsLine,lineIds,linePermissions}from'./line-permissions.mjs';
+import{allowsLine,lineIds}from'./line-permissions.mjs';
 
 export const streams=lineIds;
 export function permitted(user,stream,now,runtime,role='relay'){
@@ -12,7 +12,7 @@ export function permitted(user,stream,now,runtime,role='relay'){
     allowsLine(user,stream);
 }
 export function accessUsers(store){
-  const ipPolicies=store.get('online-ip-policies')||{};return store.db.prepare('SELECT u.*,COALESCE(t.up,0) AS up,COALESCE(t.down,0) AS down FROM users u LEFT JOIN totals t ON t.user_id=u.id').all().map(row=>({...row,ipGatewayEnabled:store.get('online-ip-gated-users')?.[row.id]===true,onlineIpPolicy:ipPolicies[row.id]||{threshold:0,action:'notify'},enabled:!!row.enabled&&controllerAuthorizationValid(store),protocols:JSON.parse(row.protocols),exits:JSON.parse(row.exits),lines:linePermissions(store,row.id),credentials:JSON.parse(store.unseal(row.credentials))}));
+  const gated=store.get('online-ip-gated-users')||{},authorized=controllerAuthorizationValid(store),ipPolicies=store.get('online-ip-policies')||{};return store.db.prepare('SELECT u.*,COALESCE(t.up,0) AS up,COALESCE(t.down,0) AS down,l.lines AS lines FROM users u LEFT JOIN totals t ON t.user_id=u.id LEFT JOIN user_lines l ON l.user_id=u.id').all().map(row=>({...row,ipGatewayEnabled:gated[row.id]===true,onlineIpPolicy:ipPolicies[row.id]||{threshold:0,action:'notify'},enabled:!!row.enabled&&authorized,protocols:JSON.parse(row.protocols),exits:JSON.parse(row.exits),lines:row.lines===null?undefined:JSON.parse(row.lines),credentials:JSON.parse(store.unseal(row.credentials))}));
 }
 function fingerprint(user,protocol){return createHash('sha256').update(protocol!=='hy2'&&(user.ipGatewayEnabled||user.onlineIpPolicy?.action==='block'&&user.onlineIpPolicy?.threshold>0)?JSON.stringify([user.credentials[protocol],'ip-gate']):user.credentials[protocol]).digest('hex');}
 // Ports and process identities come from the trusted manager, never from a browser request.
@@ -73,7 +73,7 @@ export function createAccessReconciler({store,profiles,adapter,clock=store.clock
           // A failed revoke must not leave unauthorized streams running.
           let stopped=false;try{await adapter.stop(stream);stopped=true;}catch{}
           results.push({stream,status:stopped?'failed-closed':'stop-unconfirmed'});
-          store.audit(stopped?'用户权限同步失败，已停止受影响线路':'用户权限同步失败，未能确认线路停止',{stream});
+          store.audit(stopped?'用户权限同步失败，已停止受影响线路':'用户权限同步失败，未能确认线路停止',{stream,phase});
         }
       }
       return{results};

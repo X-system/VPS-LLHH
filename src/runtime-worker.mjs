@@ -60,7 +60,18 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
     if(repaired)repairNotice(store,'guard','repair.succeeded',{body:'线路访问与出口保护规则已修复。'});
     if(!repaired){repairNotice(store,'guard','repair.failed',{body:'线路保护尚未恢复，业务保持停止，后台将继续检查。'});const stopped=await request('protective-stop',{reason:'guard'});store.set('protective-stops',stopped.faults||protectiveStops);store.audit('保护规则尚未恢复，已保护性停止线路');store.set('worker-health',{at:store.clock(),ok:true});return;}
    }
-   if(protectiveStops.length&&autoRepair){const recovered=await request('recover-protected');store.set('protective-stops',recovered.faults||protectiveStops);}
+   if(protectiveStops.length&&autoRepair){
+    const recovered=await request('recover-protected');
+    // Do not pair a cleared fault with the previous inactive profile: that
+    // would look like an administrator stop and suspend the user's grants.
+    if(recovered.faults&&protectiveStops.some(old=>!recovered.faults.some(f=>f.stream===old.stream))){
+     const fresh=await request('status');
+     store.set('service-status',{at:store.clock(),profiles:fresh.profiles,desired:fresh.desired});
+     store.set('protective-stops',fresh.protectiveStops??recovered.faults);
+     if(fresh.emergencyStop)return;
+     Object.assign(profiles,fresh.profiles);
+    }else store.set('protective-stops',recovered.faults||protectiveStops);
+   }
    if(networkStatus?.configured&&networkDesired&&(!networkStatus.up||networkStatus.protected===false)){
     if(autoRepair)repairNotice(store,'wg','repair.started',{body:'正在自动修复ATT加密隧道及出口保护。'});
     if(autoRepair){try{const result=await request('repair-network');if(result.repaired)repairNotice(store,'wg','repair.succeeded',{body:'ATT隧道接口及出口保护已修复，正在继续确认通信状态。'});}catch{repairNotice(store,'wg','repair.failed',{body:'ATT加密隧道自动修复未完成，请查看诊断日志。'});}}
@@ -78,11 +89,35 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
      else if(repaired.limited)repairNotice(store,'line:'+stream,'repair.failed',{stream,line,body:`“${line}”反复异常，已达到自动修复次数限制，请检查线路日志。`});
     }catch{repairNotice(store,'line:'+stream,'repair.failed',{stream,line,body:`“${line}”自动修复失败，请检查线路日志。`});}
    }
+   async function stopForFault(stream,reason){
+    let result;
+    try{
+     result=await request('protective-stop',{stream,reason});
+     if(!Array.isArray(result?.faults))throw Error('保护停止未确认');
+    }
+    catch(error){
+     // A previous-version agent does not know scoped stops. Fail closed.
+     await request('stop',{stream});
+    }
+    if(result?.faults)store.set('protective-stops',result.faults);
+    profiles[stream].active=false;
+    store.set('service-status',{at:store.clock(),profiles,desired});
+    if(reason==='access'){
+     const line=subscriptionSettings(store).names[stream];
+     observeIncident(store,'line:'+stream,{failed:true,type:'service.failed',line,body:'“'+line+'”用户权限同步失败，已保护性停止。'});
+    }
+   }
    // Persist counters before any permissions change can restart a core.
    for(const stream of streams){
     const status=profiles[stream];if(!status?.active||!status.epoch)continue;
     try{
-     const options={...config.stats[stream],ids:accessUsers(store).filter(user=>allowsLine(user,stream)).map(user=>user.id)};
+     // Metering needs membership, never decrypted credentials or account totals.
+     const members=(store.prepare??store.db.prepare.bind(store.db))('SELECT u.id,u.protocols,u.exits,l.lines FROM users u LEFT JOIN user_lines l ON l.user_id=u.id').iterate();
+     const ids=[];
+     for(const row of members){
+      if(allowsLine({protocols:JSON.parse(row.protocols),exits:JSON.parse(row.exits),lines:row.lines?JSON.parse(row.lines):undefined},stream))ids.push(row.id);
+     }
+     const options={...config.stats[stream],ids};
      let samples;
      for(let attempt=0;attempt<3;attempt++){
       try{samples=await(stream.startsWith('hy2')?collectHy2(options):collectXray(options));break;}
@@ -95,7 +130,7 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
      store.set('collector-health.'+stream,{at:store.clock(),ok:false,reason});
      // Stop an unmetered line if it serves users with an enforced quota.
      const quota=accessUsers(store).some(user=>user.enabled&&user.quota!==null&&allowsLine(user,stream));
-     if(quota){const line=subscriptionSettings(store).names[stream];observeIncident(store,'line:'+stream,{failed:true,type:'service.failed',line,body:`“${line}”流量统计异常，为确保流量限制有效，已执行保护性停止，请检查统计服务。`});store.set('fault-stopped-lines',{...store.get('fault-stopped-lines'),[stream]:{at:store.clock(),reason:'流量统计异常，线路已执行保护性停止'}});await request('stop',{stream});profiles[stream].active=false;store.audit('额度线路统计失效，已停止受影响线路',{stream,reason});}
+     if(quota){const line=subscriptionSettings(store).names[stream];observeIncident(store,'line:'+stream,{failed:true,type:'service.failed',line,body:`“${line}”流量统计异常，为确保流量限制有效，已执行保护性停止，请检查统计服务。`});store.set('fault-stopped-lines',{...store.get('fault-stopped-lines'),[stream]:{at:store.clock(),reason:'流量统计异常，线路已执行保护性停止'}});await stopForFault(stream,'metering');store.audit('额度线路统计失效，已停止受影响线路',{stream,reason});}
     }
    }
    if(certificate?.fingerprint&&certificate.fingerprint!==store.get('certificate-applied')){
@@ -107,16 +142,24 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
    controller.applyPending();
    const reconcile=createAccessReconciler({store,profiles:config.stats,adapter:{
     status:async stream=>profiles[stream],
-    onlineIds:async stream=>(await collectHy2(config.stats[stream])).filter(item=>item.connections>0).map(item=>item.id),
+    onlineIds:async stream=>{
+     // Re-read live sessions after applying permissions. Never rely on a
+     // pre-revocation sample, or treat a failed read as an empty online list.
+     for(let attempt=0;;attempt++){
+      try{return (await collectHy2(config.stats[stream],{onlineOnly:true})).filter(item=>item.connections>0).map(item=>item.id);}
+      catch(error){if(attempt>=2)throw error;await new Promise(resolve=>setTimeout(resolve,250));}
+     }
+    },
     kick:(stream,ids)=>kick(config.stats[stream],ids),
     refreshHy2:async stream=>{profiles[stream]=await retryAgentBusy(()=>request('reload-hy2-access',{stream}));},
-    stop:stream=>request('stop',{stream}),
+    stop:stream=>stopForFault(stream,'access'),
     replaceTcp:async(stream,users)=>{profiles[stream]=await retryAgentBusy(()=>request('replace-tcp',{stream,users}));}
    }});
    const permissions=await reconcile();controller.acknowledge(permissions.results);
    if(!controllerManaged(store))evaluateUserAlerts(store);
    const live=store.get('live-traffic')||{};
-   const values=Object.values(live).flatMap(user=>Object.entries(user).filter(([stream,sample])=>profiles[stream]?.active&&store.clock()-sample.at<=20000&&store.get('collector-health.'+stream)?.ok).map(([,sample])=>sample));
+   const healthy=new Set(streams.filter(stream=>profiles[stream]?.active&&store.get('collector-health.'+stream)?.ok));
+   const values=Object.values(live).flatMap(user=>Object.entries(user).filter(([stream,sample])=>healthy.has(stream)&&store.clock()-sample.at<=20000).map(([,sample])=>sample));
    if(values.some(sample=>sample.up!==null)){
     const history=store.get('traffic-samples')||[];
     history.push({at:store.clock(),up:values.reduce((sum,sample)=>sum+(sample.up||0),0),down:values.reduce((sum,sample)=>sum+(sample.down||0),0)});

@@ -1,3 +1,5 @@
+import {resources} from './resource-budget.mjs';
+import {statementCache} from './statements.mjs';
 import{diagnosticSchema}from'./diagnostic-log.mjs';
 import{removeRetiredPortChecks}from'./retired-port-checks.mjs';
 import{controllerManaged}from'./controller-mode.mjs';
@@ -19,7 +21,7 @@ export async function openStore({ directory, password, clock = Date.now }) {
   const key = readFileSync(keyPath);
   if (key.length !== 32) throw new Error('主密钥格式错误，不能自动覆盖');
   const db = new DatabaseSync(path);
-  db.exec('PRAGMA busy_timeout=5000');
+  db.exec(`PRAGMA busy_timeout=5000; PRAGMA cache_size=-${resources.cacheKiB}`);
   if(db.prepare('PRAGMA user_version').get().user_version>2){db.close();throw new Error('数据库来自更新的版本，请使用匹配版本；不会降级修改数据');}
   chmodSync(path, 0o600);
   db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
@@ -44,9 +46,10 @@ export async function openStore({ directory, password, clock = Date.now }) {
     PRAGMA user_version=2;`);
   if (!db.prepare('PRAGMA table_info(events)').all().some(column=>column.name==='next_at')) db.exec('ALTER TABLE events ADD COLUMN next_at INTEGER NOT NULL DEFAULT 0');
   db.exec(diagnosticSchema);
-  const getConfig=db.prepare('SELECT value FROM config WHERE key=?');
+  const prepare=statementCache(db);
+  const getConfig=prepare('SELECT value FROM config WHERE key=?');
   const get = name => { const row = getConfig.get(name); return row ? JSON.parse(row.value) : undefined; };
-  const set = (name, value) => db.prepare('INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(name, JSON.stringify(value));
+  const set = (name, value) => prepare('INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(name, JSON.stringify(value));
   if(get('line-metering-started')===undefined)set('line-metering-started',clock());
   if(get('user-metering-started')===undefined)set('user-metering-started',clock());
   let transactionDepth=0,savepointSequence=0;
@@ -57,14 +60,14 @@ export async function openStore({ directory, password, clock = Date.now }) {
     catch(error){if(nested){db.exec('ROLLBACK TO SAVEPOINT '+name);db.exec('RELEASE SAVEPOINT '+name);}else db.exec('ROLLBACK');throw error;}
     finally{transactionDepth--;}
   };
-  const audit = (event, detail = {}) => db.prepare('INSERT INTO audit(at,event,detail) VALUES(?,?,?)').run(clock(), event, JSON.stringify(detail));
+  const audit = (event, detail = {}) => prepare('INSERT INTO audit(at,event,detail) VALUES(?,?,?)').run(clock(), event, JSON.stringify(detail));
   let bootstrapPassword;
-  if (!db.prepare('SELECT id FROM admin WHERE id=1').get()) {
+  if (!prepare('SELECT id FROM admin WHERE id=1').get()) {
     bootstrapPassword = password || token().slice(0, 24);
     const passwordHash=await hashPassword(bootstrapPassword);
     transaction(()=>{
-    if(db.prepare('SELECT id FROM admin WHERE id=1').get()){bootstrapPassword=undefined;return;}
-    db.prepare('INSERT INTO admin VALUES(1,?,?)').run('admin', passwordHash);
+    if(prepare('SELECT id FROM admin WHERE id=1').get()){bootstrapPassword=undefined;return;}
+    prepare('INSERT INTO admin VALUES(1,?,?)').run('admin', passwordHash);
     set('settings', { serverName: '我的服务器', role: 'relay', rotationDays: 30, bandwidthMbps: 500, autoStart: false, autoRepair: false, logRetentionDays: 30 });
     set('entrance', { value: newEntrance(), changed: clock() });
     set('runtime', { maintenance: true, emergencyStop: false });
@@ -80,33 +83,33 @@ export async function openStore({ directory, password, clock = Date.now }) {
       db.exec('DELETE FROM sessions');
       audit('安全入口已轮换');
       // The new path is encrypted in the outbox, never in normal audit logs.
-      db.prepare('INSERT INTO events(id,at,type,payload) VALUES(?,?,?,?)').run(randomUUID(), clock(), 'entrance.rotated', encrypt(JSON.stringify({ entrance: entrance.value,...(reason==='repeated-login-failures'?{reason}:{}) }), key));
+      prepare('INSERT INTO events(id,at,type,payload) VALUES(?,?,?,?)').run(randomUUID(), clock(), 'entrance.rotated', encrypt(JSON.stringify({ entrance: entrance.value,...(reason==='repeated-login-failures'?{reason}:{}) }), key));
       return entrance;
     });
   }
   function applyTraffic({ userId, stream, epoch, up, down }) {
     for (const value of [up, down]) if (!Number.isSafeInteger(value) || value < 0) throw new Error('无效流量计数');
-    if (!db.prepare('SELECT id FROM users WHERE id=?').get(userId)) throw new Error('未知用户');
+    if (!prepare('SELECT id FROM users WHERE id=?').get(userId)) throw new Error('未知用户');
     return transaction(() => {
-      const prior = db.prepare('SELECT * FROM traffic WHERE user_id=? AND stream=?').get(userId, stream);
+      const prior = prepare('SELECT * FROM traffic WHERE user_id=? AND stream=?').get(userId, stream);
       const same = prior?.epoch === epoch;
       if (same && (up < prior.up || down < prior.down)) throw new Error('同一核心周期的计数不应倒退');
       const deltaUp = up - (same ? prior.up : 0), deltaDown = down - (same ? prior.down : 0);
-      const total=db.prepare('SELECT up,down FROM totals WHERE user_id=?').get(userId)||{up:0,down:0};
+      const total=prepare('SELECT up,down FROM totals WHERE user_id=?').get(userId)||{up:0,down:0};
       if(![total.up+deltaUp,total.down+deltaDown,total.up+deltaUp+total.down+deltaDown].every(Number.isSafeInteger))throw new Error('累计流量超出可精确计数范围');
-      if(controllerManaged({get})){db.prepare('INSERT INTO controller_usage VALUES(?,?,?,?) ON CONFLICT(user_id,stream) DO UPDATE SET up=up+excluded.up,down=down+excluded.down').run(userId,stream,deltaUp,deltaDown);db.prepare('INSERT INTO controller_usage_days VALUES(?,?,?,?,?) ON CONFLICT(user_id,stream,day) DO UPDATE SET up=up+excluded.up,down=down+excluded.down').run(userId,stream,usageDay(clock()),deltaUp,deltaDown);}
-      addLineUsage({db},{stream,up:deltaUp,down:deltaDown,at:clock()});
-      addUserUsage({db},{userId,up:deltaUp,down:deltaDown,at:clock()});
-      db.prepare('INSERT INTO traffic VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,stream) DO UPDATE SET epoch=excluded.epoch,up=excluded.up,down=excluded.down,at=excluded.at').run(userId, stream, epoch, up, down, clock());
-      db.prepare('INSERT INTO totals(user_id,up,down,last_activity) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET up=up+excluded.up,down=down+excluded.down,last_activity=COALESCE(excluded.last_activity,last_activity)').run(userId, deltaUp, deltaDown, deltaUp + deltaDown ? clock() : null);
+      if(controllerManaged({get})){prepare('INSERT INTO controller_usage VALUES(?,?,?,?) ON CONFLICT(user_id,stream) DO UPDATE SET up=up+excluded.up,down=down+excluded.down').run(userId,stream,deltaUp,deltaDown);prepare('INSERT INTO controller_usage_days VALUES(?,?,?,?,?) ON CONFLICT(user_id,stream,day) DO UPDATE SET up=up+excluded.up,down=down+excluded.down').run(userId,stream,usageDay(clock()),deltaUp,deltaDown);}
+      addLineUsage({db,prepare},{stream,up:deltaUp,down:deltaDown,at:clock()});
+      addUserUsage({db,prepare},{userId,up:deltaUp,down:deltaDown,at:clock()});
+      prepare('INSERT INTO traffic VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,stream) DO UPDATE SET epoch=excluded.epoch,up=excluded.up,down=excluded.down,at=excluded.at').run(userId, stream, epoch, up, down, clock());
+      prepare('INSERT INTO totals(user_id,up,down,last_activity) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET up=up+excluded.up,down=down+excluded.down,last_activity=COALESCE(excluded.last_activity,last_activity)').run(userId, deltaUp, deltaDown, deltaUp + deltaDown ? clock() : null);
       return { up: deltaUp, down: deltaDown };
     });
   }
-  db.prepare("DELETE FROM config WHERE key IN ('health-settings','health-probes')").run();
+  prepare("DELETE FROM config WHERE key IN ('health-settings','health-probes')").run();
   removeRetiredPortChecks({db,get,set,transaction,seal:value=>encrypt(value,key),unseal:value=>decrypt(value,key)});
-  return { directory,db, get, set, audit, transaction, rotateEntrance, applyTraffic, clock, bootstrapPassword,
+  return { directory,db, prepare, get, set, audit, transaction, rotateEntrance, applyTraffic, clock, bootstrapPassword,
     seal: value => encrypt(value, key), unseal: value => decrypt(value, key),
-    session(raw) { return raw ? db.prepare('SELECT * FROM sessions WHERE token=? AND expires>?').get(digest(raw), clock()) : undefined; },
+    session(raw) { return raw ? prepare('SELECT * FROM sessions WHERE token=? AND expires>?').get(digest(raw), clock()) : undefined; },
     close() { key.fill(0); db.close(); }
   };
 }
