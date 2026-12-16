@@ -20,6 +20,12 @@ export function hy2DisconnectTargets(line,live,ids){
 export function createNodeIPMonitor({store,request,transport}){
  const remote=nodeIPAdmission({store,transport});let gateway=null,collector=null,timer=null,starting=false,closed=false,latest=null,sending=false,lastSent=0,setup=null;
  const internal=ip=>!ip||(store.get('online-ip-internal')||[]).includes(normalizeIP(ip));
+ // A single synchronous scan sees one consistent exclusion list. Admission
+ // continues to use the current configuration on every new connection.
+ const internalSnapshot=()=>{
+  const ips=new Set(store.get('online-ip-internal')||[]);
+  return ip=>!ip||ips.has(normalizeIP(ip));
+ };
  const config=()=>{const raw=store.get('relay-config');return raw?JSON.parse(store.unseal(raw)):null;};
  // The official HY2 API only accepts account IDs. Never kick a mixed or
  // incomplete account on a line where another source could be disconnected.
@@ -43,7 +49,7 @@ export function createNodeIPMonitor({store,request,transport}){
   try{
    let relay=config();prepared=await request('online-ip-prepare');const secret=prepared.secret;
    const validate=(id,stream)=>{const runtime=store.get('runtime'),user=store.db.prepare('SELECT enabled,expires FROM users WHERE id=?').get(id);return!!user?.enabled&&(user.expires===null||user.expires>store.clock())&&!runtime?.maintenance&&!runtime?.emergencyStop&&controllerAuthorizationValid(store)&&linePermissions(store,id).includes(stream);};
-   gateway=createIPGateway({port:prepared.port,secret,clock:store.clock,internalIP:internal,authenticate:validate,
+   gateway=createIPGateway({port:prepared.port,secret,clock:store.clock,internalIP:internal,internalSnapshot,authenticate:validate,
     admit:value=>{const policy=store.get('online-ip-policies')?.[value.userId];return policy?.action==='block'&&policy.threshold>0?remote(value):Promise.resolve({allowed:true});},
     returnProfile:stream=>({host:'127.0.0.1',port:config()?.onlineIp?.socksPorts?.[stream]??prepared.socksPorts[stream],credentials:{username:'ip-monitor',password:secret}}),
     hy2Authenticate:async(path,input)=>{const match=/^\/hy2\/(att|direct)\/([A-Za-z0-9_-]{32,128})$/.exec(path||'');if(!match||match[2]!==relay.authServices?.secrets?.['hy2.'+match[1]])return{ok:false};const response=await fetch('http://127.0.0.1:'+relay.authServices.port+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input),redirect:'error',signal:AbortSignal.timeout(3000)});const result=await response.json();return result?.ok&&typeof result.id==='string'?{ok:true,id:result.id}:{ok:false};},
@@ -51,7 +57,7 @@ export function createNodeIPMonitor({store,request,transport}){
    });
    await gateway.listen();prepared=await request('online-ip-state',{secret,ready:true});relay={...relay,onlineIp:prepared};store.set('relay-config',store.seal(JSON.stringify(relay)));
    const digest=createHash('sha256').update(JSON.stringify(prepared)).digest('hex');if(store.get('online-ip-installed')!==digest)setup={prepared,digest};
-   collector=createIPCollector({store,request,gateway,internalIP:internal,onChange:value=>void publish(value)});
+   collector=createIPCollector({store,request,gateway,internalIP:internal,internalSnapshot,onChange:value=>void publish(value)});
    timer=setInterval(async()=>{try{const value=await collector.tick();if(value&&store.clock()-lastSent>=5000)void publish(value);}catch{}},1000);timer.unref();
    store.set('online-ip-support',{version:1,gateway:!setup,at:store.clock()});await finishSetup();await collector.tick().catch(()=>{});
   }catch{

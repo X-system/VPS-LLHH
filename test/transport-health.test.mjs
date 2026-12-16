@@ -57,3 +57,16 @@ test('Bark queue: short jitter, persistent loss, unknown, recovery, missing list
  missing=false;active=true;await steps(6);await steps(4,0,1);assert.equal(events().length,5);
  monitor.close();await steps(4);assert.equal(events().length,5);
 });
+
+test('busy UDP table preserves TCP and positive UDP evidence without reporting a missing listener',async()=>{
+ const row='0: 00000000:01BB 00000000:0000 07 0:0 0:0 0 100 0 7 2 0 14\n';
+ const tcp='0: 00000000:20FB 00000000:0000 0A 0:0 0:0 0 100 0 9\n';
+ const r=await socketSample(config.ports,[],name=>Readable.from(['sl local_address\n',name==='udp'?row.repeat(8193):name==='tcp'?tcp:'']));
+ assert.equal(r.udpKnown,false);assert.equal(r.tcpKnown,true);
+ assert.equal(r.drops.get('udp:7').value,14);assert.ok(r.found.has('trojan.direct'));
+});
+test('retransmission evidence excludes idle, keepalive and zero-window connections; no IP stored',async()=>{
+ const rows=['01:0 02','01:0 03','02:0 03','04:0 03','01:0 00'].map(v=>'1: 00000000:20FB 01020304:1000 01 0100:0 '+v+' 100 0 80\n');
+ const r=await socketSample(config.ports,[],name=>Readable.from(['sl local_address\n',...(name==='tcp'?rows:[])]));
+ assert.deepEqual(r.tcp.get('trojan.direct'),{established:5,backoff:2});
+});

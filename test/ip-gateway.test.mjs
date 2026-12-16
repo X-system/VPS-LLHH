@@ -32,3 +32,28 @@ test('HY2 仅在完整采样且账号下所有来源都被阻断时才断开，�
  assert.deepEqual(hy2DisconnectTargets(line,[{...a,connection:'later'}],blocked),[]);
  assert.deepEqual(hy2DisconnectTargets({...line,users:[{...u,ips:[a,b]}]},[a],blocked),[]);
 });
+
+test('a partial HY2 line retains verified users only and releases exactly once',async t=>{
+ let now=10000,blocked=false,scans=0;
+ const released=[],a=randomUUID(),b=randomUUID(),ip='203.0.113.15';
+ const gateway=createIPGateway({clock:()=>now,internalSnapshot:()=>{scans++;return ()=>blocked;},hy2Authenticate:async(_,input)=>({ok:true,id:input.id}),
+  admit:async row=>{if(row.release)released.push(row.userId);return {allowed:true};}});
+ const port=await gateway.listen();
+ t.after(()=>gateway.close());
+ for(const id of [a,b]){
+  const reply=await fetch('http://127.0.0.1:'+port+'/hy2/att/fixture',{method:'POST',body:JSON.stringify({id,addr:ip+':2500'}),headers:{connection:'close'}});
+  assert.equal((await reply.json()).ok,true);
+ }
+ assert.equal(gateway.activeLeases().length,2);
+ assert.equal(scans,1);
+ blocked=true;assert.deepEqual(gateway.activeLeases(),[]);blocked=false;
+ assert.equal(scans,2);
+ now+=6000;
+ const line={stream:'hy2.att',complete:false,onlineComplete:true,users:[
+  {userId:a,complete:true,ips:[{ip}]},{userId:b,complete:false,ips:[{ip}]}]};
+ gateway.synchronizeHy2([line]);gateway.synchronizeHy2([line]);
+ assert.deepEqual(gateway.activeLeases().map(l=>l.userId),[a]);
+ assert.deepEqual(released,[b]);
+ gateway.synchronizeHy2([]);gateway.synchronizeHy2([]);
+ assert.deepEqual(released,[b,a]);
+});

@@ -17,7 +17,7 @@ async function udpBackend({port,credentials}){
  const control=net.connect(port,'127.0.0.1'),reader=socketReader(control);control.on('error',()=>{});let udp;
  try{await once(control,'connect');control.write(Buffer.from([5,1,2]));if(!(await reader.read(2)).equals(Buffer.from([5,2])))throw Error();const u=Buffer.from(credentials.username),p=Buffer.from(credentials.password);control.write(Buffer.concat([Buffer.from([1,u.length]),u,Buffer.from([p.length]),p]));if(!(await reader.read(2)).equals(Buffer.from([1,0])))throw Error();control.write(Buffer.from([5,3,0,1,0,0,0,0,0,0]));const head=await reader.read(4);if(head[1]!==0)throw Error();const host=await address(reader,head[3]),targetPort=(await reader.read(2)).readUInt16BE();if(!['127.0.0.1','0.0.0.0'].includes(host))throw Error();reader.release();control.resume();udp=dgram.createSocket('udp4');udp.bind(0,'127.0.0.1');await once(udp,'listening');return{control,udp,port:targetPort,close(){control.destroy();try{udp.close();}catch{}}};}catch(error){control.destroy();try{udp?.close();}catch{}throw error;}finally{reader.release();}
 }
-export function createIPGateway({port=0,secret,authenticate,admit=async()=>({allowed:true}),returnProfile,hy2Authenticate,internalIP=()=>false,onChange=()=>{},clock=Date.now}){
+export function createIPGateway({port=0,secret,authenticate,admit=async()=>({allowed:true}),returnProfile,hy2Authenticate,internalIP=()=>false,internalSnapshot=()=>internalIP,onChange=()=>{},clock=Date.now}){
  const sockets=new Set(),leases=new Map(),pending=new Map(),tcp=new Map(),clients=new Map();let closing=false;
  // Reserve extra queue capacity only for a bounded number of associations.
  // Linux doubles SO_RCVBUF and charges pages on demand, not at bind time.
@@ -51,8 +51,27 @@ export function createIPGateway({port=0,secret,authenticate,admit=async()=>({all
    for(const e of leases.values())e.blocked=denied.has(e.connection);
    for(const [socket,entry] of clients)if(entry.blocked)socket.destroy();
   },
-  synchronizeHy2(lines){for(const e of leases.values())e.hy2=0;for(const line of lines)if(line.complete)for(const u of line.users)for(const source of u.ips){const e=leases.get(u.userId+'|'+source.ip);if(e){e.hy2++;e.pendingUntil=0;}}for(const e of leases.values())releaseIdle(e);},
-  sources:()=>[...tcp.values()].filter(r=>!internalIP(r.ip)),activeLeases:()=>[...leases.values()].filter(e=>!internalIP(e.ip)&&(e.refs||e.hy2||e.pendingUntil>clock())).map(({userId,ip,stream,connection})=>({userId,ip,stream,connection})),
+  synchronizeHy2(lines){
+   for(const e of leases.values())e.hy2=0;
+   // One ambiguous account must not release every verified lease on the line.
+   for(const line of lines)for(const u of line.users){
+    if(u.complete===false||!line.complete&&!(line.onlineComplete&&u.complete===true))continue;
+    for(const source of u.ips){
+     const e=leases.get(u.userId+'|'+source.ip);
+     if(e){e.hy2++;e.pendingUntil=0;}
+    }
+   }
+   for(const e of leases.values())releaseIdle(e);
+  },
+  sources(){
+   const exclude=internalSnapshot();
+   return [...tcp.values()].filter(r=>!exclude(r.ip));
+  },
+  activeLeases(){
+   const exclude=internalSnapshot(),now=clock();
+   return [...leases.values()].filter(e=>!exclude(e.ip)&&(e.refs||e.hy2||e.pendingUntil>now))
+    .map(({userId,ip,stream,connection})=>({userId,ip,stream,connection}));
+  },
   async close(){closing=true;for(const s of sockets)s.destroy();await new Promise(r=>server.close(r));web.closeAllConnections();}
  };
 }

@@ -33,3 +33,14 @@ test('Hy2日志与官方在线连接数必须一致，内部跳转不重复计�
  const collect=createIPCollector({store,request:async op=>{assert.equal(op,'online-ip-sources');if(broken)throw Error();return[{stream:'hy2.direct',epoch,complete:true,users:[{userId:id,connections:1,ips:[{ip:'203.0.113.1',seen:at},{ip:'198.51.100.1',seen:at}]}]}];},fetchImpl:async()=>({ok:true,json:async()=>({[id]:count})}),internalIP:ip=>ip==='198.51.100.1'});
  let snapshot=await collect.tick();assert.equal(snapshot.lines[0].complete,true);assert.equal(snapshot.lines[0].users[0].ips.length,1);count=2;snapshot=await collect.tick();assert.equal(snapshot.lines[0].complete,false);broken=true;snapshot=await collect.tick();assert.equal(snapshot.lines[0].complete,false);assert.equal(stopped,false);count=0;broken=false;snapshot=await collect.tick();assert.deepEqual(snapshot.lines[0].users[0].ips,[]);collect.close();
 });
+
+test('gateway merges 5000 users and 20000 sources by line and account',async()=>{
+ const {mergeGatewaySources}=await import('../src/online-ip-collector.mjs');
+ const lines=['vmess.att','trojan.direct'].map(stream=>({stream,users:Array.from({length:5000},(_,i)=>({userId:String(i),ips:[]}))}));
+ const sources=lines.flatMap(l=>l.users.flatMap(u=>[1,2].map(seen=>({userId:u.userId,stream:l.stream,ip:'203.0.113.1',seen}))));
+ mergeGatewaySources(lines,sources);
+ for(const l of lines){
+  assert.equal(l.users.length,5000);
+  assert.ok(l.users.every(u=>u.online&&u.ips.length===1&&u.ips[0].seen===1));
+ }
+});
