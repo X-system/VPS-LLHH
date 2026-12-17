@@ -49,3 +49,18 @@ test('Hy2离线用户不遗留踢出请求；恢复授权清除旧踢出标记�
  assert.ok(f.calls.some(c=>c[0]==='refresh'&&c[1]==='hy2.att'));assert.deepEqual(f.store.get('access-applied')['hy2.att'].revoked,[]);assert.ok(!f.calls.some(c=>c[0]==='kick'));
  f.calls.length=0;await f.reconcile();assert.deepEqual(f.calls,[]);
 });
+
+test('纯新增只发增量标识，恢复原授权和换密时必须清理过期权限',async t=>{
+ const f=await fixture(t),toggle=f.store.db.prepare('UPDATE users SET enabled=? WHERE id=?');
+ toggle.run(0,f.ids[1]);await f.reconcile();
+ const plans=[];
+ f.adapter.replaceTcp=async(stream,users,hot)=>{
+  plans.push(hot);
+  if(hot)assert.equal(f.store.get('access-applied')[stream],undefined);
+ };
+ toggle.run(1,f.ids[1]);await f.reconcile();
+ assert.deepEqual(plans[0],{epoch:'v1r',additions:[f.ids[1]]});
+ f.store.db.prepare('UPDATE users SET credentials=? WHERE id=?').run(f.store.seal(JSON.stringify(newCredentials())),f.ids[0]);
+ await f.reconcile();assert.equal(plans[1],undefined);
+ toggle.run(0,f.ids[1]);await f.reconcile();assert.equal(plans[2],undefined);assert.equal(plans.length,3);
+});

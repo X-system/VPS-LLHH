@@ -153,7 +153,7 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
     kick:(stream,ids)=>kick(config.stats[stream],ids),
     refreshHy2:async stream=>{profiles[stream]=await retryAgentBusy(()=>request('reload-hy2-access',{stream}));},
     stop:stream=>stopForFault(stream,'access'),
-    replaceTcp:async(stream,users)=>{profiles[stream]=await retryAgentBusy(()=>request('replace-tcp',{stream,users}));}
+    replaceTcp:async(stream,users,hot)=>{profiles[stream]=await retryAgentBusy(()=>request('replace-tcp',{stream,users,hot}));}
    }});
    const permissions=await reconcile();controller.acknowledge(permissions.results);
    if(!controllerManaged(store))evaluateUserAlerts(store);

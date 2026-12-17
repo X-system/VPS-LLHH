@@ -58,7 +58,11 @@ export function createAccessReconciler({store,profiles,adapter,clock=store.clock
             // HandlerService removal does not reliably terminate existing TCP streams.
             // Rebuild only this TCP/exit instance for a hard revocation. Never claim per-user kick.
             if(!prior||JSON.stringify(Object.entries(prior).sort())!==JSON.stringify(Object.entries(desired).sort())){
-              phase='replace';await adapter.replaceTcp(stream,selected);
+              const additions=prior&&Object.keys(prior).every(id=>desired[id]===prior[id])?Object.keys(desired).filter(id=>!prior[id]):[];
+              // If the worker exits during a live change, the next pass must
+              // reconcile even when a concurrent edit cancels the addition.
+              if(additions.length){delete previous[stream];store.set('access-applied',previous);}
+              phase='replace';await adapter.replaceTcp(stream,selected,additions.length?{epoch:status.epoch,additions}:undefined);
               const after=await adapter.status(stream);
               if(!after.active&&after.state==='inactive'){results.push({stream,status:'stopped'});continue;}
               if(!after.active||!after.epoch)throw new Error('TCP服务尚未恢复');

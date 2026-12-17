@@ -293,3 +293,210 @@ new file mode 100644
 +		}
 +	}
 +}
+diff --git a/app/cmd/server.go b/app/cmd/server.go
+--- a/app/cmd/server.go
++++ b/app/cmd/server.go
+@@ -208,8 +208,9 @@
+ }
+ 
+ type serverConfigResolverUDP struct {
+-	Addr    string        `mapstructure:"addr"`
+-	Timeout time.Duration `mapstructure:"timeout"`
++	Fallback4 string        `mapstructure:"fallback4"`
++	Addr      string        `mapstructure:"addr"`
++	Timeout   time.Duration `mapstructure:"timeout"`
+ }
+ 
+ type serverConfigResolverTLS struct {
+@@ -1405,7 +1406,17 @@
+ 		if c.Resolver.UDP.Addr == "" {
+ 			return nil, configError{Field: "resolver.udp.addr", Err: errors.New("empty resolver address")}
+ 		}
+-		next = outbounds.NewStandardResolverUDP(c.Resolver.UDP.Addr, c.Resolver.UDP.Timeout, next)
++		if backup := c.Resolver.UDP.Fallback4; backup != "" {
++			for _, endpoint := range []string{c.Resolver.UDP.Addr, backup} {
++				ip, err := netip.ParseAddrPort(endpoint)
++				if err != nil || !ip.Addr().Is4() || ip.Port() == 0 {
++					return nil, configError{Field: "resolver.udp.fallback4", Err: errors.New("need IPv4:port for both resolvers")}
++				}
++			}
++			next = outbounds.NewFallbackResolver4(c.Resolver.UDP.Addr, backup, c.Resolver.UDP.Timeout, next)
++		} else {
++			next = outbounds.NewStandardResolverUDP(c.Resolver.UDP.Addr, c.Resolver.UDP.Timeout, next)
++		}
+ 	case "tls", "tcp-tls":
+ 		if c.Resolver.TLS.Addr == "" {
+ 			return nil, configError{Field: "resolver.tls.addr", Err: errors.New("empty resolver address")}
+diff --git a/extras/outbounds/dns_standard.go b/extras/outbounds/dns_standard.go
+--- a/extras/outbounds/dns_standard.go
++++ b/extras/outbounds/dns_standard.go
+@@ -1,6 +1,7 @@
+ package outbounds
+ 
+ import (
++	"context"
+ 	"crypto/tls"
+ 	"errors"
+ 	"net"
+@@ -22,9 +23,11 @@
+ // using the user-provided DNS server.
+ // Based on "github.com/miekg/dns", it supports UDP, TCP & DNS-over-TLS (TCP).
+ type standardResolver struct {
+-	Addr   string
+-	Client *dns.Client
+-	Next   PluggableOutbound
++	Backup4 string
++	ctx     context.Context
++	Addr    string
++	Client  *dns.Client
++	Next    PluggableOutbound
+ }
+ 
+ func NewStandardResolverUDP(addr string, timeout time.Duration, next PluggableOutbound) PluggableOutbound {
+@@ -129,7 +132,19 @@
+ 	m := new(dns.Msg)
+ 	m.SetQuestion(dns.Fqdn(host), dns.TypeA)
+ 	m.RecursionDesired = true
+-	resp, _, err := r.Client.Exchange(m, r.Addr)
++	ctx := r.ctx
++	if ctx == nil {
++		ctx = context.Background()
++	}
++	resp, _, err := r.Client.ExchangeContext(ctx, m, r.Addr)
++	if err == nil && r.ctx != nil {
++		if len(resp.Question) != 1 || !strings.EqualFold(resp.Question[0].Name, m.Question[0].Name) || resp.Question[0].Qtype != dns.TypeA || !resp.Response || resp.Truncated || (resp.Rcode != dns.RcodeSuccess && resp.Rcode != dns.RcodeNameError) {
++			return nil, errors.New("invalid or transient DNS response")
++		}
++		if resp.Rcode == dns.RcodeNameError {
++			return nil, nil
++		}
++	}
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -198,6 +213,11 @@
+ func (r *standardResolver) resolve(reqAddr *AddrEx) {
+ 	if tryParseIP(reqAddr) {
+ 		// The host is already an IP address, we don't need to resolve it.
++		return
++	}
++	if r.Backup4 != "" {
++		ip, err := r.fallbackLookup4(reqAddr.Host)
++		reqAddr.ResolveInfo = &ResolveInfo{IPv4: ip, Err: err}
+ 		return
+ 	}
+ 	type lookupResult struct {
+@@ -253,3 +273,55 @@
+ 	r.resolve(reqAddr)
+ 	return r.Next.CheckUDP(reqAddr)
+ }
++
++// NewFallbackResolver4 is opt-in for IPv4-only direct outbounds. Both queries
++// originate in this process and remain subject to its UID-based routing rules.
++func NewFallbackResolver4(primary, backup string, timeout time.Duration, next PluggableOutbound) PluggableOutbound {
++	r := NewStandardResolverUDP(primary, timeout, next).(*standardResolver)
++	r.Backup4 = backup
++	return r
++}
++
++func (r *standardResolver) fallbackLookup4(host string) (net.IP, error) {
++	ctx, cancel := context.WithTimeout(context.Background(), r.Client.Timeout)
++	defer cancel()
++	type result struct {
++		ip  net.IP
++		err error
++	}
++	done := make(chan result, 2)
++	start := func(addr string) {
++		q := *r
++		q.Addr = addr
++		q.ctx = ctx
++		go func() { ip, err := q.lookup4(host); done <- result{ip, err} }()
++	}
++	start(r.Addr)
++	t := time.NewTimer(250 * time.Millisecond)
++	defer t.Stop()
++	pending := 1
++	alarm := t.C
++	for {
++		select {
++		case <-ctx.Done():
++			return nil, ctx.Err()
++		case <-alarm:
++			alarm = nil
++			pending++
++			start(r.Backup4)
++		case v := <-done:
++			pending--
++			if v.err == nil {
++				return v.ip, nil
++			}
++			if alarm != nil {
++				alarm = nil
++				pending++
++				start(r.Backup4)
++			}
++			if pending == 0 {
++				return nil, v.err
++			}
++		}
++	}
++}
+diff --git a/extras/outbounds/dns_standard_test.go b/extras/outbounds/dns_standard_test.go
+--- a/extras/outbounds/dns_standard_test.go
++++ b/extras/outbounds/dns_standard_test.go
+@@ -42,3 +42,54 @@
+ 		t.Fatalf("lookup4 followed CNAME cycle for %d queries", got)
+ 	}
+ }
++
++func TestFallback4(t *testing.T) {
++	var secondary, wrong atomic.Int32
++	serve := func(backup bool) string {
++		pc, err := net.ListenPacket("udp", "127.0.0.1:0")
++		if err != nil {
++			t.Fatal(err)
++		}
++		srv := &dns.Server{PacketConn: pc, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, m *dns.Msg) {
++			q := m.Question[0]
++			if q.Qtype != dns.TypeA {
++				wrong.Add(1)
++			}
++			if backup {
++				secondary.Add(1)
++			}
++			if q.Name == "both.invalid." || !backup && q.Name == "drop.invalid." {
++				return
++			}
++			a := new(dns.Msg)
++			a.SetReply(m)
++			switch {
++			case q.Name == "negative.invalid.":
++				a.Rcode = dns.RcodeNameError
++			case q.Name == "failed.invalid." && !backup:
++				a.Rcode = dns.RcodeServerFailure
++			case q.Name == "empty.invalid.":
++			default:
++				a.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 5}, A: net.IPv4(192, 0, 2, 1)}}
++			}
++			_ = w.WriteMsg(a)
++		})}
++		go srv.ActivateAndServe()
++		t.Cleanup(func() { srv.Shutdown() })
++		return pc.LocalAddr().String()
++	}
++	r := NewFallbackResolver4(serve(false), serve(true), 850*time.Millisecond, nil).(*standardResolver)
++	for _, tc := range []struct {
++		name     string
++		calls    int32
++		ok, fail bool
++	}{
++		{"normal", 0, true, false}, {"negative", 0, false, false}, {"empty", 0, false, false}, {"failed", 1, true, false}, {"drop", 2, true, false}, {"both", 3, false, true},
++	} {
++		a := &AddrEx{Host: tc.name + ".invalid"}
++		r.resolve(a)
++		if (a.ResolveInfo.IPv4 != nil) != tc.ok || (a.ResolveInfo.Err != nil) != tc.fail || secondary.Load() != tc.calls || wrong.Load() != 0 {
++			t.Fatalf("%s: %+v secondary=%d", tc.name, a.ResolveInfo, secondary.Load())
++		}
++	}
++}

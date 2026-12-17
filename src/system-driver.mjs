@@ -1,3 +1,4 @@
+import{tcpAddition,applyTcpAddition}from'./tcp-hot-add.mjs';
 import{trojanAddition}from'./protocol-addition.mjs';
 import{checkedIPPolicy}from'./online-ip.mjs';
 import{protectionRecovery}from'./protection-recovery.mjs';
@@ -286,7 +287,7 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
   if(current.autoStart)await call('systemctl',['enable',unit]);
   try{if(tripped(directory,'emergency')||tripped(directory,stream))throw new Error('启动已被新的停止操作取消');await call('systemctl',['start',unit]);return status(stream);}catch(error){if(repair)await call('systemctl',['stop',unit]);else await stop(stream);throw error;}
  }
- async function replaceTcp(stream,users,{expectedOriginalToken}={}){
+ async function replaceTcp(stream,users,{expectedOriginalToken,hot}={}){
   const original=expectedOriginalToken===undefined?readFuse(directory,stream):expectedOriginalToken;
   if(!/^(vmess|trojan)\./.test(stream))throw new Error('仅支持TCP配置替换');
   const current=await state();if(!current.relay)throw new Error('线路尚未配置');
@@ -295,7 +296,23 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
   const staged=join(directory,stream+'.next.json');await atomicWrite(staged,JSON.stringify(config));
   await runner(join(coreDirectory,'xray'),['run','-test','-config',staged],{timeout:15000,maxBuffer:1024*1024,windowsHide:true});
   if(readFuse(directory,stream)!==original||tripped(directory,'emergency'))return{...await status(stream),skipped:true};
-  const stopped=await stop(stream);await rename(staged,join(directory,stream+'.json'));
+  const saved=join(directory,stream+'.json');
+  if(hot?.epoch&&Array.isArray(hot.additions)){
+   const same=async()=>{
+    const live=await status(stream);
+    return live.active&&live.epoch===hot.epoch&&readFuse(directory,stream)===original&&!tripped(directory,'emergency')&&(!stream.endsWith('.att')||!tripped(directory,'network'));
+   };
+   try{
+    const plan=tcpAddition(JSON.parse(await readFile(saved,'utf8')),config,hot.additions);
+    if(plan&&await same()&&await applyTcpAddition({plan,path:staged+'.delta.json',write:atomicWrite,current:same,
+       run:args=>runner(join(coreDirectory,'xray'),args,{timeout:6000,maxBuffer:256*1024,windowsHide:true})})){
+     await rename(staged,saved);
+     return {...await status(stream),hotAdded:hot.additions.length};
+    }
+   }catch{/* A partial API update requires a full rebuild with the authoritative user set. */}
+  }
+  if(readFuse(directory,stream)!==original||tripped(directory,'emergency'))return{...await status(stream),skipped:true};
+  const stopped=await stop(stream);await rename(staged,saved);
   return start(stream,{expectedStopToken:stopped.stopToken});
  }
  async function actionNetworkDown(stopAtt=true){
@@ -513,7 +530,7 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
    const current=await state();if(!current.desired?.[data.stream]||readFuse(directory,data.stream)!==ticket[data.stream]||ticket[data.stream]!==null||tripped(directory,'emergency'))return{...await status(data.stream),skipped:true};
    const stopped=await stop(data.stream);return start(data.stream,{expectedStopToken:stopped.stopToken,expectedNetworkToken:ticket.network});
   }
-  if(action==='replace-tcp')return replaceTcp(data.stream,data.users,{expectedOriginalToken:ticket[data.stream]});
+  if(action==='replace-tcp')return replaceTcp(data.stream,data.users,{expectedOriginalToken:ticket[data.stream],hot:data.hot});
   if(action==='stop-all'){for(const stream of streams)tripFuse(directory,stream);tripFuse(directory,'network');const result={};for(const stream of streams)result[stream]=await stop(stream);await actionNetworkDown(false);return{profiles:result};}
   throw new Error('不支持的系统操作');
  }

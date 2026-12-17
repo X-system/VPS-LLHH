@@ -10,9 +10,9 @@
     "sha256": "b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82"
   },
   "hysteria": {
-    "version": "2.14.0-llhh.5.1",
-    "url": "https://github.com/X-system/VPS-LLHH/releases/download/control-preview/hysteria-2.14.0-llhh.5.1-linux-amd64",
-    "sha256": "ebce8b469f7231c97f83f334a5ccd48215c69e97eef71586c6bbd7897d40ca51"
+    "version": "2.14.0-llhh.5.2",
+    "url": "https://github.com/X-system/VPS-LLHH/releases/download/control-preview/hysteria-2.14.0-llhh.5.2-linux-amd64",
+    "sha256": "9c2650bf932e3b555274ab4d1d93061af0c698dbf3f4c811225ac80c1ea944c5"
   },
   "mtproto": {
     "version": "bd5b03cd998eee5e916c5fcea8519d6d2c331d4d",

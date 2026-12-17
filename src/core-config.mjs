@@ -57,17 +57,17 @@ export function buildRelayConfigs(raw,users,now=Date.now()){
     if(protocol==='hy2'){
       result[name]={listen:`0.0.0.0:${config.ports.hy2[exit]}`,tls:{cert:componentValue('/etc/vps-panel/certs/fullchain.pem'),key:componentValue('/etc/vps-panel/certs/privkey.pem'),sniGuard:'strict'},
         auth:config.authServices?{type:'http',http:{url:`http://127.0.0.1:${config.onlineIp?.ready?config.onlineIp.port:config.authServices.port}/hy2/${exit}/${config.authServices.secrets['hy2.'+exit]}`,insecure:false}}:{type:'userpass',userpass:Object.fromEntries(selected.map(user=>[user.id,user.credentials.hy2]))},
-        ignoreClientBandwidth:true,resolver:{type:'udp',udp:{addr:'1.1.1.1:53',timeout:'4s'}},
+        ignoreClientBandwidth:true,resolver:{type:'udp',udp:{addr:'1.1.1.1:53',fallback4:'8.8.8.8:53',timeout:'2s'}},
         outbounds:[{name:'default',type:'direct',direct:{mode:'4',bindDevice:device}}],
         acl:{inline:['reject(0.0.0.0/8)','reject(127.0.0.0/8)','reject(10.0.0.0/8)','reject(100.64.0.0/10)','reject(172.16.0.0/12)','reject(192.168.0.0/16)','reject(169.254.0.0/16)','reject(198.18.0.0/15)','reject(224.0.0.0/3)','reject(::1/128)','reject(fc00::/7)','reject(fe80::/10)','default(all)']},
         trafficStats:{listen:`127.0.0.1:${stats.port}`,secret:stats.secret},masquerade:{type:'file',file:{dir:componentValue('/usr/local/lib/vps-panel/site')}}};
     }else{
-      result[name]={log:{loglevel:'warning'},stats:{},api:{tag:'api',services:['HandlerService','StatsService']},
+      result[name]={log:{loglevel:'warning'},stats:{},api:{tag:'api',services:['HandlerService','StatsService','RoutingService']},
         policy:{levels:{'0':{statsUserUplink:true,statsUserDownlink:true,statsUserOnline:true}},system:{statsInboundUplink:true,statsInboundDownlink:true}},
-        dns:{servers:['1.1.1.1'],queryStrategy:'UseIPv4'},
+        dns:{servers:[{address:'1.1.1.1',port:53,timeoutMs:300},{address:'8.8.8.8',port:53,timeoutMs:1000}],queryStrategy:'UseIPv4'},
         inbounds:[{tag:'proxy',listen:'0.0.0.0',port:config.ports.vmess[exit],protocol:'vmess',settings:{clients:selected.map(user=>({id:user.credentials.vmess,email:user.id,alterId:0,level:0})),disableInsecureEncryption:true},streamSettings:{network:'tcp',security:'none'}},
           {tag:'api-in',listen:'127.0.0.1',port:stats.port,protocol:'dokodemo-door',settings:{address:'127.0.0.1'}}],
-        outbounds:[{tag:'default',protocol:'freedom',settings:{domainStrategy:'UseIPv4'},streamSettings:{sockopt:{interface:device}}},{tag:'block',protocol:'blackhole'}],
+        outbounds:[{tag:'default',protocol:'freedom',settings:{domainStrategy:'ForceIPv4'},streamSettings:{sockopt:{interface:device}}},{tag:'block',protocol:'blackhole'}],
         routing:{rules:[{type:'field',inboundTag:['api-in'],outboundTag:'api'},{type:'field',ip:['0.0.0.0/8','127.0.0.0/8','10.0.0.0/8','100.64.0.0/10','172.16.0.0/12','192.168.0.0/16','169.254.0.0/16','198.18.0.0/15','224.0.0.0/3','::/0'],outboundTag:'block'}]}};
     }
     if(protocol==='trojan'){

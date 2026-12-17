@@ -17,6 +17,16 @@ async function udpBackend({port,credentials}){
  const control=net.connect(port,'127.0.0.1'),reader=socketReader(control);control.on('error',()=>{});let udp;
  try{await once(control,'connect');control.write(Buffer.from([5,1,2]));if(!(await reader.read(2)).equals(Buffer.from([5,2])))throw Error();const u=Buffer.from(credentials.username),p=Buffer.from(credentials.password);control.write(Buffer.concat([Buffer.from([1,u.length]),u,Buffer.from([p.length]),p]));if(!(await reader.read(2)).equals(Buffer.from([1,0])))throw Error();control.write(Buffer.from([5,3,0,1,0,0,0,0,0,0]));const head=await reader.read(4);if(head[1]!==0)throw Error();const host=await address(reader,head[3]),targetPort=(await reader.read(2)).readUInt16BE();if(!['127.0.0.1','0.0.0.0'].includes(host))throw Error();reader.release();control.resume();udp=dgram.createSocket('udp4');udp.bind(0,'127.0.0.1');await once(udp,'listening');return{control,udp,port:targetPort,close(){control.destroy();try{udp.close();}catch{}}};}catch(error){control.destroy();try{udp?.close();}catch{}throw error;}finally{reader.release();}
 }
+export function tuneGatewayQueue(udp,tier=resources.tier,platform=process.platform){
+ // On Linux the reported capacity is double the request and subject to rmem_max.
+ // Keep 512 MiB hosts at the previous Linux request, never shrink larger defaults.
+ const target=(tier===512?512:tier===768?768:1024)*1024;
+ try{
+  const before=udp.getRecvBufferSize();
+  if(before<target)udp.setRecvBufferSize(platform==='linux'?target/2:target);
+  return udp.getRecvBufferSize();
+ }catch{return null;}
+}
 export function createIPGateway({port=0,secret,authenticate,admit=async()=>({allowed:true}),returnProfile,hy2Authenticate,internalIP=()=>false,internalSnapshot=()=>internalIP,onChange=()=>{},clock=Date.now}){
  const sockets=new Set(),leases=new Map(),pending=new Map(),tcp=new Map(),clients=new Map();let closing=false;
  // Reserve extra queue capacity only for a bounded number of associations.
@@ -34,7 +44,7 @@ export function createIPGateway({port=0,secret,authenticate,admit=async()=>({all
   else{back=await udpBackend(profile);if(socket.destroyed)throw Error();peerUDP=dgram.createSocket('udp4');const alias='127.'+(64+randomInt(128))+'.'+randomInt(256)+'.'+(1+randomInt(254));peerUDP.bind(server.address().port,alias);await once(peerUDP,'listening');
    if(socket.destroyed||back.control.destroyed)throw Error();
    if(udpPairs.size<boostLimit)for(const udp of [peerUDP,back.udp]){
-    try{if(udp.getRecvBufferSize()<262144)udp.setRecvBufferSize(262144);}catch{/* Keep OS defaults when unsupported. */}
+    tuneGatewayQueue(udp);
    }
    udpPairs.set(id,{stream,addresses:[peerUDP.address(),back.udp.address()]});
    socket.write(reply(peerUDP.address().port,alias));reader.release();socket.resume();let front=null;
