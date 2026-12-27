@@ -13,17 +13,18 @@ function fixture(){
  };
 }
 test('短暂重叠后旧来源消失才提示疑似切换，长期并存分别计数',()=>{
- const s=fixture();s(0,['A']);s(10,['A']);s(15,['A']);
+ const s=fixture();for(let t=-285;t<=15;t+=15)s(t,['A']);
  assert.equal(s(18,['A','B']).stable,1);
  assert.equal(s(21,['B']).swaps,1);
  s(27,['B','C']);s(36,['B','C']);
- assert.equal(s(42,['B','C']).stable,2);
- assert.equal(s(50,['C']).swaps,1);
+ assert.equal(s(42,['B','C']).stable,0);
+ for(let t=47;t<=327;t+=5)s(t,['B','C']);
+ assert.equal(s(327,['B','C']).stable,2);
 });
-test('连续短连第三轮加入观察计数，1分钟后重新判断',()=>{
+test('连续短连第三轮只记录重复，1分钟后重新判断',()=>{
  const s=fixture();s(0,['A']);s(3,[]);s(6,['A']);s(9,[]);
  assert.equal(s(12,['A']).repeated,1);
- assert.equal(s(14,['A']).stable,1);
+ assert.equal(s(14,['A']).stable,0);
  s(16,[]);assert.equal(s(80,['A']).stable,0);
 });
 test('断报、时钟回拨、过期样本和缺失来源不累加在线时长',()=>{

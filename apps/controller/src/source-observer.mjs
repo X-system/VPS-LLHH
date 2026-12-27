@@ -1,7 +1,8 @@
 import {createHmac,randomBytes} from 'node:crypto';
 
 // Only complete, distinct samples mature alerts. Subscription hints never authorize access.
-const trial=15000, windowMs=60000, sustained=120000, retention=86400000;
+export const IP_TRIAL_MS=5*60*1000;
+const sampleGap=15000, handover=15000, windowMs=60000, retention=86400000;
 const maxSources=128,maxHints=32;
 export function createSourceObserver(clock){
  const key=randomBytes(32),accounts=new Map(),hints=new Map();
@@ -29,8 +30,8 @@ export function createSourceObserver(clock){
    return;
   }
   let a=accounts.get(id);
-  if(!a||a.threshold!==value.threshold||at<a.at||at-a.at>trial){
-   a={at,threshold:value.threshold,live:new Map(),history:new Map(),short:[],swaps:[],warned:false};
+  if(!a||a.threshold!==value.threshold||at<a.at||at-a.at>sampleGap){
+   a={at,threshold:value.threshold,live:new Map(),history:new Map(),short:[],swaps:[]};
    accounts.set(id,a);
   }
   a.at=at;
@@ -39,7 +40,7 @@ export function createSourceObserver(clock){
   const next=new Map(),added=[];
   for(const {ip,sampledAt} of value.ips){
    const old=a.live.get(ip);
-   if(old&&sampledAt-old.last<=trial){
+   if(old&&sampledAt-old.last<=sampleGap){
     // A timer tick or an older report cannot extend evidence of activity.
     old.last=Math.max(old.last,sampledAt);
     next.set(ip,old);
@@ -56,18 +57,18 @@ export function createSourceObserver(clock){
   }
   const departed=[];
   for(const [ip,row] of a.live)if(!next.has(ip)){
-   if(row.last-row.first<trial&&!row.repeated)a.short.push(at);
+   if(row.last-row.first<handover&&!row.repeated)a.short.push(at);
    else departed.push(row);
   }
   // A single replacement, including a brief overlap, is only a possible handover.
   if(departed.length===1){
    a.leftAt=undefined;
-   const candidates=[...next.values()].filter(r=>at-r.arrival<=trial&&r.last-r.first<trial&&!r.repeated&&!r.matched);
+   const candidates=[...next.values()].filter(r=>at-r.arrival<=handover&&r.last-r.first<handover&&!r.repeated&&!r.matched);
    if(candidates.length===1){candidates[0].matched=true;a.swaps.push(at);}
    else if(!added.length&&!candidates.length)a.leftAt=at;
   }else if(departed.length>1)a.leftAt=undefined;
   if(added.length&&a.leftAt!==undefined){
-   if(added.length===1&&at-a.leftAt<=trial&&!added[0].matched){
+   if(added.length===1&&at-a.leftAt<=handover&&!added[0].matched){
     added[0].matched=true;a.swaps.push(at);
    }
    a.leftAt=undefined;
@@ -75,11 +76,9 @@ export function createSourceObserver(clock){
   a.live=next;
   for(const [ip,times] of a.history)if(at-times.at(-1)>=windowMs)a.history.delete(ip);
   const rows=[...next.values()];
-  const long=rows.filter(r=>r.last-r.first>=sustained).length;
+  const long=rows.filter(r=>r.last-r.first>=IP_TRIAL_MS).length;
   a.risk=long>=Math.max(2,value.threshold);
-  if(!a.risk)a.warned=false;
   if(!next.size&&!a.history.size&&!a.short.length&&!a.swaps.length)accounts.delete(id);
-  if(a.risk&&!a.warned){a.warned=true;return long;}
  }
  function details(id,value){
   const at=clock(),a=accounts.get(id);
@@ -88,10 +87,10 @@ export function createSourceObserver(clock){
   if(!value.threshold)return {...result,status:'disabled'};
   if(value.count>maxSources)return {...result,status:'overflow'};
   if(value.state==='known'&&!a&&!value.count)return {...result,status:'steady',stable:0,short:0,swaps:0,repeated:0};
-  if(value.state!=='known'||!a||at<a.at||at-a.at>trial||a.threshold!==value.threshold||
+  if(value.state!=='known'||!a||at<a.at||at-a.at>sampleGap||a.threshold!==value.threshold||
      a.live.size!==value.ips.length||value.ips.some(r=>!a.live.has(r.ip)))return result;
   const rows=[...a.live.values()];
-  const stable=rows.filter(r=>r.last-r.first>=trial||r.repeated).length;
+  const stable=rows.filter(r=>r.last-r.first>=IP_TRIAL_MS).length;
   const swaps=a.swaps.filter(t=>at-t<windowMs).length,short=a.short.filter(t=>at-t<windowMs).length;
   return {...result,status:a.risk?'review':swaps?'handover':stable<rows.length?'observing':short?'brief':'steady',
    stable,short,swaps,repeated:rows.filter(r=>r.repeated).length};
@@ -101,7 +100,7 @@ export function createSourceObserver(clock){
  }
  function eligibleAt(id,ip){
   const row=accounts.get(id)?.live.get(ip);
-  return row?(row.repeated?row.first:row.first+trial):Infinity;
+  return row?row.first+IP_TRIAL_MS:Infinity;
  }
  return {hint,forget,sample,details,prune,eligibleAt};
 }

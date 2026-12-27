@@ -55,5 +55,56 @@ test('a partial HY2 line retains verified users only and releases exactly once',
  assert.deepEqual(gateway.activeLeases().map(l=>l.userId),[a]);
  assert.deepEqual(released,[b]);
  gateway.synchronizeHy2([]);gateway.synchronizeHy2([]);
- assert.deepEqual(released,[b,a]);
+  assert.deepEqual(released,[b,a]);
+});
+
+async function reconciliationFixture(t){
+ let at=100000;const peers=new Set(),clients=[],events=[],active=new Map();
+ const echo=net.createServer(s=>{peers.add(s);s.on('error',()=>{});s.once('close',()=>peers.delete(s));s.pipe(s);});echo.listen(0,'127.0.0.1');await once(echo,'listening');
+ const backend=await createProxyListener({config:{type:'socks5',port:0,credentials:{username:'ip-monitor',password:'fixture-return-secret'}},host:'127.0.0.1',connect:async()=>{const s=net.connect(echo.address().port,'127.0.0.1');await once(s,'connect');return s;}});
+ const id=randomUUID(),secret='reconcile-fixture-secret'.repeat(2),gateway=createIPGateway({secret,clock:()=>at,authenticate:async()=>true,
+  admit:async value=>{events.push({...value});const key=value.userId+'|'+value.ip;if(value.release){if(active.get(key)===value.connection)active.delete(key);}else active.set(key,value.connection);return{allowed:true};},
+  hy2Authenticate:async()=>({ok:true,id}),returnProfile:()=>({port:backend.port,credentials:{username:'ip-monitor',password:'fixture-return-secret'}})}),port=await gateway.listen();
+ t.after(async()=>{for(const s of clients)s.destroy();await gateway.close();await backend.close();for(const s of peers)s.destroy();await new Promise(r=>echo.close(r));});
+ return{id,gateway,events,active,advance:ms=>at+=ms,time:()=>at,
+  async open(ip,stream='trojan.direct'){const s=await gateConnection(port,{ip,id,secret,stream});s.on('error',()=>{});s.resume();clients.push(s);return s;},
+  async hy2(ip){const r=await fetch('http://127.0.0.1:'+port+'/hy2/att/fixture',{method:'POST',body:JSON.stringify({addr:ip+':1234'}),headers:{connection:'close'}});assert.equal((await r.json()).ok,true);},
+  sample(stream,ips=[],complete=true){return{stream,complete,users:ips.length?[{userId:id,ips:ips.map(ip=>({ip,seen:at}))}]:[]};},
+  async ping(s){const reply=once(s,'data');s.write('business-stays-open');assert.equal((await reply)[0].toString(),'business-stays-open');}
+ };
+}
+
+test('TCP来源对账：旧内部连接不占在线IP或准入名额，不关闭数据连接，旧清理不删除同IP新租约',async t=>{
+ const f=await reconciliationFixture(t),ip='203.0.113.31',old=await f.open(ip),first=f.gateway.activeLeases()[0].connection;
+ f.advance(1);f.gateway.synchronizeTCP([f.sample('trojan.direct')],f.time());
+ assert.equal(f.gateway.sources().length,1,'one absence is not enough');
+ f.advance(5000);f.gateway.synchronizeTCP([f.sample('trojan.direct')],f.time());
+ assert.deepEqual(f.gateway.sources(),[]);assert.deepEqual(f.gateway.activeLeases(),[]);
+ assert.equal(f.events.filter(e=>e.release).length,1);assert.equal(old.destroyed,false);await f.ping(old);
+ const fresh=await f.open(ip),second=f.gateway.activeLeases()[0].connection;
+ assert.notEqual(second,first,'same IP must be admitted again after its old ingress retired');
+ const ended=once(old,'close');old.destroy();await ended;await new Promise(r=>setImmediate(r));
+ assert.equal(f.gateway.activeLeases()[0].connection,second);assert.equal(f.active.get(f.id+'|'+ip),second);await f.ping(fresh);
+});
+
+test('TCP来源对账：空闲不超时，失败不当零，采样期间新连接不误删，按用户线路独立核对',async t=>{
+ const f=await reconciliationFixture(t),ip='203.0.113.32',socket=await f.open(ip);
+ f.advance(3*86400000);f.gateway.synchronizeTCP([f.sample('trojan.direct',[ip])],f.time());assert.equal(f.gateway.sources().length,1);await f.ping(socket);
+ f.advance(1);f.gateway.synchronizeTCP([f.sample('trojan.direct')],f.time());
+ f.advance(20000);f.gateway.synchronizeTCP([f.sample('trojan.direct',[],false)],f.time());
+ f.advance(1);f.gateway.synchronizeTCP([f.sample('trojan.direct')],f.time());assert.equal(f.gateway.sources().length,1,'failure resets consecutive confirmation');
+ f.gateway.synchronizeTCP([f.sample('trojan.att')],f.time());assert.equal(f.gateway.sources().length,1,'another line cannot retire this source');
+ const started=f.time();await f.open('203.0.113.33');f.advance(6000);
+ f.gateway.synchronizeTCP([f.sample('trojan.direct')],started);assert.equal(f.gateway.sources().length,2,'snapshot start precedes the new connection');
+ f.gateway.synchronizeTCP([f.sample('trojan.direct',[ip,'203.0.113.33'])],f.time());assert.equal(f.gateway.sources().length,2);
+});
+
+test('TCP来源对账：同IP跨线路或HY2仍有会话时保留共享租约',async t=>{
+ const f=await reconciliationFixture(t),ip='203.0.113.34';await f.open(ip,'trojan.direct');await f.open(ip,'vmess.att');
+ f.advance(1);const samples=()=>[f.sample('trojan.direct'),f.sample('vmess.att',[ip])];f.gateway.synchronizeTCP(samples(),f.time());
+ f.advance(5000);f.gateway.synchronizeTCP(samples(),f.time());assert.deepEqual(f.gateway.sources().map(s=>s.stream),['vmess.att']);assert.equal(f.gateway.activeLeases().length,1);assert.equal(f.events.filter(e=>e.release).length,0);
+ await f.hy2(ip);const hy2=[{stream:'hy2.att',complete:true,onlineComplete:true,users:[{userId:f.id,complete:true,ips:[{ip}]}]}];f.gateway.synchronizeHy2(hy2);
+ f.advance(1);f.gateway.synchronizeTCP([f.sample('vmess.att')],f.time());f.advance(5000);f.gateway.synchronizeTCP([f.sample('vmess.att')],f.time());
+ assert.deepEqual(f.gateway.sources(),[]);assert.equal(f.gateway.activeLeases().length,1,'HY2 retains the shared address');assert.equal(f.events.filter(e=>e.release).length,0);
+ f.gateway.synchronizeHy2([]);assert.deepEqual(f.gateway.activeLeases(),[]);assert.equal(f.events.filter(e=>e.release).length,1);
 });

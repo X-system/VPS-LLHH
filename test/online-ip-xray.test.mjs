@@ -16,7 +16,7 @@ async function freePorts(count){
 async function launch(file,port){const child=spawn(binary,['run','-config',file],{windowsHide:true,stdio:['ignore','pipe','pipe']});let logs='';for(const stream of[child.stdout,child.stderr])stream.on('data',b=>logs=(logs+b).slice(-8192));for(let i=0;i<80;i++){if(child.exitCode!==null)throw Error(logs);const ok=await new Promise(r=>{const s=net.connect(port,'127.0.0.1');s.on('error',()=>r(false));s.on('connect',()=>{s.destroy();r(true);});});if(ok){child.fixtureLogs=()=>logs;return child;}await new Promise(r=>setTimeout(r,50));}child.kill();throw Error(logs||'core startup timeout');}
 async function stop(child){if(!child||child.exitCode!==null)return;const ended=once(child,'exit');child.kill();await ended;}
 async function echoThrough(port){const socket=await connectSocks({port},{host:'203.0.113.254',port:443});socket.on('error',()=>{});socket.resume();socket.write('official core forwarding');const reply=await Promise.race([once(socket,'data').then(([b])=>b),once(socket,'close').then(()=>{throw Error('connection rejected');}),new Promise((_,no)=>setTimeout(()=>no(Error('echo timeout')),6000).unref())]);assert.equal(reply.toString(),'official core forwarding');return socket;}
-for(const protocol of ['vmess','trojan'])test('固定官方Xray真实'+protocol+'：原IP跨认证转发、前5允许第6拒绝、不同账号独立、UDP不降级', {skip:!binary,timeout:40000},async t=>{
+for(const protocol of ['vmess','trojan'])test('固定官方Xray真实'+protocol+'：原IP跨认证转发、前5允许第6拒绝、不同账号独立、UDP不降级', {skip:!binary,timeout:120000},async t=>{
  const directory=mkdtempSync(join(tmpdir(),'ip-real-xray-')),sockets=new Set(),wrappers=[],children=[],clients=[],active=new Map(),users=[0,1].map(i=>({id:randomUUID(),name:'fixture'+i,enabled:true,expires:null,quota:null,protocols:[protocol],exits:['direct'],lines:[protocol+'.direct'],credentials:{vmess:randomUUID(),trojan:'fixture-password-'+randomUUID(),hy2:'x'.repeat(40)},onlineIpPolicy:{threshold:5,action:'block'}}));let returnPort;
  const echo=net.createServer(s=>{s.on('error',()=>{});sockets.add(s);s.once('close',()=>sockets.delete(s));s.pipe(s);});echo.listen(0,'127.0.0.1');await once(echo,'listening');const udpEcho=dgram.createSocket('udp4');udpEcho.on('message',(b,r)=>udpEcho.send(b,r.port,r.address));udpEcho.bind(echo.address().port,'127.0.0.1');await once(udpEcho,'listening');
  const secret='official-core-fixture-secret'.repeat(2),gateway=createIPGateway({secret,authenticate:async id=>users.some(u=>u.id===id),admit:async v=>{const key=v.userId+'|'+v.ip;if(v.release){active.delete(key);return{allowed:true};}if(!active.has(key)&&[...active.keys()].filter(k=>k.startsWith(v.userId+'|')).length>=5)return{allowed:false};active.set(key,v.connection);return{allowed:true};},returnProfile:()=>({port:returnPort,credentials:{username:'ip-monitor',password:secret}})});const gatePort=await gateway.listen();
@@ -43,7 +43,23 @@ for(const protocol of ['vmess','trojan'])test('固定官方Xray真实'+protocol+
  const stayed=once(clients[0],'data');clients[0].write('existing');
  assert.equal((await stayed)[0].toString(),'existing');
  clients.push(await echoThrough(sourcePorts[6]));assert.ok(active.has(users[1].id+'|203.0.113.6'));
- const online=await promisify(execFile)(binary,['api','statsonlineiplist','--server=127.0.0.1:'+config.stats[protocol+'.direct'].port,'-all']);const sources=normalizeXrayIPs(JSON.parse(online.stdout),Date.now());assert.ok(sources.find(u=>u.userId===users[0].id)?.ips.some(p=>p.ip==='203.0.113.1'));
+  const online=await promisify(execFile)(binary,['api','statsonlineiplist','--server=127.0.0.1:'+config.stats[protocol+'.direct'].port,'-all']);const sources=normalizeXrayIPs(JSON.parse(online.stdout),Date.now());assert.ok(sources.find(u=>u.userId===users[0].id)?.ips.some(p=>p.ip==='203.0.113.1'));
+  // The reconciliation source must describe connection lifetime, not recent
+  // traffic. An idle real connection must survive well beyond a sample window.
+  await new Promise(resolve=>setTimeout(resolve,65000));
+  const idle=await promisify(execFile)(binary,['api','statsonlineiplist','--server=127.0.0.1:'+config.stats[protocol+'.direct'].port,'-all']);
+  assert.ok(normalizeXrayIPs(JSON.parse(idle.stdout),Date.now()).find(u=>u.userId===users[0].id)?.ips.some(p=>p.ip==='203.0.113.1'),'idle client remains in the authoritative core snapshot');
+  gateway.synchronizeTCP([{stream:protocol+'.direct',complete:true,users:normalizeXrayIPs(JSON.parse(idle.stdout),Date.now())}],Date.now());
+  assert.ok(gateway.sources().some(s=>s.userId===users[0].id&&s.ip==='203.0.113.1'),'reconciliation retains a real idle gateway source');
+  const stayedIdle=once(clients[0],'data');clients[0].write('after-idle');assert.equal((await stayedIdle)[0].toString(),'after-idle');
+  clients[4].destroy();let removed=false;
+  for(let attempt=0;attempt<80;attempt++){
+   const current=await promisify(execFile)(binary,['api','statsonlineiplist','--server=127.0.0.1:'+config.stats[protocol+'.direct'].port,'-all']);
+   if(!normalizeXrayIPs(JSON.parse(current.stdout),Date.now()).find(u=>u.userId===users[0].id)?.ips.some(p=>p.ip==='203.0.113.5')){removed=true;break;}
+   await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  assert.equal(removed,true,'closed external client disappears from the core snapshot');
+  clients.push(await echoThrough(sourcePorts[4]));
  // A real SOCKS UDP association traverses VMess, the admission gateway and the
  // original core return listener; no packet is sent outside this local fixture.
  t.diagnostic('Starting UDP association');const control=net.connect(sourcePorts[0],'127.0.0.1'),reader=socketReader(control);await once(control,'connect');control.write(Buffer.from([5,1,0]));assert.deepEqual(await reader.read(2),Buffer.from([5,0]));control.write(Buffer.from([5,3,0,1,0,0,0,0,0,0]));const bnd=await reader.read(10);assert.equal(bnd[1],0);reader.release();control.on('error',e=>t.diagnostic('UDP control '+e.message));t.diagnostic('UDP association opened '+bnd.toString('hex'));const udp=dgram.createSocket('udp4');udp.bind(0,'127.0.0.1');await once(udp,'listening');t.after(()=>{reader.release();control.destroy();udp.close();});const packet=Buffer.concat([Buffer.from([0,0,0,1,203,0,113,254,1,187]),Buffer.from('udp-preserved')]),received=Promise.race([once(udp,'message'),new Promise((_,no)=>setTimeout(()=>no(Error('UDP forwarding timeout')),7000).unref())]);control.resume();udp.send(packet,bnd.readUInt16BE(8),'127.0.0.1');let reply;try{[reply]=await received;}catch(error){for(const child of children)t.diagnostic(child.fixtureLogs());throw error;}assert.ok(reply.subarray(10).equals(Buffer.from('udp-preserved')));assert.equal([...active.keys()].filter(k=>k.startsWith(users[0].id+'|')).length,5);

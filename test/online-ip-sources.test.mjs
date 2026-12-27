@@ -42,5 +42,22 @@ test('gateway merges 5000 users and 20000 sources by line and account',async()=>
  for(const l of lines){
   assert.equal(l.users.length,5000);
   assert.ok(l.users.every(u=>u.online&&u.ips.length===1&&u.ips[0].seen===1));
- }
+  }
+});
+
+test('TCP对账使用清空阻断用户显示前的核心原始来源，失败不伪造完整空快照',async()=>{
+ let at=1800000000000,failed=false,sources=[{userId:id,stream:'trojan.direct',ip:'203.0.113.1',seen:at}];const observed=[],order=[];
+ const values=new Map([['settings',{role:'relay'}],['relay-config',JSON.stringify({enabledProtocols:['trojan'],attEnabled:false,stats:{'trojan.direct':{port:12345}}})],['online-ip-gated-users',{[id]:true}]]);
+ const store={clock:()=>at,get:k=>values.get(k),set:(k,v)=>values.set(k,v),seal:s=>s,unseal:s=>s,db:{prepare:()=>({all:()=>[{id}]})}};
+ const gateway={synchronizeTCP(lines,start){order.push('tcp');observed.push({lines:structuredClone(lines),start});if(lines.some(l=>l.complete&&!l.users.length))sources=[];},synchronizeHy2(){order.push('hy2');},sources:()=>sources,activeLeases:()=>[]};
+ let present=true;
+ const collector=createIPCollector({store,gateway,request:async()=>[],runner:async()=>{if(failed)throw Error('fixture core unavailable');return{stdout:JSON.stringify({users:present?[{email:id,ips:[{ip:'203.0.113.1',lastSeen:at/1000}]}]:[]})};}});
+ try{
+  let snapshot=await collector.tick();assert.equal(observed[0].lines[0].users[0].ips[0].ip,'203.0.113.1');assert.equal(snapshot.lines[0].users[0].ips[0].ip,'203.0.113.1');
+  at+=1000;failed=true;snapshot=await collector.tick();assert.deepEqual(observed[1].lines,[]);assert.equal(snapshot.lines[0].complete,false);assert.equal(sources.length,1);
+  at+=1000;failed=false;present=false;snapshot=await collector.tick();assert.equal(observed[2].lines[0].complete,true);assert.deepEqual(observed[2].lines[0].users,[]);assert.deepEqual(snapshot.lines[0].users,[]);
+  assert.deepEqual(order,['hy2','tcp','hy2','tcp','hy2','tcp'],'refresh shared HY2 references before retiring TCP references');
+  at+=1000;values.set('service-status',{at,profiles:{'trojan.direct':{active:false}}});await collector.tick();
+  assert.deepEqual(observed[3].lines,[],'cached stopped state is not an authoritative empty core snapshot');
+ }finally{collector.close();}
 });

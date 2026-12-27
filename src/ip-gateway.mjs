@@ -33,13 +33,13 @@ export function createIPGateway({port=0,secret,authenticate,admit=async()=>({all
  // Linux doubles SO_RCVBUF and charges pages on demand, not at bind time.
  const udpPairs=new Map(),boostLimit=resources.tier===512?4:resources.tier===768?8:16;
  const announce=()=>{try{onChange();}catch{}};
- async function acquire(userId,ip,stream){const key=userId+'|'+ip;if(leases.has(key)){const e=leases.get(key);return e.blocked?null:e;}if(pending.has(key))return pending.get(key);const operation=(async()=>{const connection=randomUUID();let result;try{result=internalIP(ip)?{allowed:true}:await admit({userId,ip,stream,connection});}catch{result={allowed:true};}if(!result.allowed)return null;const entry={userId,ip,stream,connection,refs:0,hy2:0,pendingUntil:0};leases.set(key,entry);return entry;})();pending.set(key,operation);try{return await operation;}finally{pending.delete(key);}}
- function releaseIdle(entry){if(entry.refs||entry.hy2||entry.pendingUntil>clock())return;const key=entry.userId+'|'+entry.ip;if(leases.get(key)!==entry)return;leases.delete(key);if(!internalIP(entry.ip))void admit({...entry,release:true}).catch(()=>{});announce();}
+  async function acquire(userId,ip,stream){const key=userId+'|'+ip;if(leases.has(key)){const e=leases.get(key);return e.blocked?null:e;}if(pending.has(key))return pending.get(key);const operation=(async()=>{const connection=randomUUID();let result;try{result=internalIP(ip)?{allowed:true}:await admit({userId,ip,stream,connection});}catch{result={allowed:true};}if(!result.allowed)return null;const entry={userId,ip,stream,connection,refs:0,tcpRefs:0,hy2:0,pendingUntil:0};leases.set(key,entry);return entry;})();pending.set(key,operation);try{return await operation;}finally{pending.delete(key);}}
+  function releaseIdle(entry){if(entry.tcpRefs||entry.hy2||entry.pendingUntil>clock())return;const key=entry.userId+'|'+entry.ip;if(leases.get(key)!==entry)return;leases.delete(key);if(!internalIP(entry.ip))void admit({...entry,release:true}).catch(()=>{});announce();}
  const web=http.createServer(async(req,res)=>{try{if(req.method!=='POST'||!hy2Authenticate)throw Error();let size=0,parts=[];for await(const b of req){size+=b.length;if(size>4096)throw Error();parts.push(b);}const input=JSON.parse(Buffer.concat(parts)),result=await hy2Authenticate(req.url,input);if(!result.ok)return res.end(JSON.stringify(result));const ip=publicSourceIP(input.addr);if(ip&&!internalIP(ip)){const stream=req.url.includes('/att/')?'hy2.att':'hy2.direct',entry=await acquire(result.id,ip,stream);if(!entry)return res.end(JSON.stringify({ok:false}));entry.pendingUntil=clock()+5000;}res.setHeader('Content-Type','application/json');res.end(JSON.stringify(result));}catch{res.end(JSON.stringify({ok:false}));}});web.requestTimeout=6000;web.headersTimeout=3000;
- async function socks(socket,source,reader){let back,entry,peerUDP,counted=false;const id=randomUUID();try{
+  async function socks(socket,source,reader){let back,entry,peerUDP,tracked,counted=false;const id=randomUUID();try{
   const hello=await reader.read(2);if(hello[0]!==5||!hello[1]||!(await reader.read(hello[1])).includes(2))throw Error();socket.write(Buffer.from([5,2]));const auth=await reader.read(2);if(auth[0]!==1)throw Error();const username=(await reader.read(auth[1])).toString(),password=(await reader.read((await reader.read(1))[0])).toString(),match=/^([a-f0-9-]{36})\/((?:vmess|trojan)\.(?:att|direct))$/.exec(username);if(!match||!equal(password,gatewayCredential(secret,match[1],match[2]))||!await authenticate(match[1],match[2]))throw Error();
-  const[userId,stream]=match.slice(1);entry=await acquire(userId,source,stream);if(!entry||socket.destroyed)throw Error();entry.refs++;clients.set(socket,entry);counted=true;socket.write(Buffer.from([1,0]));
-  const request=await reader.read(4);if(request[0]!==5||![1,3].includes(request[1])||request[2]!==0)throw Error();const host=await address(reader,request[3]),targetPort=(await reader.read(2)).readUInt16BE(),profile=returnProfile(stream);tcp.set(id,{userId,stream,ip:source,seen:clock()});announce();
+   const[userId,stream]=match.slice(1);entry=await acquire(userId,source,stream);if(!entry||socket.destroyed)throw Error();entry.refs++;entry.tcpRefs++;clients.set(socket,entry);counted=true;socket.write(Buffer.from([1,0]));
+   const request=await reader.read(4);if(request[0]!==5||![1,3].includes(request[1])||request[2]!==0)throw Error();const host=await address(reader,request[3]),targetPort=(await reader.read(2)).readUInt16BE(),profile=returnProfile(stream);tracked={userId,stream,ip:source,seen:clock(),entry,retired:false,missingAt:null,misses:0};tcp.set(id,tracked);announce();
   if(request[1]===1){const target=proxyTarget(host,targetPort);back=await connectSocks(profile,target);if(socket.destroyed||back.destroyed)throw Error();const rest=reader.release();socket.write(reply());if(rest.length)back.write(rest);socket.pipe(back);back.pipe(socket);back.on('error',()=>socket.destroy());back.once('close',()=>socket.destroy());socket.resume();back.resume();await once(socket,'close');}
   else{back=await udpBackend(profile);if(socket.destroyed)throw Error();peerUDP=dgram.createSocket('udp4');const alias='127.'+(64+randomInt(128))+'.'+randomInt(256)+'.'+(1+randomInt(254));peerUDP.bind(server.address().port,alias);await once(peerUDP,'listening');
    if(socket.destroyed||back.control.destroyed)throw Error();
@@ -51,16 +51,36 @@ export function createIPGateway({port=0,secret,authenticate,admit=async()=>({all
    peerUDP.on('message',(packet,peer)=>{if(!loopback(peer.address)||packet.length<4||packet[0]||packet[1]||packet[2])return;if(front&&(front.port!==peer.port||front.address!==peer.address))return;front=peer;back.udp.send(packet,back.port,'127.0.0.1');});
    back.udp.on('message',(packet,peer)=>{if(front&&loopback(peer.address)&&peer.port===back.port)peerUDP.send(packet,front.port,front.address);});peerUDP.on('error',()=>socket.destroy());back.udp.on('error',()=>socket.destroy());back.control.on('error',()=>socket.destroy());back.control.once('close',()=>socket.destroy());await once(socket,'close');
   }
- }catch{socket.destroy();}finally{reader.release();if(back?.close)back.close();else back?.destroy();try{peerUDP?.close();}catch{}udpPairs.delete(id);tcp.delete(id);clients.delete(socket);if(entry){if(counted)entry.refs=Math.max(0,entry.refs-1);releaseIdle(entry);}announce();}}
+  }catch{socket.destroy();}finally{reader.release();if(back?.close)back.close();else back?.destroy();try{peerUDP?.close();}catch{}udpPairs.delete(id);tcp.delete(id);clients.delete(socket);if(entry){if(counted){entry.refs=Math.max(0,entry.refs-1);if(!tracked?.retired)entry.tcpRefs=Math.max(0,entry.tcpRefs-1);}releaseIdle(entry);}announce();}}
  const server=net.createServer(async socket=>{if(!loopback(socket.remoteAddress)||closing)return socket.destroy();sockets.add(socket);socket.on('error',()=>{});socket.once('close',()=>sockets.delete(socket));const reader=socketReader(socket,{limit:65536,timeout:5000});try{const first=await reader.read(12);if(first.equals(signature)){const tail=await reader.read(4),header=Buffer.concat([first,tail]),length=header.readUInt16BE(14);if(length>256)throw Error();const source=publicSourceIP(parseProxySource(header,await reader.read(length)));if(!source)throw Error();await socks(socket,source,reader);}else{const rest=reader.release();socket.unshift(Buffer.concat([first,rest]));web.emit('connection',socket);socket.resume();}}catch{reader.release();socket.destroy();}});
  return{server,async listen(){server.listen(port,'127.0.0.1');await once(server,'listening');return server.address().port;},
   udpEndpoints:()=>Array.from(udpPairs.values()),
-  enforce(blocked){
+   enforce(blocked){
    if(!Array.isArray(blocked))return;
    const denied=new Set(blocked);
    for(const e of leases.values())e.blocked=denied.has(e.connection);
-   for(const [socket,entry] of clients)if(entry.blocked)socket.destroy();
-  },
+    for(const [socket,entry] of clients)if(entry.blocked)socket.destroy();
+   },
+   synchronizeTCP(lines,at){
+    if(!Number.isSafeInteger(at)||at>clock())return;
+    const snapshots=new Map(lines.filter(l=>/^(vmess|trojan)\.(att|direct)$/.test(l.stream)).map(l=>[l.stream,l]));
+    const indexes=new Map();
+    for(const [stream,line] of snapshots)if(line.complete)indexes.set(stream,new Set(line.users.flatMap(u=>u.ips.map(p=>u.userId+'|'+p.ip))));
+    for(const [id,source] of tcp){
+     const current=indexes.get(source.stream);
+     // Failed/incomplete probes never prove disconnection. A connection born
+     // during this probe must first appear in a later complete core snapshot.
+     if(!current||source.seen>=at){source.missingAt=null;source.misses=0;continue;}
+     if(current.has(source.userId+'|'+source.ip)){source.missingAt=null;source.misses=0;continue;}
+     source.missingAt??=at;source.misses++;
+     if(source.misses<2||at-source.missingAt<5000)continue;
+     // Retire accounting only, never destroy a business socket. The core's
+     // authenticated ingress context has gone; its internal UDP/SOCKS return
+     // leg may outlive it and must not keep an IP or admission slot online.
+     source.retired=true;source.entry.tcpRefs=Math.max(0,source.entry.tcpRefs-1);
+     tcp.delete(id);releaseIdle(source.entry);
+    }
+   },
   synchronizeHy2(lines){
    for(const e of leases.values())e.hy2=0;
    // One ambiguous account must not release every verified lease on the line.
@@ -73,13 +93,13 @@ export function createIPGateway({port=0,secret,authenticate,admit=async()=>({all
    }
    for(const e of leases.values())releaseIdle(e);
   },
-  sources(){
-   const exclude=internalSnapshot();
-   return [...tcp.values()].filter(r=>!exclude(r.ip));
+   sources(){
+    const exclude=internalSnapshot();
+    return [...tcp.values()].filter(r=>!exclude(r.ip)).map(({userId,stream,ip,seen})=>({userId,stream,ip,seen}));
   },
   activeLeases(){
    const exclude=internalSnapshot(),now=clock();
-   return [...leases.values()].filter(e=>!exclude(e.ip)&&(e.refs||e.hy2||e.pendingUntil>now))
+    return [...leases.values()].filter(e=>!exclude(e.ip)&&(e.tcpRefs||e.hy2||e.pendingUntil>now))
     .map(({userId,ip,stream,connection})=>({userId,ip,stream,connection}));
   },
   async close(){closing=true;for(const s of sockets)s.destroy();await new Promise(r=>server.close(r));web.closeAllConnections();}
