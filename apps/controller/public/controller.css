@@ -152,6 +152,12 @@ dialog.panel-dialog.cc-subscription-dialog{width:min(520px,calc(100% - 24px))}
 @media(max-width:980px){.cc-users-full[data-mobile-table] .cc-user-expiry,.cc-users-full[data-mobile-table] .cc-user-online-ips{text-align:right}}
 
 .cc-users-full .online-ip-count.is-unknown{font-size:11px}
+.online-ip-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.online-ip-metrics>div{display:grid;gap:6px;padding:12px;background:#f3f7fd;border-radius:12px;color:#405875;font-size:14px}
+.online-ip-metrics .online-ip-summary,.online-ip-metrics .online-ip-counted{padding:0;color:#193450;font-size:18px;font-variant-numeric:tabular-nums;font-weight:600}
+.online-ip-enforcement{font-size:14px;line-height:1.6;padding:12px 0;color:#405875}
+.online-ip-enforcement.is-pending,.online-ip-enforcement.is-partial,.online-ip-enforcement.is-unknown{color:#94510d}
+@media(max-width:380px){.online-ip-metrics{gap:6px}.online-ip-metrics>div{padding:10px 8px}}
 
 /* Editable quota balance and calendar reset settings. */
 .cc-traffic-editor{display:grid;gap:14px;padding:14px;border:1px solid var(--border,#dce4ef);border-radius:12px;background:var(--surface,#fff)}

@@ -11,6 +11,7 @@ import {nodeExecutor,recoverNodePort} from './node-executor.mjs';
 import {controlTransport} from './transport.mjs';
 import {enrollmentPath,machinePath} from './protocol.mjs';
 import {nodeMeasurements} from './server-metrics.mjs';
+import {createNodeNotices} from './node-notices.mjs';
 
 export async function createHeadlessNode({store,origin,request=agentRequest,transport,joinInvite,runtimeOptions={}}){
  const execute=nodeExecutor({store,request}),worker=createWorker(store,{execute,onAcknowledged:execute.acknowledge});
@@ -22,6 +23,7 @@ export async function createHeadlessNode({store,origin,request=agentRequest,tran
  }
  networkIdentity(store);
  const ipMonitor=createNodeIPMonitor({store,request,transport});
+ const notices=createNodeNotices(store);
  const runtime=createRuntimeWorker({...runtimeOptions,store,request,controllerTransport:async(_target,report)=>{
   const info=await request('inspect'),cert=await request('certificate-status');
   store.set('next-physical-interface',info.physicalInterface||null);
@@ -36,7 +38,7 @@ export async function createHeadlessNode({store,origin,request=agentRequest,tran
   next.protectiveStops=store.get('protective-stops')||[];
   next.tcp=tcp.status;next.tcpObservedAt=tcp.at;
   next.measurements=nodeMeasurements(store);
-  const envelope=worker.request({...report,next}),cooldowns=store.get('next-address-cooldowns')||{};
+  const envelope=notices.request(worker,{...report,next}),cooldowns=store.get('next-address-cooldowns')||{};
   const candidates=[...new Set([...(store.get('next-origins')||[]),origin])],targets=candidates.filter(target=>!(cooldowns[target]>store.clock()));
   if(!targets.length&&candidates.length)targets.push(candidates[0]);
   for(const target of targets){
@@ -46,6 +48,9 @@ export async function createHeadlessNode({store,origin,request=agentRequest,tran
     await worker.acceptResponse(response,send);
     if(store.get('next-disconnected'))throw new Error('服务器已断开总控');
     if(!response.value.report)throw new Error('总控尚未确认用户权限报告');
+    // A pending exchange can predate this tick. Only accept receipts for the
+    // batch actually inside that signed request, after verifying the response.
+    notices.acknowledge(envelope.value.report?.nodeEvents,response.value.report.eventAcks);
     const name=response.value.report.serverName;if(typeof name==='string'&&name.trim()&&name.length<=48)store.set('settings',{...store.get('settings'),serverName:name});
     const origins=(response.value.report.origins||[]).filter(value=>{try{const url=new URL(value);return url.protocol==='https:'&&url.origin===value&&!url.username&&!url.password;}catch{return false;}});
     if(origins.length)store.set('next-origins',origins);

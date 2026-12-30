@@ -6,7 +6,7 @@ import{controllerManaged}from'./controller-mode.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createSecretKey, randomBytes, randomUUID } from 'node:crypto';
 import { hashPassword, newEntrance, token, digest, encrypt, decrypt } from './security.mjs';
 import { addLineUsage } from './line-usage.mjs';
 import { usageDay } from './user-ledger.mjs';
@@ -18,8 +18,12 @@ export async function openStore({ directory, password, clock = Date.now }) {
   const path = join(directory, 'panel.sqlite');
   if(existsSync(path)&&!existsSync(keyPath))throw new Error('数据库存在但主密钥缺失，请恢复备份；不会生成新密钥覆盖原身份');
   if (!existsSync(keyPath)) writeFileSync(keyPath, randomBytes(32), { flag: 'wx', mode: 0o600 });
-  const key = readFileSync(keyPath);
-  if (key.length !== 32) throw new Error('主密钥格式错误，不能自动覆盖');
+  const rawKey = readFileSync(keyPath);
+  let key;
+  try {
+    if (rawKey.length !== 32) throw new Error('主密钥格式错误，不能自动覆盖');
+    key = createSecretKey(rawKey);
+  } finally { rawKey.fill(0); }
   const db = new DatabaseSync(path);
   db.exec(`PRAGMA busy_timeout=5000; PRAGMA cache_size=-${resources.cacheKiB}`);
   if(db.prepare('PRAGMA user_version').get().user_version>2){db.close();throw new Error('数据库来自更新的版本，请使用匹配版本；不会降级修改数据');}
@@ -110,6 +114,6 @@ export async function openStore({ directory, password, clock = Date.now }) {
   return { directory,db, prepare, get, set, audit, transaction, rotateEntrance, applyTraffic, clock, bootstrapPassword,
     seal: value => encrypt(value, key), unseal: value => decrypt(value, key),
     session(raw) { return raw ? prepare('SELECT * FROM sessions WHERE token=? AND expires>?').get(digest(raw), clock()) : undefined; },
-    close() { key.fill(0); db.close(); }
+    close() { key = null; db.close(); }
   };
 }

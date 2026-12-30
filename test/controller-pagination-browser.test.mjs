@@ -55,14 +55,18 @@ test('分页查询只取当前页，旧搜索响应不覆盖新搜索，编辑�
  }finally{releaseRows();releasePoll();}
  // Hold the dialog's first request while a newer poll returns another IP snapshot.
  const count=page.locator('[data-online-ips]').first(),id=await count.getAttribute('data-online-ips');
- let unblock,ready,done;
+ let unblock,ready,done,enforcement='ready';
  const blocked=new Promise(r=>unblock=r),started=new Promise(r=>ready=r),finished=new Promise(r=>done=r);
  await page.route('**/api/controller/overview*',async route=>{
   const q=new URL(route.request().url()).searchParams;
   if(q.get('focus')!==id)return route.fallback();
   const response=await route.fetch(),json=await response.json(),old=q.get('rows')==='1';
   const row=json.users.find(u=>u.id===id);
-  row.onlineIp={threshold:1,state:'known',count:old?0:1,counted:0,ips:old?[]:[{ip:'203.0.113.2',lines:[],seen:Date.now()}]};
+  const unknown=enforcement==='unknown',excess=['pending','partial'].includes(enforcement);
+  const ips=[{ip:'203.0.113.2',lines:[],seen:Date.now()}];
+  if(excess)ips.push({ip:'203.0.113.3',lines:[],seen:Date.now()});
+  row.onlineIp={threshold:1,action:'block',enforcement,state:unknown?'unknown':'known',
+   count:old?0:unknown?null:ips.length,counted:unknown?null:excess?2:0,ips:old?[]:ips};
   if(old){ready();await blocked;}
   await route.fulfill({response,json});
   if(old)done();
@@ -73,8 +77,20 @@ test('分页查询只取当前页，旧搜索响应不覆盖新搜索，编辑�
  unblock();await finished;await page.waitForTimeout(120);
  assert.equal(await count.innerText(),'1 / 1');
  assert.equal(await page.locator('.online-ip-summary').innerText(),'1 / 1');
+ assert.equal(await page.locator('.online-ip-counted').innerText(),'0 / 1');
+ assert.match(await page.locator('.online-ip-enforcement').innerText(),/已启用超额阻断/);
+ assert.match(await count.getAttribute('title'),/连续满 5 分钟计入 0/);
  assert.match(await count.getAttribute('class'),/is-ok/);
  assert.doesNotMatch(await page.locator('.online-ip-details').innerText(),/来源分析/);
+ for(const [state,description] of [['pending',/等待确认断开/],['partial',/暂时无法单独断开/],['unknown',/状态待确认/]]){
+  enforcement=state;
+  await page.evaluate(()=>document.querySelector('#refresh').click());
+  await page.locator('.online-ip-enforcement.is-'+state).waitFor();
+  assert.match(await page.locator('.online-ip-enforcement').innerText(),description);
+  assert.equal(await page.locator('.online-ip-counted').innerText(),state==='unknown'?'待确认':'2 / 1');
+  assert.equal(await count.innerText(),state==='unknown'?'获取中':'2 / 1');
+  assert.match(await count.getAttribute('class'),state==='unknown'?/is-unknown/:/is-alert/);
+ }
  await page.locator('dialog [data-close]').click();
  // A manual refresh after a write must not reuse an in-flight poll with the same URL.
  let holdBeforeWrite,releaseBeforeWrite;

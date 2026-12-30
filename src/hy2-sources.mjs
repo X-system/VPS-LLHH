@@ -9,15 +9,17 @@ async function* bufferedRows(run,args){
  }
  for(const line of output.split('\n'))if(line)yield line;
 }
-export function hy2SourceJournal({run,rows=args=>bufferedRows(run,args),status,unitFor,clock=Date.now}){
+export function hy2SourceJournal({run,rows=args=>bufferedRows(run,args),status,statusBatch,unitFor,clock=Date.now}){
  const states=new Map();
  let pending;
  return function collect(){
   // Concurrent status callers must not replay a shared cursor twice.
   return pending??=read().finally(()=>{pending=null;});
  };
- async function read(){return Promise.all(['hy2.att','hy2.direct'].map(async stream=>{
-  const profile=await status(stream);if(!profile.active)return{stream,epoch:profile.epoch,complete:true,users:[]};
+ async function read(){
+  const streams=['hy2.att','hy2.direct'],profiles=await statusBatch?.(streams);
+  return Promise.all(streams.map(async stream=>{
+  const profile=profiles?.[stream]??await status(stream);if(!profile.active)return{stream,epoch:profile.epoch,complete:true,users:[]};
   let state=states.get(stream);if(!state||state.epoch!==profile.epoch){state={epoch:profile.epoch,cursor:null,peers:new Map(),complete:true};states.set(stream,state);}
   if(!/^[a-f0-9]{32}$/.test(profile.epoch||''))return{stream,complete:false,users:[]};
   const args=['--no-pager','--output=json','--output-fields=MESSAGE,_SYSTEMD_INVOCATION_ID','--show-cursor','-u',unitFor(stream),'_SYSTEMD_INVOCATION_ID='+profile.epoch,...(state.cursor?['--after-cursor='+state.cursor]:[]),'-n','20001'];

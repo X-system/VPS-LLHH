@@ -1,0 +1,20 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {openStore} from '../src/store.mjs';
+import {encrypt,decrypt} from '../src/security.mjs';
+test('主密钥复用兼容旧版数据，关闭数据库后不再可用',async t=>{
+ const directory=mkdtempSync(join(tmpdir(),'store-key-'));
+ let s=await openStore({directory});
+ t.after(()=>{s.close();rmSync(directory,{recursive:true,force:true});});
+ const raw=readFileSync(join(directory,'master.key'));
+ const legacy=encrypt('旧记录',raw),current=s.seal('新记录');
+ assert.equal(s.unseal(legacy),'旧记录');
+ assert.equal(decrypt(current,raw),'新记录');
+ raw.fill(0);s.close();
+ assert.throws(()=>s.seal('closed'));
+ s=await openStore({directory});
+ assert.equal(s.unseal(current),'新记录');
+});

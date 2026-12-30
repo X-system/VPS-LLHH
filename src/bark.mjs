@@ -94,14 +94,31 @@ export function enqueueEvent(store,type,data,{cooldown=30*60000,key=type}={}) {
     store.set('event-cooldowns',Object.fromEntries(recent));return id;
   });
 }
+export const incidentNoticeLifetime=15*60000;
+const cleanupAt=new WeakMap();
+function expireOldNotices(store,now){
+  // Dispatch can be idle for weeks before Bark is configured. Keep the records
+  // for diagnosis, but never present an old failure as a current incident.
+  const prior=cleanupAt.get(store);
+  if(prior!==undefined&&now>=prior&&now-prior<60000)return;
+  if(prior===undefined)store.db.exec("CREATE INDEX IF NOT EXISTS events_pending_time ON events(at) WHERE status='pending'");
+  store.db.prepare(`UPDATE events SET status='expired' WHERE status='pending' AND at<=?
+    AND type NOT IN ('entrance.rotated','panel.changed') AND (attempts=0 OR at<=?)`).run(now-incidentNoticeLifetime,now-86400000);
+  cleanupAt.set(store,now);
+}
 export async function dispatchEvents(store,{fetchImpl=fetch,origin,max=5,eventId,delegate=event=>delegateNotification(store,event)}={}) {
   const initializing=store.clock()<(store.get('notification-ready-at')||0);
   if(store.get('notification-profiles')?.enabled===false)return;
   const encoded=store.get('bark');if(!encoded)return;
+  expireOldNotices(store,store.clock());
   const config=JSON.parse(store.unseal(encoded));
   const rows=eventId?store.db.prepare("SELECT * FROM events WHERE id=? AND status='pending' AND attempts<5 AND next_at<=? AND (?=0 OR type='user.online-ip') LIMIT 1").all(eventId,store.clock(),Number(initializing)):store.db.prepare("SELECT * FROM events WHERE status='pending' AND attempts<5 AND next_at<=? AND (?=0 OR type='user.online-ip') ORDER BY at LIMIT ?").all(store.clock(),Number(initializing),max);
   for (const row of rows) {
     if(store.get('notification-profiles')?.enabled===false)break;
+    if(!['entrance.rotated','panel.changed'].includes(row.type)&&store.clock()-row.at>=(row.attempts?86400000:incidentNoticeLifetime)){
+      store.db.prepare("UPDATE events SET status='expired' WHERE id=? AND status='pending'").run(row.id);
+      continue;
+    }
     const rawData=JSON.parse(store.unseal(row.payload));
     if (!eventAllowed(config,row.type,rawData)) {store.db.prepare("UPDATE events SET status='disabled' WHERE id=?").run(row.id);continue;}
     const data=notificationData(store,{status:notificationStatus(row.type),...rawData});

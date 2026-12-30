@@ -16,15 +16,43 @@ import {isIP} from 'node:net';
 import{serverControls}from'./server-controls.mjs';
 import{serverMetrics}from'./server-metrics.mjs';
 import{enableUserPerspective}from'./traffic-perspective.mjs';
+import {createNoticeInbox} from './node-notices.mjs';
 
 // Mounted only in the new controller, behind the existing admin session and CSRF gate.
 export function createControlNextService({store, origin, tls, fetch,model,request}) {
   if(model)enableUserPerspective(store);
+  const notices=model?createNoticeInbox(store):null;
   let origins=origin?.startsWith('https://')?[origin]:[],lastAddressCheck=0,checkingAddress=null;
   function internalAddresses(){const addresses=[...new Set([...coordinator.nodes().map(n=>n.ipv4),store.get('online-ip-controller-address')].filter(ip=>isIP(ip)===4))].sort();if(JSON.stringify(addresses)!==JSON.stringify(store.get('online-ip-server-addresses')||[]))store.transaction(()=>{store.set('online-ip-server-addresses',addresses);store.db.exec('UPDATE cc_nodes SET revision=revision+1');});}
   const coordinator = createCoordinator(store,{
     onEnroll(node){if(!model)return;const secret=token();store.set('next-report-'+node.id,store.seal(secret));store.set('next-joined-'+node.id,store.clock());model.addNode({snapshot:{nodeId:node.id,serverName:node.name,role:node.role,lines:[]},reportToken:secret,pull:true});store.db.prepare('UPDATE cc_nodes SET contact=? WHERE id=?').run(store.clock(),node.id);},
-    onReport(id,input){if(model)internalAddresses();if(store.get('next-disconnected-'+id))return{disconnected:true};if(!model)return null;const encoded=store.get('next-report-'+id);if(!encoded)throw new HttpError(401,'服务器报告身份缺失');const result=model.report(id,store.unseal(encoded),input);if(input.next&&typeof input.next==='object'){const{measurements,ports,...info}=input.next;store.set('next-info-'+id,info);}metrics?.accept(id,input);protectionAlerts(id,input);controls?.reconcile();return{...result,origins,serverName:coordinator.nodes().find(n=>n.id===id)?.name};},
+    onReport(id,input){
+      if(model)internalAddresses();
+      if(store.get('next-disconnected-'+id))return{disconnected:true};
+      if(!model)return null;
+      const encoded=store.get('next-report-'+id);
+      if(!encoded)throw new HttpError(401,'服务器报告身份缺失');
+      const {nodeEvents,...report}=input;
+      const result=model.report(id,store.unseal(encoded),report);
+      // A newer transport envelope can carry a delayed runtime sample.
+      // Preserve the model's acknowledgement without rolling back side data.
+      if(result.ack>report.sequence)return {...result,origins,serverName:coordinator.nodes().find(n=>n.id===id)?.name};
+      if(input.next&&typeof input.next==='object'){
+        const{measurements,ports,...info}=input.next;store.set('next-info-'+id,info);
+      }
+      metrics?.accept(id,input);
+      const changes=protectionAlerts(id,input);
+      controls?.reconcile();
+      let eventAcks;
+      if(Array.isArray(nodeEvents)&&nodeEvents.length){
+        // A notification problem must never block permission and usage sync.
+        // Missing acknowledgements are retried in the next signed exchange.
+        try{
+          eventAcks=store.transaction(()=>notices.receive(model.nodes().find(n=>n.id===id),nodeEvents,changes));
+        }catch{eventAcks=[];}
+      }
+      return{...result,origins,serverName:coordinator.nodes().find(n=>n.id===id)?.name,...(eventAcks?{eventAcks}:{})};
+    },
     onResult(task,receipt){
       if(task.operation==='node.disconnect'&&receipt.status==='succeeded'){store.set('next-disconnected-'+task.node_id,true);if(model){const values=store.get('next-service-controls')||{};values[task.node_id]={desiredPaused:true,effectivePaused:true,pending:false,at:store.clock(),targets:[]};store.set('next-service-controls',values);for(const n of model.nodes())if(store.get('next-job-'+n.id)?.exitNodeId===task.node_id)store.db.prepare('UPDATE cc_nodes SET revision=revision+1 WHERE id=?').run(n.id);model.removeNode(task.node_id);}coordinator.revoke(task.node_id);store.audit('服务器已断开并确认停服',{id:task.node_id});return;}
       if(!model||!task.operation.startsWith('line.')||store.clock()-(store.get('next-joined-'+task.node_id)||0)<300000)return;
@@ -35,7 +63,20 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
   });
   const controls=model?serverControls({store,model,coordinator}):null;
   const metrics=model?serverMetrics({store,model}):null;
-  function protectionAlerts(id,input){const faults=input.next?.protectiveStops;if(!Array.isArray(faults)||faults.length>lineIds.length||faults.some(f=>!lineIds.includes(f?.stream)||!['guard','access','metering'].includes(f.reason)||!Number.isSafeInteger(f.at)))return;const node=model?.nodes().find(n=>n.id===id);if(!node)return;for(const line of node.lines){const fault=faults.find(f=>f.stream===line.id),key='next-line:'+id+':'+line.id;if(fault)observeIncident(store,key,{failed:true,type:'service.failed',line:line.name,body:`服务器「${node.name}」的「${line.name}」因${fault.reason==='access'?'用户权限同步失败':fault.reason==='metering'?'流量统计异常':'出口保护异常'}已保护性停止。`});else if(['available','stopped'].includes(line.state))observeIncident(store,key,{failed:false,line:line.name,recoveryType:line.state==='stopped'?'monitor.closed':'monitor.recovered',recoveryBody:line.state==='stopped'?`「${line.name}」已主动停止，自动恢复已取消。`:`「${line.name}」已确认恢复运行。`});}}
+  function protectionAlerts(id,input){
+    const faults=input.next?.protectiveStops;
+    if(!Array.isArray(faults)||faults.length>lineIds.length||faults.some(f=>!lineIds.includes(f?.stream)||!['guard','access','metering'].includes(f.reason)||!Number.isSafeInteger(f.at)))return;
+    const node=model?.nodes().find(n=>n.id===id);if(!node)return;
+    const changes=new Map();
+    for(const line of node.lines){
+      const fault=faults.find(f=>f.stream===line.id),key='next-line:'+id+':'+line.id;
+      let delivery;
+      if(fault)delivery=observeIncident(store,key,{failed:true,type:'service.failed',line:line.name,body:`服务器「${node.name}」的「${line.name}」因${fault.reason==='access'?'用户权限同步失败':fault.reason==='metering'?'流量统计异常':'出口保护异常'}已保护性停止。`});
+      else if(['available','stopped'].includes(line.state))delivery=observeIncident(store,key,{failed:false,line:line.name,recoveryType:line.state==='stopped'?'monitor.closed':'monitor.recovered',recoveryBody:line.state==='stopped'?`「${line.name}」已主动停止，自动恢复已取消。`:`「${line.name}」已确认恢复运行。`});
+      if(delivery)changes.set(line.id,{open:!!fault,delivery});
+    }
+    return changes;
+  }
   const paths = new Set([machinePath, enrollmentPath,'/machine/v2/update','/machine/v2/ip-admission']);
   const tcp=tcpJobs({store,coordinator});
   const jobs=configurationJobs({store,coordinator,fetch,tcp});
@@ -76,6 +117,11 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
       return{domains:await cloudflareDomains({token:store.unseal(secret),fetch}).matching(info.publicIPv4),currentDomain:cert.certificateDomain||cert.domain||null};
     }
     if (path === 'nodes' && method === 'GET') return {nodes: coordinator.nodes()};
+    const noticeHistory=/^nodes\/([A-Za-z0-9_-]{1,80})\/notifications$/.exec(path);
+    if(notices&&noticeHistory&&method==='GET'){
+      if(!coordinator.nodes().some(n=>n.id===noticeHistory[1]))throw new HttpError(404,'服务器不存在');
+      return {events:notices.history(noticeHistory[1])};
+    }
     if(path==='state'&&method==='GET'){
      const nodes=metrics?model.nodes():[];
      return{nodes:coordinator.nodes().map(n=>({...n,info:store.get('next-info-'+n.id)||null,disconnect:disconnectView(n.id),job:store.get('next-job-'+n.id)||null,tcpJob:tcp.view(n.id),service:controls?.view(n.id),metrics:metrics?.view(n.id,nodes)})),cloudflare:!!store.get('next-cf-token'),bandwidthNotifications:{configured:!!store.get('bark'),enabled:notificationProfiles(store).enabled!==false&&notificationProfiles(store)[notificationProfiles(store).active].events.includes('host.bandwidth')},communication:{preferred:origins[0]||null,origins}};

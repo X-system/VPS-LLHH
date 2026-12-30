@@ -12,7 +12,7 @@ import{createControlNextService}from'../apps/control-next/src/service.mjs';
 import{createControllerNode}from'../apps/controller/src/node.mjs';
 import{controllerPath,controllerReportPath}from'../apps/controller/src/transport.mjs';
 import{controllerManaged}from'./controller-mode.mjs';
-import{createManagementServer,hardenHttpServer}from'./management-server.mjs';
+import{createManagementServer,hardenHttpServer,drainOnClose}from'./management-server.mjs';
 import{createPairingChannel}from'./pairing-channel.mjs';
 import{savePeerOrder}from'./peer-order.mjs';
 import{createLoginProtection}from'./login-protection.mjs';
@@ -632,7 +632,7 @@ export async function createApp(options = {}) {
     communicationServer=createManagementServer({tls,handler:(req,res)=>String(req.url||'').startsWith('/machine/v2/')?handler(req,res):res.destroy()});
     await new Promise((done,reject)=>{communicationServer.once('error',reject);communicationServer.listen(options.communicationPort,options.communicationHost||'127.0.0.1',()=>{communicationServer.off('error',reject);done();});});
   }
-  if(!managementMux)hardenHttpServer(server,handler);
+  if(!managementMux)drainOnClose(hardenHttpServer(server,handler));
   if(managementMux)await pairingChannel.refresh();
   server.requestTimeout=15000; server.headersTimeout=10000;
   function maintenance() {
@@ -653,7 +653,22 @@ export async function createApp(options = {}) {
   const controllerHost=controller?createControllerHost({store,request:systemRequest,enabled:options.production===true&&process.platform==='linux'&&!!systemRequest}):null;void controllerHost?.tick();
   const controllerTick=()=>{if(!controller)return;try{void controller.repair().catch(()=>{});controlNext?.tick();void certificateFlow?.tick();}catch{store.set('worker-health',{at:store.clock(),ok:false});}};const controllerTimer=controller?setInterval(controllerTick,options.controlNext?3000:5000):null;controllerTimer?.unref();controllerTick();
   timer.unref();void portChanges.tick().catch(()=>{});const history=createHistorySampler(store);const health=createNodeHealth({store,request:systemRequest,enabled:options.healthEnabled??(options.production===true&&!!systemRequest),...options.healthOptions});
-  return { server,store,maintenance,history,health,onboarding,pairing,communication,controller,controllerNode, async close() { await lineActions.close();clearInterval(timer);if(controllerTimer)clearInterval(controllerTimer);history.close();await controllerHost?.close();await health.close();await portChanges.close(); await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve())); await pairingChannel.wait();await communication.close();while(dispatching)await new Promise(resolve=>setTimeout(resolve,20));await onboarding.wait();await controller?.wait();await controlNext?.close();await certificateFlow?.close();if(communicationServer)await new Promise((done,reject)=>communicationServer.close(e=>e?reject(e):done()));store.close(); } };
+  let closing;
+  async function shutdown(){
+    clearInterval(timer);if(controllerTimer)clearInterval(controllerTimer);
+    history.close();
+    // Refuse new work on both ports at once. Keep the store and request
+    // dependencies available until already accepted requests have drained.
+    await Promise.all([server,communicationServer].filter(s=>s?.listening).map(s=>
+      new Promise((resolve,reject)=>s.close(error=>error?reject(error):resolve()))));
+    await lineActions.close();await controllerHost?.close();await health.close();await portChanges.close();
+    await pairingChannel.wait();await communication.close();
+    while(dispatching)await new Promise(resolve=>setTimeout(resolve,20));
+    await onboarding.wait();await controller?.wait();await controlNext?.close();await certificateFlow?.close();
+    store.close();
+  }
+  return { server,store,maintenance,history,health,onboarding,pairing,communication,controller,controllerNode,
+    close(){return closing??=shutdown();} };
 }
 
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {

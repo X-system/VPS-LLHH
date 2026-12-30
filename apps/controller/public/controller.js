@@ -77,7 +77,11 @@ function shell(){
 async function navigate(page){state.page=labels[page]?page:'overview';if(state.meta.onboarding?.active){const current=await api('onboarding');state.meta=current.meta;if(current.active)return renderOnboarding(root,ctx);}if(state.meta.systemChangesEnabled&&await checkUpdateGate(ctx))return;shell();render({loading:true});try{await refresh();}catch(error){const container=root.querySelector('#cc-page');if(container?.hasAttribute('data-page-loading')){clearPageSkeleton(container);container.innerHTML=`<section class="cc-card page-load-error"><h2>页面加载失败</h2><p>${esc(userMessage(error.message||'暂时无法获取数据'))}</p><button type="button" class="primary" data-retry-page>重试</button></section>`;container.querySelector('[data-retry-page]').onclick=()=>navigationFeedback(root,state.page,()=>navigate(state.page));}throw error;}}
 function nodeRows(nodes,removable=false){return nodes.length?nodes.map(n=>`<div class="cc-node" data-key="${esc(n.id)}" data-node-sort-id="${esc(n.id)}"><span>${removable?sortHandle('data-node-sort','服务器排序'):''}${icon('server')}<strong>${esc(n.name)}</strong><small>${n.role==='relay'?'中转机':'出口机'}</small></span><span>${badge(n.awaitingEnrollment?'等待重新接入':!n.lastContact?'等待首次上报':!n.online?'通信中断':n.syncing?'正在同步':'正常',!n.online?'warn':n.syncing?'info':'good')}${removable&&n.awaitingEnrollment?`<button class="link-button" data-restore-node="${esc(n.id)}">重新接入</button>`:''}${removable?`<button class="link-button" data-remove-node="${esc(n.id)}">移除</button>`:''}</span></div>`).join(''):'<div class="cc-empty">还没有接入服务器<button class="primary" data-connect>接入服务器</button></div>';}
 const quotaUsed=u=>u.usage.quota?.used??u.usage.month.up+u.usage.month.down;
-function userCondition(u){return !u.enabled?'disabled':u.expires!==null&&u.expires<=Date.now()?'expired':u.quota!==null&&quotaUsed(u)>=u.quota?'quota':u.online?'online':'offline';}
+function userCondition(u){return !u.enabled?'disabled':u.expires!==null&&u.expires<=Date.now()?'expired':u.quota!==null&&quotaUsed(u)>=u.quota?'quota':u.online===null?'unknown':u.online?'online':'offline';}
+function matchesUserStatus(user,status){
+ if(status==='online'||status==='offline')return user.online===(status==='online');
+ return userCondition(user)===status;
+}
 function userExpiry(u){if(u.expires===null)return'<span class="expiry-pill">长期有效</span>';const days=Math.ceil((u.expires-Date.now())/86400000);return badge(days<=0?'已到期':days<=7?'剩余 '+days+' 天':new Date(u.expires).toLocaleDateString('zh-CN'),days<=0?'bad':days<=7?'warn':'info');}
 function toggleMobileUser(button){
  const row=button.closest('tr'),id=button.dataset.userFold,opening=!expandedMobileUsers.has(id),start=row.getBoundingClientRect().height,prior=userFoldAnimations.get(row);
@@ -100,9 +104,13 @@ function toggleMobileUser(button){
  const finish=()=>{if(userFoldAnimations.get(row)!==job)return;clearTimeout(job.timeout);row.classList.toggle('is-expanded',expandedMobileUsers.has(id));row.classList.remove('is-collapsing');for(const el of details)el.inert=false;for(const fade of fades)fade.cancel();height.cancel();delete row.dataset.userFolding;userFoldAnimations.delete(row);if(row.isConnected&&state.page==='users')render();};
  job.timeout=setTimeout(finish,350);height.finished.catch(()=>{}).then(finish);
 }
-function onlineIPMarkup(u){const value=u.onlineIp||{threshold:0,state:'unknown',count:null},limit=value.threshold||'∞',known=value.state==='known';return`<button type="button" class="online-ip-count ${known?value.threshold&&(value.counted??value.count)>=value.threshold?'is-alert':'is-ok':'is-unknown'}" data-online-ips="${esc(u.id)}" aria-label="查看${esc(u.name)}的在线IP">${known?`${value.count} / ${limit}`:'获取中'}</button>`;}
+function onlineIPMarkup(u){
+ const value=u.onlineIp||{threshold:0,state:'unknown',count:null},limit=value.threshold||'∞',known=value.state==='known';
+ const hint=known?'实时在线 '+value.count+(value.threshold?'，连续满 5 分钟计入 '+(value.counted??'待确认')+'，阈值 '+limit:'，不限额'):'在线 IP 数量待确认';
+ return`<button type="button" class="online-ip-count ${known?value.threshold&&value.counted>=value.threshold?'is-alert':'is-ok':'is-unknown'}" data-online-ips="${esc(u.id)}" title="${esc(hint)}" aria-label="查看${esc(u.name)}的在线IP" aria-description="${esc(hint)}">${known?`${value.count} / ${limit}`:'获取中'}</button>`;
+}
 function userTable(users,compact=false){
- const pagination=state.data.pagination,list=pagination?users:users.filter(u=>u.name.toLowerCase().includes(state.search.toLowerCase())&&(compact||!state.userStatus||userCondition(u)===state.userStatus)),pages=Math.max(1,Math.ceil((pagination?.count??list.length)/20));state.userPage=Math.min(state.userPage,pages);
+ const pagination=state.data.pagination,list=pagination?users:users.filter(u=>u.name.toLowerCase().includes(state.search.toLowerCase())&&(compact||!state.userStatus||matchesUserStatus(u,state.userStatus))),pages=Math.max(1,Math.ceil((pagination?.count??list.length)/20));state.userPage=Math.min(state.userPage,pages);
  const rows=(compact?list.slice(0,5):pagination?list:list.slice((state.userPage-1)*20,state.userPage*20)).map((u,index)=>{const seen=lastOnline({last_online:u.lastOnline,online:u.online},{timeZone:'Asia/Shanghai',userCard:true}),used=quotaUsed(u),condition=userCondition(u),label={disabled:'已停用',expired:'已到期',quota:'流量已用完'}[condition];
  return`<tr data-key="${u.id}" class="${compact?'':'cc-user-fold-row'+(expandedMobileUsers.has(u.id)?' is-expanded':'')}">${compact?'':`<td><button class="switch ${u.enabled?'on':''}" type="button" role="switch" aria-checked="${u.enabled}" aria-label="${u.enabled?'停用':'启用'}用户：${esc(u.name)}" data-user-enable="${esc(u.id)}"><span></span></button><button type="button" class="cc-user-fold" data-user-fold="${esc(u.id)}" aria-expanded="${expandedMobileUsers.has(u.id)}" aria-controls="user-details-${u.id} user-usage-${u.id} user-pull-${u.id} user-speed-${u.id} user-expiry-${u.id} user-ips-${u.id} user-actions-${u.id}" aria-label="${expandedMobileUsers.has(u.id)?'收起':'展开'}${esc(u.name)}的详情">${expandedMobileUsers.has(u.id)?'收起':'展开'}</button></td>`}<td><div class="cc-user-identity"><span class="cc-user-avatar cc-avatar-${index%4}" aria-hidden="true">${esc(Array.from(u.name)[0]||'U')}</span><div><strong>${esc(u.name)}</strong><small class="cc-user-lines">${icon('network')} ${u.grants.length} 条线路</small></div></div>${compact?'':`<div class="cc-mobile-user-summary" aria-hidden="${expandedMobileUsers.has(u.id)}"><div class="cc-mobile-usage">${progress(used,u.quota,{compact:true})}</div><span class="presence ${u.online?'online':'offline'}"><i></i>${u.online===null?'待确认':u.online?'在线':esc(seen.label)}</span></div>`}</td><td id="user-details-${u.id}"><span class="presence ${u.online?'online':'offline'}"><i></i>${u.online===null?'待确认':u.online?'在线':u.lastOnline?'离线':'从未上线'}</span>${u.lastOnline?`<small class="block last-seen" title="${esc(seen.exact)}">${esc(seen.label)}</small>`:''}${label?`<small>${badge(label,condition==='disabled'?'quiet':'bad')}</small>`:''}</td><td id="user-usage-${u.id}" class="cc-usage-cell">${progress(used,u.quota)}<span class="traffic-directions"><span>↑ ${bytes(u.usage.quota?.up??u.usage.month.up)}</span><span>↓ ${bytes(u.usage.quota?.down??u.usage.month.down)}</span></span></td>${compact?'':`<td id="user-pull-${u.id}" class="cc-user-pull"><span data-subscription-pull="${u.id}" class="cc-pull-status ${subscriptionPullState(u.subscriptionAccess).kind}">${esc(subscriptionPullState(u.subscriptionAccess).label)}</span></td><td id="user-speed-${u.id}" class="cc-user-speed"><span>↑ ${rate(u.speedUp)}</span><span>↓ ${rate(u.speedDown)}</span></td><td id="user-expiry-${u.id}" class="cc-user-expiry">${userExpiry(u)}</td>`}${compact?'':`<td id="user-ips-${u.id}" class="cc-user-online-ips">${onlineIPMarkup(u)}</td>`}<td id="user-actions-${u.id}"><div class="cc-user-actions"><button class="link-button" data-user="${u.id}">编辑</button><button class="link-button" data-sub="${u.id}">${icon('link')} 订阅</button></div></td></tr>`;}).join('');
  return`<div class="cc-table-wrap"><table class="cc-table cc-users-table${compact?'': ' cc-users-full'}"><thead><tr>${compact?'':'<th>启用</th>'}<th>用户 / 已分配线路</th><th>在线 / 最后在线</th><th>已用流量 / 额度</th>${compact?'':'<th>订阅拉取</th><th>实时速度</th><th class="cc-user-expiry">有效期</th><th class="cc-user-online-ips">IP在线数</th>'}<th>操作</th></tr></thead><tbody>${rows||`<tr><td colspan="${compact?4:9}" class="cc-empty">${state.data.totals.users?'没有匹配的用户':'还没有用户，点击“添加用户”开始'}</td></tr>`}</tbody></table></div>${compact?'':`<div class="cc-pagination"><small>共 ${pagination?.count??list.length} 位用户</small><div><button data-user-page="previous" ${state.userPage===1?'disabled':''}>上一页</button><span>${state.userPage} / ${pages}</span><button data-user-page="next" ${state.userPage===pages?'disabled':''}>下一页</button></div></div>`}`;
@@ -251,7 +259,21 @@ function refreshIPDetails(){
  if(!user){holder.textContent='该用户已被删除';return;}
  const value=user.onlineIp;
  if(!value){holder.textContent='等待完整上报';return;}
-  patchHTML(holder,`<div class="online-ip-summary">${value.state==='known'?`${value.count} / ${value.threshold||'∞'}`:'获取中'}</div>${value.ips.length?value.ips.map(item=>`<article class="online-ip-source"><strong>${esc(item.ip)}</strong><div>${item.lines.map(l=>esc(state.data.nodes.find(n=>n.id===l.nodeId)?.lines.find(s=>s.id===l.stream)?.name||l.stream)).join('、')}</div><time>来源记录时间：${new Date(item.seen).toLocaleString('zh-CN',{hour12:false})}</time></article>`).join(''):'<div class="online-ip-empty">'+(value.state==='known'?'暂无在线IP':'等待完整上报')+'</div>'}`);
+ const known=value.state==='known',limit=value.threshold||'∞';
+ const policy=value.threshold?value.action==='block'?(value.enforcement||'unknown'):'off':'off';
+ const status={
+  off:value.threshold?'达到阈值时仅提醒':'未设置 IP 限制',
+  unknown:'超额阻断状态待确认',
+  ready:'已启用超额阻断',
+  pending:'已检测到超额 IP，等待确认断开',
+  partial:'部分超额连接暂时无法单独断开，已保留正常连接'
+ };
+ const counted=!value.threshold?'不限额':known&&Number.isInteger(value.counted)?value.counted+' / '+limit:'待确认';
+ const metrics=`<div class="online-ip-metrics">
+   <div>实时在线 / 阈值<strong class="online-ip-summary">${known?`${value.count} / ${limit}`:'获取中'}</strong></div>
+   <div>满 5 分钟计入<strong class="online-ip-counted">${counted}</strong></div>
+  </div><div class="online-ip-enforcement is-${esc(policy)}">${esc(status[policy]||status.unknown)}</div>`;
+ patchHTML(holder,metrics+`${value.ips.length?value.ips.map(item=>`<article class="online-ip-source"><strong>${esc(item.ip)}</strong><div>${item.lines.map(l=>esc(state.data.nodes.find(n=>n.id===l.nodeId)?.lines.find(s=>s.id===l.stream)?.name||l.stream)).join('、')}</div><time>来源记录时间：${new Date(item.seen).toLocaleString('zh-CN',{hour12:false})}</time></article>`).join(''):'<div class="online-ip-empty">'+(value.state==='known'?'暂无在线IP':'等待完整上报')+'</div>'}`);
 }
 function onlineIPsDialog(id){
  const user=state.data.users.find(u=>u.id===id);if(!user)return;
@@ -293,6 +315,7 @@ async function refresh(listOnly=false,automatic=false){if(root.querySelector('[d
   const data=await api(requestKey);
   if(!state.csrf||key!==overviewPath()||latestRows!==work||state.page!=='users')return;
   state.userPage=data.pagination.page;state.data={...state.data,...data};
+  if(Number.isInteger(data.onlineCount))state.data.totals.online=data.onlineCount;
   render();return;
  }
  const[data,settings,history,panelSettings,bark,next]=await Promise.all([api(key),api('controller/settings'),api('controller/history/'+state.range),api('settings'),api('bark'),nextUI.active()?api('control-next/state'):null]);if(!state.csrf||!root.querySelector('#cc-page')||root.querySelector('[data-sorting="true"]'))return;

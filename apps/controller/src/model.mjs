@@ -49,7 +49,7 @@ export function createControllerModel(store){
  db.exec('CREATE INDEX IF NOT EXISTS cc_presence_user ON cc_presence(user_id)');
  const trafficQuota=createTrafficQuota(store);
  const onlineIPs=createOnlineIPMonitor(store);if(store.get('online-ip-command-generation')!==1)store.transaction(()=>{db.exec('UPDATE cc_nodes SET revision=revision+1');store.set('online-ip-command-generation',1);});
- function node(id){const row=db.prepare('SELECT * FROM cc_nodes WHERE id=?').get(id);if(!row)throw new HttpError(404,'服务器不存在');return row;}
+ function node(id){const row=prepared('SELECT * FROM cc_nodes WHERE id=?').get(id);if(!row)throw new HttpError(404,'服务器不存在');return row;}
  function authorizeReport(id,bearer){if(!identifier(id)||typeof bearer!=='string')throw new HttpError(401,'服务器上报验证失败');const n=node(id);if(digest(bearer)!==n.report_hash)throw new HttpError(401,'服务器上报验证失败');return n;}
  function account(id){const row=db.prepare('SELECT * FROM cc_users WHERE id=? AND deleted IS NULL').get(id);if(!row)throw new HttpError(404,'用户不存在');return row;}
  function servicePaused(nodeId,line,desired=false){const states=store.get('next-service-controls')||{},paused=id=>!!states[id]?.[desired?'desiredPaused':'effectivePaused'];return paused(nodeId)||line.id.endsWith('.att')&&paused(store.get('next-job-'+nodeId)?.exitNodeId);}
@@ -143,23 +143,60 @@ export function createControllerModel(store){
   }
   return {...value};
  }
+ function commandLines(id,delta,paused,exitPaused){
+  const lines=new Map();
+  if(paused)return lines;
+  function assign(user,stream){
+   let current=lines.get(user);
+   if(!current){current=[];lines.set(user,current);}
+   current.push(stream);
+  }
+  if(delta){
+   // A small edit should only seek the changed users in cc_grants_node_user.
+   const rows=prepared(`SELECT user_id,stream FROM cc_grants
+    WHERE node_id=? AND user_id IN (SELECT value FROM json_each(?)) AND enabled=1
+    ORDER BY user_id,stream`).iterate(id,delta);
+   for(const row of rows)if(!exitPaused||!row.stream.endsWith('.att'))assign(row.user_id,row.stream);
+  }else{
+   // Full snapshots use the covering (node,stream,enabled,user) index. Return
+   // one list per stream instead of sorting and crossing JS once per grant.
+   // Ordering streams here preserves the exact per-user wire order.
+   const groups=prepared(`SELECT stream,json_group_array(user_id) AS ids FROM cc_grants
+    WHERE node_id=? AND enabled=1 GROUP BY stream ORDER BY stream`).iterate(id);
+   for(const row of groups){
+    if(exitPaused&&row.stream.endsWith('.att'))continue;
+    for(const user of JSON.parse(row.ids))assign(user,row.stream);
+   }
+  }
+  return lines;
+ }
  function command(id,received,baseHash){
   refreshQuotas();
-  if(received>0&&received===node(id).revision)return {unchanged:true,nodeId:id,controllerId:store.get('identity'),revision:received};
-  const n=node(id),controls=store.get('next-service-controls')||{},paused=controls[id]?.desiredPaused;
-  const exitPaused=controls[store.get('next-job-'+id)?.exitNodeId]?.desiredPaused,lines=new Map();
-  const scope='live-v1:'+JSON.stringify([!!paused,!!exitPaused,n.removed,store.get('identity')]);
+  const n=node(id),controllerId=store.get('identity');
+  if(received>0&&received===n.revision)return {unchanged:true,nodeId:id,controllerId,revision:received};
+  const controls=store.get('next-service-controls')||{},paused=controls[id]?.desiredPaused;
+  const exitPaused=controls[store.get('next-job-'+id)?.exitNodeId]?.desiredPaused;
+  const scope='live-v1:'+JSON.stringify([!!paused,!!exitPaused,n.removed,controllerId]);
   const delta=received>0&&typeof baseHash==='string'&&baseHash.length<=128?changedUsers(db,id,received,scope):null;
-  const args=delta?[id,JSON.stringify(delta)]:[id];
+  const keys=delta?JSON.stringify(delta):null,lines=commandLines(id,keys,paused,exitPaused);
+  const args=delta?[id,keys]:[id];
   const filter=delta?' AND user_id IN (SELECT value FROM json_each(?))':'';
-  for(const row of prepared('SELECT user_id,stream FROM cc_grants WHERE node_id=? AND enabled=1'+filter+' ORDER BY user_id,stream').iterate(...args)){
-   if(paused||exitPaused&&row.stream.endsWith('.att'))continue;
-   if(!lines.has(row.user_id))lines.set(row.user_id,[]);
-   lines.get(row.user_id).push(row.stream);
-  }
   const bulk=received!==undefined&&!delta&&lines.size>=1000;
-  const filterDeleted=received!==undefined?' WHERE u.deleted IS NULL':'';
-  return{...(received!==undefined?{syncScope:scope,...(delta?{changed:delta}:{})}:{}),controllerId:store.get('identity'),nodeId:id,revision:n.revision,offlinePolicy:'keep-last',onlineIpInternal:db.prepare("SELECT snapshot FROM cc_nodes WHERE removed IS NULL").all().flatMap(r=>{const s=JSON.parse(r.snapshot);return s.publicIPv4?[s.publicIPv4]:[]}).concat(store.get('online-ip-server-addresses')||[]),users:prepared('SELECT u.id,u.name,u.credentials,u.enabled,u.quota,u.deleted,u.expires,q.used,p.threshold,p.action FROM (SELECT DISTINCT user_id FROM cc_grants WHERE node_id=?'+filter+') g JOIN cc_users u ON u.id=g.user_id LEFT JOIN cc_quota_index q ON q.id=u.id LEFT JOIN cc_ip_policy p ON p.user_id=u.id'+filterDeleted+' ORDER BY u.id').all(...args).map(u=>{return{id:u.id,name:u.name,enabled:!paused&&n.removed===null&&!u.deleted&&!!u.enabled&&(u.quota===null||u.used!==null&&u.used<u.quota),expires:u.expires,onlineIpPolicy:{threshold:u.threshold??0,action:u.action??'notify'},credentials:decodeCredentials(u.credentials,bulk),lines:u.deleted?[]:(lines.get(u.id)||[])};})};}
+  // Include historical assignments even after the last active grant is
+  // removed: the agent needs the empty line list to revoke that user.
+  const rows=prepared(`SELECT u.id,u.name,u.credentials,u.enabled,u.quota,u.deleted,u.expires,q.used,p.threshold,p.action
+    FROM cc_users u LEFT JOIN cc_quota_index q ON q.id=u.id LEFT JOIN cc_ip_policy p ON p.user_id=u.id
+    WHERE u.id IN (SELECT DISTINCT user_id FROM cc_grants WHERE node_id=?${filter})
+    ${received!==undefined?'AND u.deleted IS NULL':''} ORDER BY u.id`).all(...args);
+  const users=rows.map(u=>({
+   id:u.id,name:u.name,enabled:!paused&&n.removed===null&&!u.deleted&&!!u.enabled&&(u.quota===null||u.used!==null&&u.used<u.quota),
+   expires:u.expires,onlineIpPolicy:{threshold:u.threshold??0,action:u.action??'notify'},
+   credentials:decodeCredentials(u.credentials,bulk),lines:u.deleted?[]:(lines.get(u.id)||[])
+  }));
+  const onlineIpInternal=prepared('SELECT snapshot FROM cc_nodes WHERE removed IS NULL').all()
+   .flatMap(r=>{const s=JSON.parse(r.snapshot);return s.publicIPv4?[s.publicIPv4]:[]}).concat(store.get('online-ip-server-addresses')||[]);
+  return{...(received!==undefined?{syncScope:scope,...(delta?{changed:delta}:{})}:{}),controllerId,nodeId:id,revision:n.revision,offlinePolicy:'keep-last',onlineIpInternal,users};
+ }
  function portChange(id,bearer,input){
   const n=authorizeReport(id,bearer);if(n.removed!==null)throw new HttpError(401,'服务器上报验证失败');
   const snapshot=JSON.parse(n.snapshot);if(!snapshot.lines.some(l=>l.id===input.stream))throw new HttpError(409,'线路不存在');

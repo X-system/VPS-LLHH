@@ -33,7 +33,12 @@ export function createIPGateway({port=0,secret,authenticate,admit=async()=>({all
  // Linux doubles SO_RCVBUF and charges pages on demand, not at bind time.
  const udpPairs=new Map(),boostLimit=resources.tier===512?4:resources.tier===768?8:16;
  const announce=()=>{try{onChange();}catch{}};
-  async function acquire(userId,ip,stream){const key=userId+'|'+ip;if(leases.has(key)){const e=leases.get(key);return e.blocked?null:e;}if(pending.has(key))return pending.get(key);const operation=(async()=>{const connection=randomUUID();let result;try{result=internalIP(ip)?{allowed:true}:await admit({userId,ip,stream,connection});}catch{result={allowed:true};}if(!result.allowed)return null;const entry={userId,ip,stream,connection,refs:0,tcpRefs:0,hy2:0,pendingUntil:0};leases.set(key,entry);return entry;})();pending.set(key,operation);try{return await operation;}finally{pending.delete(key);}}
+  function remember(userId,ip,stream,connection=randomUUID()){
+   const entry={userId,ip,stream,connection,refs:0,tcpRefs:0,hy2:0,pendingUntil:0,blockedUntil:0};
+   leases.set(userId+'|'+ip,entry);
+   return entry;
+  }
+  async function acquire(userId,ip,stream){const key=userId+'|'+ip;if(leases.has(key)){const e=leases.get(key);return e.blockedUntil>clock()?null:e;}if(pending.has(key))return pending.get(key);const operation=(async()=>{const connection=randomUUID();let result;try{result=internalIP(ip)?{allowed:true}:await admit({userId,ip,stream,connection});}catch{result={allowed:true};}if(!result.allowed)return null;return remember(userId,ip,stream,connection);})();pending.set(key,operation);try{return await operation;}finally{pending.delete(key);}}
   function releaseIdle(entry){if(entry.tcpRefs||entry.hy2||entry.pendingUntil>clock())return;const key=entry.userId+'|'+entry.ip;if(leases.get(key)!==entry)return;leases.delete(key);if(!internalIP(entry.ip))void admit({...entry,release:true}).catch(()=>{});announce();}
  const web=http.createServer(async(req,res)=>{try{if(req.method!=='POST'||!hy2Authenticate)throw Error();let size=0,parts=[];for await(const b of req){size+=b.length;if(size>4096)throw Error();parts.push(b);}const input=JSON.parse(Buffer.concat(parts)),result=await hy2Authenticate(req.url,input);if(!result.ok)return res.end(JSON.stringify(result));const ip=publicSourceIP(input.addr);if(ip&&!internalIP(ip)){const stream=req.url.includes('/att/')?'hy2.att':'hy2.direct',entry=await acquire(result.id,ip,stream);if(!entry)return res.end(JSON.stringify({ok:false}));entry.pendingUntil=clock()+5000;}res.setHeader('Content-Type','application/json');res.end(JSON.stringify(result));}catch{res.end(JSON.stringify({ok:false}));}});web.requestTimeout=6000;web.headersTimeout=3000;
   async function socks(socket,source,reader){let back,entry,peerUDP,tracked,counted=false;const id=randomUUID();try{
@@ -55,11 +60,12 @@ export function createIPGateway({port=0,secret,authenticate,admit=async()=>({all
  const server=net.createServer(async socket=>{if(!loopback(socket.remoteAddress)||closing)return socket.destroy();sockets.add(socket);socket.on('error',()=>{});socket.once('close',()=>sockets.delete(socket));const reader=socketReader(socket,{limit:65536,timeout:5000});try{const first=await reader.read(12);if(first.equals(signature)){const tail=await reader.read(4),header=Buffer.concat([first,tail]),length=header.readUInt16BE(14);if(length>256)throw Error();const source=publicSourceIP(parseProxySource(header,await reader.read(length)));if(!source)throw Error();await socks(socket,source,reader);}else{const rest=reader.release();socket.unshift(Buffer.concat([first,rest]));web.emit('connection',socket);socket.resume();}}catch{reader.release();socket.destroy();}});
  return{server,async listen(){server.listen(port,'127.0.0.1');await once(server,'listening');return server.address().port;},
   udpEndpoints:()=>Array.from(udpPairs.values()),
-   enforce(blocked){
+   enforce(blocked,sampledAt=clock()){
    if(!Array.isArray(blocked))return;
-   const denied=new Set(blocked);
-   for(const e of leases.values())e.blocked=denied.has(e.connection);
-    for(const [socket,entry] of clients)if(entry.blocked)socket.destroy();
+   const denied=new Set(blocked),at=clock();
+   if(!Number.isSafeInteger(sampledAt)||sampledAt>at||at-sampledAt>=15000)return;
+   for(const e of leases.values())e.blockedUntil=denied.has(e.connection)?sampledAt+15000:0;
+   for(const [socket,entry] of clients)if(entry.blockedUntil>at)socket.destroy();
    },
    synchronizeTCP(lines,at){
     if(!Number.isSafeInteger(at)||at>clock())return;
@@ -83,11 +89,20 @@ export function createIPGateway({port=0,secret,authenticate,admit=async()=>({all
    },
   synchronizeHy2(lines){
    for(const e of leases.values())e.hy2=0;
+   let exclude;
    // One ambiguous account must not release every verified lease on the line.
    for(const line of lines)for(const u of line.users){
     if(u.complete===false||!line.complete&&!(line.onlineComplete&&u.complete===true))continue;
     for(const source of u.ips){
-     const e=leases.get(u.userId+'|'+source.ip);
+     const key=u.userId+'|'+source.ip;
+     let e=leases.get(key);
+     // A worker restart or an inconclusive journal scan can lose an existing
+     // authenticated HY2 connection. Re-index only a positive, reconciled
+     // sample. An in-flight authentication retains its own admission ID.
+     if(!e&&line.onlineComplete&&u.complete&&u.online&&!pending.has(key)){
+      exclude??=internalSnapshot();
+      if(publicSourceIP(source.ip)===source.ip&&!exclude(source.ip))e=remember(u.userId,source.ip,line.stream);
+     }
      if(e){e.hy2++;e.pendingUntil=0;}
     }
    }

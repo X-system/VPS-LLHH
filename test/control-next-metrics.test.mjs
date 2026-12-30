@@ -3,6 +3,30 @@ import{mkdtempSync,rmSync}from'node:fs';import{tmpdir}from'node:os';import{join}
 import{openStore}from'../src/store.mjs';import{createControllerModel}from'../apps/controller/src/model.mjs';
 import{serverMetrics}from'../apps/control-next/src/server-metrics.mjs';
 import{enableUserPerspective}from'../apps/control-next/src/traffic-perspective.mjs';
+import{schedulerSample}from'../src/telemetry.mjs';
+import{serverHealthGroup}from'../apps/control-next/src/health-groups.mjs';
+import{nodeMeasurements}from'../apps/control-next/src/server-metrics.mjs';
+
+test('宿主等待时间排除 guest 重复计数，计数回退和长时间缺报不显示',()=>{
+ const first=schedulerSample('cpu 1 2 3 4 5 6 7 8 9 10');
+ const current='cpu 3 2 3 10 5 6 7 10 11 10';
+ assert.equal(schedulerSample(current,first.counters,1000).stealPercent,20);
+ assert.equal(schedulerSample(current,first.counters,61000).stealPercent,undefined);
+ assert.equal(schedulerSample(current,{total:1,steal:11},1000).stealPercent,undefined);
+ assert.deepEqual(schedulerSample('cpu 1 2 3'),{});
+});
+test('通信详情只显示新鲜资源，续期重试不受离线影响',async t=>{
+ const f=await fixture(t),n=f.add('relay'),input=f.report(n);
+ f.store.set('host-telemetry',{at:f.now(),physical:{up:0,down:1},availableMiB:134,stealPercent:35.74});
+ input.next.measurements=nodeMeasurements(f.store);
+ f.metrics.accept(n.id,input);
+ f.store.set('next-job-'+n.id,{renewOnly:true,state:'failed',retryAt:f.now()+60000});
+ const facts=online=>serverHealthGroup(f.store,{...n,online}).children.at(-1).facts.map(r=>r.value).join(' ');
+ assert.match(facts(true),/134 MiB.*35\.7%.*重试/);
+ assert.doesNotMatch(facts(false),/MiB|%/);
+ f.advance(20001);assert.doesNotMatch(facts(true),/MiB|%/);
+ assert.match(facts(false),/重试/);
+});
 
 async function fixture(t){const directory=mkdtempSync(join(tmpdir(),'next-metrics-'));let now=1800000000000;const store=await openStore({directory,clock:()=>now}),model=createControllerModel(store);store.set('notification-ready-at',0);enableUserPerspective(store);t.after(()=>{store.close();rmSync(directory,{recursive:true,force:true});});
  const lines=[{id:'hy2.att',name:'1号线路',host:'relay.example.test',port:443,state:'available'},{id:'hy2.direct',name:'直出线路',host:'relay.example.test',port:8443,state:'available'},{id:'vmess.direct',name:'TCP线路',host:'relay.example.test',port:18002,state:'available'}];

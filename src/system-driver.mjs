@@ -95,11 +95,52 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
   if(!await matchesInterface(network,key))throw new Error('vps-wg接口不属于当前配置，拒绝删除');
   await call('ip',['link','delete',network.wireguardInterface]);
  }
+ const statusProperties='ActiveState,SubState,InvocationID,MainPID,Result,NRestarts';
+ function profile(properties){
+  return{active:properties.ActiveState==='active',state:properties.ActiveState||'unknown',substate:properties.SubState||'unknown',epoch:properties.InvocationID||null,pid:Number(properties.MainPID)||0,restartCount:Number(properties.NRestarts)||0,result:properties.Result||null};
+ }
+ function unitProperties(block){
+  const fields=Object.create(null);
+  for(const line of block.split(/\r?\n/)){
+   const at=line.indexOf('=');
+   if(at<1)continue;
+   const key=line.slice(0,at);
+   if(Object.hasOwn(fields,key))return null;
+   fields[key]=line.slice(at+1);
+  }
+  return fields;
+ }
  async function status(stream){
   const unit=unitFor(stream);
-  const output=(await call('systemctl',['show',unit,'--property=ActiveState,SubState,InvocationID,MainPID,Result,NRestarts','--no-pager'])).stdout;
-  const properties=Object.fromEntries(output.trim().split('\n').map(line=>{const offset=line.indexOf('=');return[line.slice(0,offset),line.slice(offset+1)];}));
-  return{active:properties.ActiveState==='active',state:properties.ActiveState||'unknown',substate:properties.SubState||'unknown',epoch:properties.InvocationID||null,pid:Number(properties.MainPID)||0,restartCount:Number(properties.NRestarts)||0,result:properties.Result||null};
+  const output=(await call('systemctl',['show',unit,'--property='+statusProperties,'--no-pager'])).stdout;
+  const fields=unitProperties(output);
+  if(!fields)throw new Error('线路服务状态重复');
+  return profile(fields);
+ }
+ // One read per sampling pass. Never reuse results across stop/start operations.
+ async function statusBatch(selected){
+  const units=new Map(selected.map(stream=>[unitFor(stream),stream]));
+  const profiles={},seen=new Set();
+  let output;
+  try{
+   output=(await call('systemctl',['show',...units.keys(),'--property=Id,'+statusProperties,'--no-pager'])).stdout;
+  }catch(error){
+   // Some systemd versions reject a batch when one optional unit is absent.
+   // A stalled or disconnected system bus must not incur six more timeouts.
+   if(error.killed||error.signal||!Number.isInteger(error.code))throw error;
+   output='';
+  }
+  for(const block of output.trim().split(/\r?\n[ \t]*\r?\n/)){
+   const fields=unitProperties(block),stream=units.get(fields?.Id);
+   if(!stream)continue;
+   if(seen.has(stream)){delete profiles[stream];continue;}
+   seen.add(stream);
+   if(fields.ActiveState&&fields.SubState&&/^\d+$/.test(fields.MainPID)&&
+      (fields.ActiveState!=='active'||fields.InvocationID))profiles[stream]=profile(fields);
+  }
+  // Unknown/older output is re-read per unit, never assumed inactive.
+  for(const stream of selected)if(!profiles[stream])profiles[stream]=await status(stream);
+  return profiles;
  }
  async function stop(stream){
   unitFor(stream);const stopToken=tripFuse(directory,stream);
@@ -334,7 +375,7 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
    return{uids,controlUid:accounts[componentValue('vps-panel')].uid,panelPort:Number(env.VPS_PORT),panelPorts:[Number(env.VPS_PORT),Number((await otherPanelEnvironment())?.VPS_PORT)].filter(Number.isInteger),publicIPv4,physicalInterface:iface||null,systemChangesEnabled:true,stopTokens:Object.fromEntries(['emergency','network','automation',...streams].map(name=>[name,readFuse(directory,name)]))};
  }
  const portChanges=createLinePortDriver({directory,coreDirectory,state,save,atomicWrite,call,runner,unitFor,firewall,inspect:actionInspect,status,validate:validateRelay,verifyListener:async(stream,port)=>{for(let attempt=0;attempt<8;attempt++){const profile=await status(stream),rows=listenPorts((await runner('/usr/bin/ss',['-H','-lntup'],{timeout:8000,maxBuffer:1024*1024,windowsHide:true})).stdout);if(profile.active&&rows.some(row=>row.port===port&&row.protocol===(stream.startsWith('hy2')?'udp':'tcp')&&row.pids.includes(profile.pid)))return true;await portWait(250);}return false;},guard:async config=>applyRules('guard',await guardRules(config),[['inet',componentValue('vps_panel_guard')]])});
- const collectIPSource=hy2SourceJournal({rows:runner===execute?journalRows:undefined,run:args=>call('journalctl',args,{maxBuffer:16*1024*1024,timeout:5000}),status,unitFor});
+ const collectIPSource=hy2SourceJournal({rows:runner===execute?journalRows:undefined,run:args=>call('journalctl',args,{maxBuffer:16*1024*1024,timeout:5000}),status,statusBatch,unitFor});
  const protection=protectionRecovery({load:state,save,stop,start:(stream,options)=>start(stream,{...options,protective:true,expectedNetworkToken:null}),status,readToken:stream=>readFuse(directory,stream),readAutomation:()=>readFuse(directory,'automation'),emergency:()=>tripped(directory,'emergency'),protectedCheck:guardStatus,
   canRecover:async stream=>{
    if(await portChanges.pending())return false;
@@ -398,7 +439,7 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
    await save({...current,network:null,networkDesired:false});await unlink(join(directory,'wireguard.conf')).catch(error=>{if(error.code!=='ENOENT')throw error;});return{forgotten:true};
   }
   if(action==='status'){
-   const result={};for(const stream of streams)result[stream]=await status(stream);const current=await state();
+   const result=await statusBatch(streams);const current=await state();
    let certificate;try{certificate=await certificates.status();}catch{certificate={ok:false,error:'证书状态无法读取，请检查本机证书配置'};}
    return{profiles:result,protectiveStops:protection.view(current),desired:Object.fromEntries(streams.map(stream=>[stream,!!current.desired?.[stream]&&!tripped(directory,stream)])),guardPresent:await guardStatus(),panelUseAcme:!!current.panelUseAcme,certificate,network:await networkStatus(),networkDesired:!!current.networkDesired&&!tripped(directory,'network'),autoRepair:!!current.autoRepair,emergencyStop:!!current.emergencyStop||tripped(directory,'emergency'),maintenance:await maintenanceState(),updates:await updates.status()};
   }

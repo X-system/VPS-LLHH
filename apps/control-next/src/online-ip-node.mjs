@@ -30,9 +30,10 @@ export function createNodeIPMonitor({store,request,transport}){
  // The official HY2 API only accepts account IDs. Never kick a mixed or
  // incomplete account on a line where another source could be disconnected.
  async function enforce(blocked,snapshot){
-  if(closed||!gateway||!Array.isArray(blocked))return;
-  gateway.enforce(blocked);
-  if(!blocked.length||latest)return;
+  const age=store.clock()-snapshot.at;
+  if(closed||latest||!gateway||!Array.isArray(blocked)||age<0||age>=15000)return;
+  gateway.enforce(blocked,snapshot.at);
+  if(!blocked.length)return;
   const ids=new Set(blocked);
   for(const line of snapshot.lines){
    if(!line.stream.startsWith('hy2.')||!line.complete||!line.onlineComplete)continue;

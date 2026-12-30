@@ -49,8 +49,11 @@ export function createIPCollector({store,request,runner=execute,fetchImpl=fetch,
  let busy=false,last='',stopped=false;
  async function tick(){if(busy||stopped)return;busy=true;try{
   const raw=store.get('relay-config'),config=raw?JSON.parse(store.unseal(raw)):null;if(!config||store.get('settings').role!=='relay')return;
-   const at=store.clock(),status=store.get('service-status'),ids=new Set(store.db.prepare('SELECT id FROM users WHERE enabled=1').all().map(u=>u.id)),tcpSnapshots=[];let journal=[];try{journal=await request('online-ip-sources',{}, {timeout:6500});}catch{}
+   const at=store.clock(),status=store.get('service-status'),ids=new Set(store.db.prepare('SELECT id FROM users WHERE enabled=1').all().map(u=>u.id)),tcpSnapshots=[];
   const streams=Object.keys(config.stats).filter(s=>(!config.enabledProtocols||config.enabledProtocols.includes(s.split('.')[0]))&&(!s.endsWith('.att')||config.attEnabled!==false));
+  // VMess/Trojan-only relays have no HY2 journal to reconcile.
+  let journal=[];
+  if(streams.some(stream=>stream.startsWith('hy2.')))try{journal=await request('online-ip-sources',{}, {timeout:6500});}catch{}
   const lines=await Promise.all(streams.map(async stream=>{
     if(status?.profiles?.[stream]?.active===false&&status.at<=at&&at-status.at<15000)return{stream,complete:true,users:[]};
    try{const profile=config.stats[stream];let users,complete=true,onlineComplete=false;

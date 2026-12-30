@@ -4,13 +4,19 @@ import{historyRanges}from'../../../src/history.mjs';
 import{lineIds}from'../../../src/line-permissions.mjs';
 
 const FRESH=20000,finite=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=1e12;
+function resources(h){
+ const out={};
+ if(finite(h.stealPercent)&&h.stealPercent<=100)out.stealPercent=Math.round(h.stealPercent*10)/10;
+ if(Number.isSafeInteger(h.availableMiB)&&finite(h.availableMiB))out.availableMiB=h.availableMiB;
+ return out;
+}
 export function nodeMeasurements(store){
  const now=store.clock(),host=store.get('host-telemetry'),status=store.get('service-status'),live=store.get('live-traffic')||{};
  const connections=store.db.prepare('SELECT id FROM users WHERE enabled=1').all().flatMap(({id})=>{
   const lines=Object.entries(live[id]||{}).filter(([stream,s])=>lineIds.includes(stream)&&status?.profiles?.[stream]?.active&&store.get('collector-health.'+stream)?.ok&&now>=s.at&&now-s.at<15000&&s.connections>0).map(([stream])=>stream);
   return lines.length?[{userId:id,lines}]:[];
  });
- return{at:now,host:host&&now>=host.at&&now-host.at<=FRESH&&finite(host.physical?.up)&&finite(host.physical?.down)?{at:host.at,up:host.physical.up,down:host.physical.down}:null,connections};
+ return{at:now,host:host&&now>=host.at&&now-host.at<=FRESH&&finite(host.physical?.up)&&finite(host.physical?.down)?{at:host.at,up:host.physical.up,down:host.physical.down,...resources(host)}:null,connections};
 }
 export function serverMetrics({store,model}){
  store.db.exec('CREATE TABLE IF NOT EXISTS next_network_history(at INTEGER PRIMARY KEY,data TEXT NOT NULL)');
@@ -21,7 +27,7 @@ export function serverMetrics({store,model}){
   const allowed=store.db.prepare('SELECT 1 FROM cc_grants WHERE node_id=? AND user_id=? AND stream=? AND enabled=1');
   const online=new Set(report.presence.filter(p=>p.online).map(p=>p.userId)),seen=new Set(),connections=[];
   for(const r of Array.isArray(raw.connections)?raw.connections.slice(0,10000):[]){if(!online.has(r?.userId)||seen.has(r.userId)||!Array.isArray(r.lines))continue;seen.add(r.userId);const lines=[...new Set(r.lines)].filter(s=>lineIds.includes(s)&&allowed.get(id,r.userId,s)&&report.snapshot.lines.some(l=>l.id===s&&l.state==='available'));if(lines.length)connections.push({userId:r.userId,lines});}
-  store.set('next-measurements-'+id,{at,host:h&&Number.isSafeInteger(h.at)&&h.at<=raw.at&&h.at>=0&&finite(h.up)&&finite(h.down)?{at:Math.min(h.at,at),up:h.up,down:h.down}:null,connections});
+  store.set('next-measurements-'+id,{at,host:h&&Number.isSafeInteger(h.at)&&h.at<=raw.at&&h.at>=0&&finite(h.up)&&finite(h.down)?{at:Math.min(h.at,at),up:h.up,down:h.down,...resources(h)}:null,connections});
  }
  const fresh=value=>value&&store.clock()>=value.at&&store.clock()-value.at<=FRESH;
  const currentUsers=id=>store.db.prepare('SELECT DISTINCT p.user_id FROM cc_presence p JOIN cc_users u ON u.id=p.user_id JOIN cc_nodes n ON n.id=p.node_id WHERE p.node_id=? AND u.deleted IS NULL AND u.enabled=1 AND (u.expires IS NULL OR u.expires>?) AND p.online=1 AND p.at>? AND p.at<=? AND n.removed IS NULL AND n.contact>? AND EXISTS(SELECT 1 FROM cc_grants g WHERE g.node_id=p.node_id AND g.user_id=p.user_id AND g.enabled=1)').all(id,store.clock(),store.clock()-15000,store.clock(),store.clock()-20000);
