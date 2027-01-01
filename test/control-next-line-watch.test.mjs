@@ -182,3 +182,14 @@ test('同一断线由主动探测和运行状态同时报告时只发一次，�
  await f.push({phase:'healthy',events:[f.event('recovered')],nodeEvents:[{...notice,id:randomUUID(),at:f.clock(),type:'service.recovered'}]});
  f.tick();await f.dispatch();assert.equal(f.sent.length,2);
 });
+
+test('两端采样相位错开时直接显示总控最新检查，缺样时不保留旧结果',async()=>{
+ const {saveWatch,readWatch}=await import('../apps/control-next/src/line-watch-inbox.mjs');
+ const at=1800000000000,cache=new Map(),store={get:k=>cache.get(k),set:(k,v)=>cache.set(k,v),clock:()=>at};
+ const lines=[{id:stream,state:'available'}];
+ const watch={lines:{[stream]:{phase:'healthy',checkedAt:at-170000,publicAt:at-300000,publicOk:false}}};
+ const read=()=>readWatch(store,'a',lines,true).lineWatch[stream];
+ saveWatch(store,'a',lines,watch,{[stream]:{at:at-12000,ok:true}});
+ assert.equal(read().publicOk,true);assert.equal(read().publicAt,at-12000);
+ saveWatch(store,'a',lines,watch,{});assert.equal(read().publicOk,undefined);
+});

@@ -38,7 +38,7 @@ function project(input,now){
  return result;
 }
 
-export function saveWatch(store,id,lines,watch){
+export function saveWatch(store,id,lines,watch,publicSamples){
  const key=observed+id,prior=store.get(key);
  if(watch===undefined){
   // A downgraded node must not retain a previous successful result.
@@ -47,7 +47,10 @@ export function saveWatch(store,id,lines,watch){
  }
  const now=store.clock(),snapshot={};
  for(const line of lines)if(lineIds.includes(line.id)){
-  snapshot[line.id]=project(record(watch?.lines)?watch.lines[line.id]:null,now);
+  const value=record(watch?.lines)?watch.lines[line.id]:null;
+  const sample=publicSamples?.[line.id];
+  snapshot[line.id]=project(publicSamples&&record(value)?
+   {...value,publicAt:sample?.at,publicOk:sample?.ok}:value,now);
  }
  if(JSON.stringify(prior)!==JSON.stringify(snapshot))store.set(key,snapshot);
 }

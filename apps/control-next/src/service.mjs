@@ -44,7 +44,10 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
       if(input.next&&typeof input.next==='object'){
         const{measurements,ports,lineWatch,...info}=input.next;store.set('next-info-'+id,info);
       }
-      saveWatch(store,id,input.snapshot.lines,watch);
+      // The two three-minute clocks are independent. Project the controller's
+      // latest sample directly, without waiting for the next node probe.
+      const lineWatchPublic=enablePublicWatch&&watch?observer.report(id,input.snapshot.lines):undefined;
+      saveWatch(store,id,input.snapshot.lines,watch,lineWatchPublic);
       metrics?.accept(id,input);
       const node=model.nodes().find(n=>n.id===id);
       const changes=protectionAlerts(id,input,node);
@@ -61,7 +64,6 @@ export function createControlNextService({store, origin, tls, fetch,model,reques
           eventAcks=store.transaction(()=>notices.receive(node,nodeEvents,changes));
         }catch{eventAcks=[];}
       }
-      const lineWatchPublic=enablePublicWatch&&watch?observer.report(id,node?.lines):undefined;
       const lineWatchPermits=lineWatchAcks?.length?notices.permits(node,watch.events,lineWatchAcks):[];
       return{...result,origins,...(lineWatchPublic?{lineWatchPublic}:{}),...(lineWatchPermits.length?{lineWatchPermits}:{}),serverName:coordinator.nodes().find(n=>n.id===id)?.name,...(eventAcks?{eventAcks}:{}),...(lineWatchAcks?{lineWatchAcks}:{})};
     },
