@@ -8,6 +8,7 @@ import{freeProxyPort}from'../apps/control-next/src/proxy-settings.mjs';
 import{listenPorts}from'./listen-ports.mjs';
 import{setTimeout as portWait}from'node:timers/promises';
 import{createLinePortDriver}from'./line-port-driver.mjs';
+import{createLineWatchDriver}from'./line-watch-driver.mjs';
 import{componentValue,layout}from'./component.mjs';
 import{installIssuedCertificate}from'../apps/control-next/src/issued-certificate.mjs';
 import{execFile}from'node:child_process';
@@ -38,7 +39,8 @@ export async function atomicWrite(path,content,mode=0o600){
  const temporary=path+'.'+randomBytes(12).toString('hex')+'.tmp';
  try{await writeFile(temporary,content,{mode,flag:'wx'});await rename(temporary,path);}finally{await unlink(temporary).catch(error=>{if(error.code!=='ENOENT')throw error;});}
 }
-export function createSystemDriver({directory=componentValue('/etc/vps-panel'),coreDirectory=componentValue('/usr/local/lib/vps-panel'),unitDirectory='/etc/systemd/system',readInterfaces=networkInterfaces,runner=execute,maintenanceOwner=null}={}){
+export function createSystemDriver({directory=componentValue('/etc/vps-panel'),coreDirectory=componentValue('/usr/local/lib/vps-panel'),unitDirectory='/etc/systemd/system',readInterfaces=networkInterfaces,runner=execute,maintenanceOwner=null,
+ clock=Date.now,boot=async()=>(await readFile('/proc/sys/kernel/random/boot_id','utf8')).trim(),uptime,dataDirectory=directory===layout.etc?layout.data:null}={}){
  const certificates=createCertificateManager({directory:join(directory,'certs')});
  const firewall=createFirewall({runner});
  const tcpAcceleration=createTcpAcceleration({directory,coreDirectory,runner});
@@ -147,7 +149,7 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
   await call('systemctl',['kill','--kill-whom=all','--signal=SIGKILL',unitFor(stream)]).catch(()=>{});
   const unit=unitFor(stream),current=await state();
   const protection={...current.protectiveStops};delete protection[stream];
-  await save({...current,protectiveStops:protection,desired:{...current.desired,[stream]:false}});
+  await save({...current,protectiveStops:protection,desired:{...current.desired,[stream]:false},watchStops:{...current.watchStops,[stream]:stopToken}});
   await call('systemctl',['disable',unit]);await call('systemctl',['stop',unit]);
   await firewall.removeOwned([componentValue('vps-panel-')+stream.replace('.','-')]);return{...await status(stream),stopToken};
  }
@@ -281,7 +283,7 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
   const current=await state();if(!current.network)return{configured:false,up:false,peers:[]};
   const config=current.network;
   const runtime=await networkRuntime();
-  if(runtime.updating||runtime.bootId!==(await readFile('/proc/sys/kernel/random/boot_id','utf8')).trim())return{configured:true,up:false,role:config.role,peers:[]};
+  if(runtime.updating||runtime.bootId!==await boot())return{configured:true,up:false,role:config.role,peers:[]};
   let dump;try{dump=(await call('wg',['show',config.wireguardInterface,'dump'])).stdout;}catch(error){if(error.code===1)return{configured:true,up:false,role:config.role,peers:[]};throw error;}
   const rows=dump.trim().split('\n').slice(1),peers=[];
   for(const row of rows){
@@ -383,9 +385,12 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
    const network=await networkStatus();
    return !!network.up&&network.protected===true&&!tripped(directory,'network');
   }});
+ const watch=createLineWatchDriver({directory,dataDirectory,clock,boot,uptime,state,trustedDirectory,maintenanceState,
+  status,unitFor,guardStatus,networkStatus,call,atomicWrite});
  async function action(action,data={}){
+  if(['watch-restart','watch-auth','watch-arm','watch-reboot'].includes(action))return watch(action,data);
   if(action==='protective-stop')return protection.halt(data.reason,data.stream);
-  if(action==='recover-protected'){await assertMaintenanceIdle();return protection.recover();}
+  if(action==='recover-protected'){await assertMaintenanceIdle();return protection.recover(data.exclude);}
   if(action==='online-ip-sources')return collectIPSource();
   if(action==='online-ip-state'){const current=await state();if(typeof data.ready!=='boolean'||data.secret!==current.relay?.onlineIp?.secret)throw new Error('在线IP网关配置已变化');await save({...current,relay:{...current.relay,onlineIp:{...current.relay.onlineIp,ready:data.ready}}});return{...current.relay.onlineIp,ready:data.ready};}
   if(action==='online-ip-prepare'){
@@ -536,7 +541,8 @@ export function createSystemDriver({directory=componentValue('/etc/vps-panel'),c
   if(action==='policy'){
    const current=await state();
    if(typeof data.autoStart!=='boolean'||typeof data.autoRepair!=='boolean')throw new Error('自启动和自修复设置错误');
-   await save({...current,autoStart:data.autoStart,autoRepair:data.autoRepair});
+   await save({...current,autoStart:data.autoStart,autoRepair:data.autoRepair,
+    ...(!data.autoStart||!data.autoRepair?{watchPolicy:randomBytes(16).toString('hex')}:{})});
    await call('systemctl',[data.autoStart&&current.networkDesired&&!current.emergencyStop&&!tripped(directory,'emergency')&&!tripped(directory,'network')?'enable':'disable',componentValue('vps-panel-network.service')]);
    for(const stream of streams){
     const unit=unitFor(stream);await call('systemctl',[data.autoStart&&current.desired?.[stream]&&!current.emergencyStop&&!tripped(directory,'emergency')&&!tripped(directory,stream)?'enable':'disable',unit]);

@@ -85,3 +85,21 @@ test('权限复核在线名单瞬时失败重试，持续失败记录单线路�
   assert.equal(f.calls.some(([name])=>name==='stop'),false);
  }
 });
+
+test('巡检接管后，旧恢复循环不抢跑，保护性恢复跳过锁定线路',async t=>{
+ const f=await fixture(t),id='hy2.att';
+ f.profiles[id]={active:false,state:'failed',epoch:null};
+ let locked=false;
+ const watch={observe:()=>{},blocked:s=>locked&&s===id,manages:s=>!locked&&s===id};
+ const request=async(action,data)=>{
+  f.calls.push([action,data]);
+  if(action==='status')return {profiles:f.profiles,desired:{[id]:true},guardPresent:true,autoRepair:true,
+   networkDesired:true,network:{configured:true,up:false,protected:false,peers:[]},protectiveStops:locked?[{stream:id,reason:'guard'}]:[]};
+  return {faults:[{stream:id,reason:'guard'}]};
+ };
+ const worker=createRuntimeWorker({...f,watch,request});
+ await worker.tick();locked=true;await worker.tick();await worker.close();
+ assert.equal(f.calls.filter(([a])=>a==='status').length,2);
+ assert.ok(!f.calls.some(([a])=>['repair-profile','repair-network'].includes(a)));
+ assert.deepEqual(f.calls.find(([a])=>a==='recover-protected')?.[1],{exclude:[id]});
+});

@@ -1,4 +1,5 @@
 import {readNoticeHistory} from './node-notices.mjs';
+import {watchPhases,watchEvents} from './line-watch-inbox.mjs';
 
 const delivery={accepted:'Bark 已受理',received:'总控已接收',failed:'发送失败',disabled:'通知已关闭',expired:'已过期',superseded:'已合并或失效',unconfigured:'未配置 Bark'};
 const scopes={guard:'出口保护',transport:'传输',line:'线路',peer:'上游连接',wg:'家宽隧道',certificate:'域名证书','panel-certificate':'面板证书',maintenance:'维护',metric:'资源'};
@@ -14,7 +15,8 @@ function diagnostics(store,node,time){
  if(store.db)for(const event of readNoticeHistory(store,node.id,3)){
   const line=node.lines.find(l=>l.id===event.stream)?.name;
   const action=({'monitor.recovered':'恢复','upstream.connected':'恢复','service.recovered':'恢复','monitor.closed':'关闭','service.stopped':'停止','repair.failed':'修复失败','monitor.unresolved':'未恢复'})[event.type]||'告警';
-  rows.push({label:[line,scopes[event.scope],action].filter(Boolean).join(' · '),value:time(event.occurred)+' · '+(delivery[event.status]||'待确认')});
+  const title=event.scope==='watch'?(event.type==='bootTimeout'?'重启未确认':watchEvents[event.type]||'巡检'):action;
+  rows.push({label:[line,scopes[event.scope],title].filter(Boolean).join(' · '),value:time(event.occurred)+' · '+(delivery[event.status]||'待确认')});
  }
  return rows;
 }
@@ -23,9 +25,27 @@ export function serverHealthGroup(store,node){
  const lines=node.lines.filter(l=>l.state!=='stopped'&&!l.paused),children=[];
  for(const line of lines){
   const unconfirmed=!node.online||!['available','unavailable'].includes(line.state);
-  const state=unconfirmed?'grey':line.state==='unavailable'?'red':'green';
-  const status=unconfirmed?'状态待确认':line.state==='unavailable'?'线路异常':'运行正常';
-  children.push({id:'group-line:'+node.id+':'+line.id,name:line.name+' · '+(line.id.startsWith('hy2.')?'UDP':'TCP')+' '+line.port,state,status,detail:unconfirmed?'尚未取得有效的近期线路状态。':line.state==='unavailable'?'服务器报告此线路不可用。':'服务器报告线路运行正常。',explanation:'查看服务器最近上报的这条线路是否在运行；这不是替你实际访问网站的测试。',facts:[{label:'服务器报告',value:status},{label:'线路协议',value:line.id.startsWith('hy2.')?'HY2 / UDP':line.id.startsWith('trojan.')?'Trojan / TCP':'VMess / TCP'},{label:'监听端口',value:String(line.port)},...contactFacts],critical:state==='red'});
+  let state=unconfirmed?'grey':line.state==='unavailable'?'red':'green';
+  const service=unconfirmed?'状态待确认':line.state==='unavailable'?'线路异常':'运行正常';
+  const watch=node.lineWatch?.[line.id],facts=[];
+  let status=service;
+  if(watch){
+   const phase=node.online?watch.phase:'unknown',label=watchPhases[phase]||'待确认';
+   facts.push({label:'自动巡检',value:label},{label:'最近检测',value:time(watch.checkedAt)});
+   facts.push({label:'总控探测公网入口',value:watch.publicOk===true?'已连通':watch.publicOk===false?'未连通':'待确认'});
+   if(watch.reason)facts.push({label:'诊断结果',value:watch.reason});
+   if(watch.action)facts.push({label:'处理记录',value:watch.action});
+   if(watch.nextAt)facts.push({label:phase==='waiting'?'重启前复检':'下次检测',value:time(watch.nextAt)});
+   if(watch.stableSince)facts.push({label:'稳定开始',value:time(watch.stableSince)});
+   if(phase==='manual'||state==='green'&&phase!=='healthy'){
+    status=label;
+    state=phase==='manual'?'red':phase==='stabilizing'?'green':['unknown','paused'].includes(phase)?'grey':'yellow';
+   }
+  }
+  children.push({id:'group-line:'+node.id+':'+line.id,name:line.name+' · '+(line.id.startsWith('hy2.')?'UDP':'TCP')+' '+line.port,state,status,
+   detail:watch?'服务器报告为'+service+'，最近一次自动巡检为'+facts[0].value+'。':unconfirmed?'尚未取得有效的近期线路状态。':line.state==='unavailable'?'服务器报告此线路不可用。':'服务器报告线路运行正常。',
+   explanation:watch?'巡检覆盖节点服务与总控到入口的连接。未模拟用户登录或访问目标网站。':'查看服务器最近上报的这条线路是否在运行；这不是替你实际访问网站的测试。',
+   facts:[{label:'服务器报告',value:service},...facts,{label:'线路协议',value:line.id.startsWith('hy2.')?'HY2 / UDP':line.id.startsWith('trojan.')?'Trojan / TCP':'VMess / TCP'},{label:'监听端口',value:String(line.port)},...contactFacts],critical:state==='red'});
  }
  const normal=children.filter(r=>r.state==='green').length,abnormal=children.filter(r=>['red','yellow'].includes(r.state)).length,unknown=children.length-normal-abnormal;
  const state=!node.online?'grey':abnormal===children.length&&abnormal>0?'red':abnormal?'yellow':unknown?'grey':children.length?'green':node.role==='exit'?'green':'black';

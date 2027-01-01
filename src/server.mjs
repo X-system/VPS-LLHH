@@ -117,7 +117,7 @@ export async function createApp(options = {}) {
   const lineActions=createLineActionQueue({store,request:systemRequest,onComplete:()=>{void health.sample(true);}});
   const controller=options.controller?createControllerService({store,origin:options.origin,tls,transport:options.controllerTransport,allowLocal:!!options.allowLocalController,startupGrace:options.controlNext?120000:0,proxyEnabled:!!options.controlNext}):null;
   const controlOrigin=options.controlNext&&options.origin&&options.communicationPort?(()=>{const url=new URL(options.origin);url.port=String(options.communicationPort);return url.origin;})():options.origin;
-  const controlNext=options.controlNext?createControlNextService({store,origin:controlOrigin,tls,fetch:options.fetchImpl,model:controller.model,request:systemRequest}):null;
+  const controlNext=options.controlNext?createControlNextService({store,enablePublicWatch:options.enablePublicWatch,origin:controlOrigin,tls,fetch:options.fetchImpl,model:controller.model,request:systemRequest}):null;
   const certificateFlow=controlNext&&systemRequest?createPanelCertificateFlow({store,request:systemRequest}):null;
   const controllerNode=controller?null:createControllerNode({stop:systemRequest?()=>serviceAction(store,{action:'stop-all'},systemRequest):undefined,store,origin:options.origin,tls,endpoint:()=>pairingChannel.endpoint(),transport:options.controllerTransport,allowLocal:!!options.allowLocalController});
   const portChanges=createPortChanges({store,request:systemRequest,controllerNode,nodeTransport:options.controllerTransport,attTransport:options.pairingTransport,allowLocal:!!options.allowLocalController||!!options.allowLocalPairing});
@@ -204,7 +204,7 @@ export async function createApp(options = {}) {
         const address=req.socket.remoteAddress;
         if(req.method!=='POST'||!req.socket.encrypted||!(machineLimits.get(pathname)??pairingLimiter).allow(address))return res.destroy();
         const envelope=await machineBody(1024*1024);
-        return json(res,200,await controlNext.machine(pathname,envelope,{deferFull:true}));
+        return json(res,200,await controlNext.machine(pathname,envelope,{deferFull:true,address:req.socket.remoteAddress}));
       }
       const diagnosticSuffix=pathname.startsWith(prefix)?pathname.slice(prefix.length):null;
       diagnosticResource=assets.has(diagnosticSuffix)?diagnosticSuffix||'index.html':controllerAssets.has(diagnosticSuffix)||['panel.css','appearance.css'].includes(diagnosticSuffix)?diagnosticSuffix:diagnosticSuffix?.startsWith('api/')?'api/'+(['meta','session','bootstrap','onboarding','diagnostics','diagnostic-log','client-diagnostics','services','certificate','panel-network','updates','controller','users','settings','health','logs','bark','network','relay','notification-settings','notification-test'].includes(diagnosticSuffix.split('/')[1])?diagnosticSuffix.split('/')[1]:'other'):null;

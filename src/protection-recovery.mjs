@@ -22,8 +22,8 @@ export function protectionRecovery({load,save,stop,start,status,readToken,readAu
   }
   return{faults:view(await load())};
  }
- async function recover(){let state=await load();if(!state.autoRepair||state.emergencyStop||emergency()||!await protectedCheck())return{waiting:true,faults:view(state)};
-  for(const[stream,entry]of Object.entries(state.protectiveStops||{})){if(!lineIds.includes(stream))continue;let latest=await load();if(readAutomation()!==entry.automation||readToken(stream)!==entry.token||(await status(stream)).active){delete latest.protectiveStops[stream];await save(latest);continue;}if(clock()<(entry.nextRetry||0))continue;
+ async function recover(exclude=[]){let state=await load();if(!state.autoRepair||state.emergencyStop||emergency()||!await protectedCheck())return{waiting:true,faults:view(state)};
+  for(const[stream,entry]of Object.entries(state.protectiveStops||{})){if(!lineIds.includes(stream)||exclude.includes(stream))continue;let latest=await load();if(readAutomation()!==entry.automation||readToken(stream)!==entry.token||(await status(stream)).active){delete latest.protectiveStops[stream];await save(latest);continue;}if(clock()<(entry.nextRetry||0))continue;
    // A TCP config may still contain revoked users. Never start that stale config.
    if(entry.reason!=='guard'&&!(entry.reason==='access'&&stream.startsWith('hy2.')))continue;
    if(!await canRecover(stream,entry))continue;

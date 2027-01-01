@@ -7,7 +7,7 @@ import {agentRequest} from '../../../src/agent-client.mjs';
 
 export async function startControlNext({directory, host = '127.0.0.1', port = 18445, origin, tls} = {}) {
   if (!tls && !['127.0.0.1', 'localhost', '::1'].includes(host)) throw new Error('新总控对外监听必须先配置 HTTPS');
-  const app = await createApp({directory: directory || fileURLToPath(new URL('../../../data/control-next', import.meta.url)), controller: true, controlNext: true, onboarding: true, origin, tls,systemRequest:process.env.VPS_AGENT_ENABLED==='1'?agentRequest:undefined, healthEnabled: false});
+  const app = await createApp({directory: directory || fileURLToPath(new URL('../../../data/control-next', import.meta.url)), controller: true, controlNext: true, enablePublicWatch: process.env.VPS_AGENT_ENABLED==='1', onboarding: true, origin, tls,systemRequest:process.env.VPS_AGENT_ENABLED==='1'?agentRequest:undefined, healthEnabled: false});
   if (!app.store.get('onboarded') && !app.store.get('onboarding')?.completed?.includes('account') && (!app.store.get('bootstrap-access') || app.store.get('bootstrap-access').expires <= app.store.clock())) {
     const secret = token();
     app.store.set('onboarding', {version: 2, welcome: true, step: 'welcome', completed: [], draft: {}});

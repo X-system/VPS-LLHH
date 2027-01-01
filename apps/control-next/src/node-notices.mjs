@@ -1,6 +1,8 @@
 import {enqueueEvent,incidentNoticeLifetime} from '../../../src/bark.mjs';
 import {observeIncident} from '../../../src/incidents.mjs';
 import {lineIds} from '../../../src/line-permissions.mjs';
+import {validWatchEvent,routeWatchEvent,watchHandling} from './line-watch-inbox.mjs';
+import {randomUUID} from 'node:crypto';
 
 // This projection is intentionally smaller than a local event. Never send its
 // text, URL, peer key, address, task arguments, username or Bark configuration.
@@ -95,10 +97,33 @@ export function createNoticeInbox(store){
   received INTEGER NOT NULL,status TEXT NOT NULL,delivery TEXT,PRIMARY KEY(node_id,id));
   CREATE UNIQUE INDEX IF NOT EXISTS next_notice_phase ON next_notice_receipts(node_id,incident,phase);
   CREATE INDEX IF NOT EXISTS next_notice_node_time ON next_notice_receipts(node_id,received DESC);
-  CREATE INDEX IF NOT EXISTS next_notice_time ON next_notice_receipts(received);`);
+  CREATE INDEX IF NOT EXISTS next_notice_time ON next_notice_receipts(received);
+  CREATE TABLE IF NOT EXISTS next_watch_boots(
+   node_id TEXT PRIMARY KEY,stream TEXT NOT NULL,request TEXT NOT NULL,received INTEGER NOT NULL);`);
  const byId=db.prepare(view+' AND r.id=?'),byPhase=db.prepare(view+' AND r.incident=? AND r.phase=?');
  const save=db.prepare('INSERT INTO next_notice_receipts VALUES(?,?,?,?,?,?,?,?,?,?,?)');
  const active=db.prepare('SELECT 1 FROM events WHERE id=?');
+ const schedule=db.prepare('INSERT OR REPLACE INTO next_watch_boots VALUES(?,?,?,?)');
+ const finish=db.prepare('DELETE FROM next_watch_boots WHERE node_id=? AND (? OR stream=?)');
+ const overdue=db.prepare('SELECT * FROM next_watch_boots WHERE received<=?');
+ const forget=db.prepare('DELETE FROM next_watch_boots WHERE node_id=? AND request=?');
+ // A host that never boots again cannot report its own failure. Time this
+ // separately from the pre-reboot wait, using only controller timestamps.
+ function checkBoots(nodes){
+  const now=store.clock(),cutoff=now-10*60000;
+  for(const pending of overdue.all(cutoff)){
+   const node=nodes.find(n=>n.id===pending.node_id),line=node?.lines.find(l=>l.id===pending.stream);
+   if(node&&!node.online&&node.lastContact>cutoff)continue;
+   store.transaction(()=>{
+    if(!forget.run(pending.node_id,pending.request).changes||!node||node.online||!line||line.paused||line.state==='stopped')return;
+    const body='服务器“'+node.name+'”请求重启后已失联 10 分钟，未收到“'+line.name+'”的重启完成确认。请人工检查服务器与管理网络，恢复前不会再次自动重启。';
+    const delivery=store.get('bark')&&enqueueEvent(store,'service.failed',{line:line.name,body,status:'重启未确认'},
+     {key:'boot-timeout:'+node.id,cooldown:0});
+    save.run(node.id,randomUUID(),pending.request,'boot-timeout','bootTimeout','watch',line.id,now,now,
+     delivery?'received':store.get('bark')?'disabled':'unconfigured',delivery||null);
+   });
+  }
+ }
  function route(node,item,phase,lineChanges,items,paired){
   const {type,scope,stream,source}=item,now=store.clock();
   if(now-item.at>=incidentNoticeLifetime||item.at>now+60000)return {status:'expired'};
@@ -110,6 +135,7 @@ export function createNoticeInbox(store){
    const key='next-line:'+node.id+':'+stream;
    const change=lineChanges?.get(stream);
    if(change&&change.open===(phase==='open'))return {delivery:change.delivery};
+   if(watchHandling(node,stream)&&!line.stopReason)return {status:'superseded'};
    if(phase==='close'&&paired.has(item.id))return paired.get(item.id);
    if(phase==='open'&&!change&&!line.paused&&line.state==='available'&&!store.get('notification-incidents')?.[key]?.notified){
     const close=items.find(r=>valid(r)&&r.id!==item.id&&r.incident===item.incident&&r.scope===scope&&r.stream===stream&&
@@ -145,12 +171,36 @@ export function createNoticeInbox(store){
   return {delivery,status:'disabled'};
  }
  let lastCleanup;
- function receive(node,items,lineChanges){
-  if(!node||!Array.isArray(items)||!items.length||items.length>limit)return [];
-  const now=store.clock(),acks=[],paired=new Map();
+ function cleanup(now){
   if(lastCleanup===undefined||now-lastCleanup>=day){
    db.prepare('DELETE FROM next_notice_receipts WHERE received<?').run(now-30*day);lastCleanup=now;
   }
+ }
+ // Event ids are acknowledged on durable receipt, even with Bark disabled.
+ // Dispatch and retries belong to the controller, never to the reboot timer.
+ function receiveWatch(node,items,changes){
+  if(!node||!Array.isArray(items)||!items.length||items.length>limit)return [];
+  const now=store.clock(),acks=new Set();
+  cleanup(now);
+  for(const item of items){
+   if(!validWatchEvent(item)||acks.has(item.id))continue;
+   const prior=byId.get(node.id,item.id);
+   if(prior){
+    if(prior.scope!=='watch'||prior.type!==item.type||prior.stream!==item.stream||prior.occurred!==item.at)continue;
+   }else{
+    const {delivery,status}=routeWatchEvent(store,node,item,changes);
+    save.run(node.id,item.id,item.id,'watch',item.type,'watch',item.stream,item.at,now,status,delivery||null);
+    if(item.type==='rebooting'&&!['expired','superseded'].includes(status))schedule.run(node.id,item.stream,item.id,now);
+    if(['rebooted','failed','recovered','rearmed'].includes(item.type))finish.run(node.id,Number(item.type==='rebooted'),item.stream);
+   }
+   acks.add(item.id);
+  }
+  return [...acks];
+ }
+ function receive(node,items,lineChanges){
+  if(!node||!Array.isArray(items)||!items.length||items.length>limit)return [];
+  const now=store.clock(),acks=[],paired=new Map();
+  cleanup(now);
   for(const item of items){
    if(!valid(item))continue;
    const phase=item.source===item.type?'open':item.type==='repair.failed'?'repair-failed':
@@ -167,5 +217,12 @@ export function createNoticeInbox(store){
   }
   return acks;
  }
- return {receive,history:id=>readNoticeHistory(store,id)};
+ function permits(node,items,acks){
+  if(!node?.online||store.get('next-job-'+node.id)?.state==='running'||store.get('next-service-controls')?.[node.id]?.desiredPaused)return [];
+  const pending=db.prepare('SELECT * FROM next_watch_boots WHERE node_id=?').get(node.id);
+  return items.filter(e=>e?.type==='rebooting'&&acks.includes(e.id)&&pending?.request===e.id&&
+   node.lineWatch?.[e.stream]?.phase==='scheduled'&&store.clock()-e.at<=60000&&store.clock()>=e.at-30000&&
+   node.lines.some(l=>l.id===e.stream&&!l.paused&&l.state!=='stopped'&&!l.stopReason)).map(e=>e.id);
+ }
+ return {receive,receiveWatch,checkBoots,permits,history:id=>readNoticeHistory(store,id)};
 }

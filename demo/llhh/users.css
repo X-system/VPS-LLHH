@@ -1,0 +1,154 @@
+.lu-page { container: llhh-users / inline-size; color:var(--ink); }
+.lu-page .lu-card { padding:0; overflow:hidden; }
+.lu-page button,.lu-dialog button { font:inherit; cursor:pointer }
+.lu-page button:disabled { cursor:default; opacity:.38 }
+.lu-tools,.lu-tabs,.lu-search,.lu-tabs button,.lu-identity,.lu-footer,.lu-footer div,.lu-buttons,.lu-status,.lu-fold,.lu-avatar,.lu-bulk,.lu-line,.lu-hosts li,.lu-hosts li span,.lu-dialog .actions,.lu-dialog .btn,.lu-tools>.btn { display:flex; align-items:center }
+.lu-tools { padding:20px 24px; gap:12px; flex-wrap:wrap }
+.lu-tabs { background:var(--soft); border-radius:12px; padding:4px; gap:2px; width:max-content; max-width:100%; }
+.lu-tabs button,.lu-fold,.lu-name,.lu-ip { color:inherit; background:none; border:0; box-shadow:none; padding:0; margin:0; }
+.lu-tabs button { white-space:nowrap; flex:1; justify-content:center; padding:0 14px; min-height:32px; border-radius:9px; gap:6px; color:var(--muted); transition:color .16s,background-color .16s; font-size:14px }
+.lu-tabs button:hover { color:var(--ink) }
+.lu-tabs button[aria-pressed="true"] { color:var(--ink); background:var(--surface); font-weight:600; box-shadow:0 1px 4px rgba(26,40,79,.12),0 0 0 .5px rgba(26,40,79,.03) }
+.lu-tabs span { color:var(--muted); font-variant-numeric:tabular-nums; font-size:13px; font-weight:500 }
+.lu-tabs button[aria-pressed="true"] span { color:var(--blue) }
+.lu-search { background:var(--soft); color:var(--muted); min-height:40px; gap:8px; padding:0 13px; border-radius:12px; width:clamp(162px,20cqi,246px); margin-left:auto; transition:box-shadow .16s }
+.lu-search:focus-within { box-shadow:0 0 0 3px color-mix(in srgb,var(--blue) 18%,transparent) }
+.lu-search input { background:transparent; color:var(--ink); font-size:14px; padding:0; flex:1; min-width:0; outline:none; border:none; box-shadow:none; width:100% }
+.lu-search input:focus { box-shadow:none;outline:none }
+.lu-search input::placeholder { color:var(--muted) }
+.lu-tools>.btn,.lu-dialog .btn { justify-content:center; gap:6px; white-space:nowrap; font-size:14px; font-weight:500 }
+.lu-grid { display:grid; grid-template-columns:minmax(145px,1.3fr) minmax(95px,.85fr) minmax(168px,1.4fr) minmax(96px,.83fr) minmax(78px,.72fr) 82px; gap:16px; align-items:center; padding:0 25px; font-size:14px; }
+.lu-head { color:var(--muted); height:42px; font-size:13px; font-weight:500; background:color-mix(in srgb,var(--soft) 72%,transparent) }
+.lu-head>span:nth-last-child(-n+2) { text-align:center }
+.lu-row { min-height:78px; border-bottom:1px solid var(--line); transition:background-color .16s; font-variant-numeric:tabular-nums }
+.lu-row:last-child { border:0 }
+@media(hover:hover) { .lu-row:hover {background:color-mix(in srgb,var(--blue) 3%,transparent)} }
+.lu-identity { text-align:left; min-width:0; gap:12px }
+.lu-identity>div { min-width:0; display:grid; gap:4px; flex:1 }
+.lu-identity b { font-size:15px; font-weight:600; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.lu-identity>div span { color:var(--muted); font-size:13px; line-height:1.4; white-space:nowrap }
+.lu-name { text-align:left; width:100%; min-width:0 }
+.lu-name:hover b { color:var(--blue) }
+.lu-avatar { flex:none; width:40px; height:40px; border-radius:50%; justify-content:center; background:linear-gradient(145deg,var(--a),var(--b)); color:var(--c); font-size:17px; font-weight:600 }
+.lu-color-0 { --a:#e9efff;--b:#cadcff;--c:#3165c5 }
+.lu-color-1 { --a:#e0f8f5;--b:#beeadf;--c:#087968 }
+.lu-color-2 { --a:#f9edff;--b:#e0d4fd;--c:#764bb6 }
+.lu-color-3 { --a:#ffefd7;--b:#ffddbf;--c:#c06c23 }
+.lu-color-4 { --a:#ffe6ef;--b:#fbd0df;--c:#c5507f }
+.lu-color-5 { --a:#e3f7ff;--b:#c0e6f7;--c:#29789b }
+.lu-status { gap:7px; color:var(--muted); font-size:13px; line-height:1.5; justify-self:start }
+.lu-status i { background:#b0baca; height:7px; width:7px; flex:none; border-radius:50% }
+.lu-online { color:#159674 }
+.lu-online i { background:#27c698; box-shadow:0 0 0 4px rgba(39,198,152,.1) }
+.lu-paused { color:#d37a26 }
+.lu-paused i,.lu-track span.lu-warn { background:#f3aa48 }
+.lu-traffic { display:grid; gap:8px; justify-self:start; width:min(88%,210px); font-size:13px; color:var(--muted); white-space:nowrap; }
+.lu-traffic b { color:var(--ink); font-size:14px; font-weight:550 }
+.lu-track { background:var(--soft); height:5px; border-radius:6px; overflow:hidden }
+.lu-track span { display:block; height:100%; background:var(--blue); border-radius:inherit }
+.lu-date { white-space:nowrap; font-size:14px }
+.lu-row .lu-ip { color:var(--muted); padding:6px 12px; border-radius:9px; justify-self:center; font-size:14px; white-space:nowrap; line-height:1.25; background:var(--soft); }
+.lu-ip b { color:var(--ink); font-weight:550 }
+.lu-row .lu-ip:hover,.lu-row .lu-ip:hover b { color:var(--blue) }
+.lu-row .lu-ip.lu-hot,.lu-ip.lu-hot b { color:#c47325; background:#ff9a1216 }
+.lu-buttons { justify-content:center; gap:4px }
+.lu-page .iconbtn,.lu-dialog .iconbtn { width:36px; height:36px; color:var(--muted); box-shadow:none; background:transparent; border:0; padding:0; display:inline-grid; place-items:center; border-radius:10px }
+.lu-page .iconbtn:hover:not(:disabled) { color:var(--blue); background:var(--soft) }
+.lu-fold { display:none }
+.lu-footer { border-top:1px solid var(--line); padding:13px 22px; justify-content:space-between; color:var(--muted); font-size:14px; gap:10px; font-variant-numeric:tabular-nums }
+.lu-footer div { gap:12px }
+.lu-empty { display:grid; place-items:center; color:var(--muted); gap:18px; padding:72px 16px }
+.lu-empty b { font-weight:500 }
+.lu-dialog { color:var(--ink); display:grid; gap:20px; min-width:0; font-size:14px }
+.lu-dialog [hidden] { display:none!important }
+.lu-dialog p { margin:0; color:var(--muted); line-height:1.75 }
+.lu-dialog .lu-tabs { width:100%; }
+.lu-group { display:grid; gap:18px }
+.lu-code { display:grid; justify-content:center; color:var(--muted); font-size:14px }
+.lu-code img { padding:6px; border:1px solid var(--line); border-radius:16px; background:white; width:172px; height:172px }
+.lu-fields,.lu-policy { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px 18px }
+.lu-dialog .field { display:grid; align-content:start; gap:8px; margin:0; min-width:0; font-size:14px; font-weight:500 }
+.lu-dialog .field :is(input,select){ width:100%; min-width:0; height:42px; margin:0; padding:0 12px; border-radius:11px; border:1px solid var(--line); background:var(--surface); color:var(--ink); font-size:14px; font-weight:400; box-sizing:border-box }
+.lu-dialog .field input[readonly],.lu-dialog .field select:disabled { background:var(--soft); color:var(--muted); border-color:transparent }
+.lu-dialog .field :is(input,select):focus { outline:0; border-color:var(--blue); box-shadow:0 0 0 3px color-mix(in srgb,var(--blue) 12%,transparent) }
+.lu-dialog .actions { margin:0; gap:10px; justify-content:flex-end }
+.lu-dialog .lu-delete { margin-right:auto; color:#e25451 }
+.lu-dialog .lu-delete:hover { background:#e2545112 }
+.lu-error { color:#da4b40; line-height:1.6 }
+.lu-policy { background:var(--soft); padding:16px; border-radius:16px }
+.lu-policy>div { display:grid; gap:5px }
+.lu-policy strong { font-size:17px; font-weight:600 }
+.lu-policy span { color:var(--muted) }
+.lu-bulk { gap:8px; margin:0 0 16px; flex-wrap:wrap }
+.lu-bulk .btn { flex:1; padding:7px 12px; font-size:14px }
+.lu-grants { max-height:min(45vh,410px); overflow:auto; overscroll-behavior:contain }
+.lu-grants fieldset { border:none; padding:8px 0 16px; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(195px,100%),1fr)); gap:5px; margin:0; min-width:0; }
+.lu-grants legend { padding:0; color:var(--muted); font-size:14px; font-weight:500 }
+.lu-line { cursor:pointer; gap:9px; border-radius:10px; padding:8px; overflow-wrap:anywhere }
+.lu-line input { margin:0; flex:none; width:17px; height:17px; accent-color:var(--blue) }
+.lu-line:has(:checked) { background:color-mix(in srgb,var(--blue) 6%,transparent); color:var(--blue) }
+.lu-hosts { list-style:none; margin:0; padding:0 }
+.lu-hosts li { padding:12px 0; border-bottom:1px solid var(--line); justify-content:space-between; gap:8px }
+.lu-hosts li span { gap:8px }
+@container llhh-users (max-width:910px) {
+  .lu-tools { padding:18px }
+  .lu-grid { padding:0 18px; gap:10px; grid-template-columns:minmax(128px,1.15fr) minmax(86px,.78fr) minmax(146px,1.2fr) 86px 75px 74px }
+  .lu-traffic { width:96% }
+  .lu-tabs button { padding:0 9px }
+  .lu-identity { gap:9px }
+  .lu-avatar { width:36px; height:36px; font-size:16px }
+}
+@container llhh-users (max-width:735px) {
+  .lu-tools { display:grid; grid-template-columns:minmax(0,1fr) auto; padding:16px 16px 12px; gap:14px 10px }
+  .lu-search { width:100%; margin-left:0; padding:0 10px }
+  .lu-search input { font-size:16px }
+  .lu-tools>.btn { padding:0 14px; min-height:40px }
+  .lu-tabs { width:100%; grid-column:1/-1; grid-row:2 }
+  .lu-tabs button { padding:0 5px; font-size:14px; gap:4px }
+  .lu-head { display:none }
+  .lu-row { grid-template-columns:minmax(98px,1fr) minmax(106px,42%) 25px; row-gap:14px; column-gap:9px; padding:16px; min-height:0 }
+  .lu-name { grid-column:1; grid-row:1 }
+  .lu-row .lu-identity>div { padding-bottom:22px }
+  .lu-row .lu-identity>div span { display:none }
+  .lu-row .lu-identity b { align-self:start; line-height:1.4 }
+  .lu-traffic { grid-column:2; grid-row:1; justify-self:end; width:100%; max-width:180px; gap:7px }
+  .lu-status { grid-column:1; grid-row:1; align-self:end; font-size:13px; line-height:18px; margin-left:45px; pointer-events:none; gap:6px }
+  .lu-status i { height:6px; width:6px }
+  .lu-status.lu-offline i { display:none }
+  .lu-fold { display:grid; place-items:center; grid-column:3; grid-row:1; color:var(--muted); min-height:44px; width:40px; margin-left:-8px }
+  .lu-fold svg { transition:transform .2s }
+  .lu-expanded .lu-fold svg { transform:rotate(180deg) }
+  .lu-row:not(.lu-expanded) :is(.lu-buttons,.lu-ip,.lu-date) { display:none }
+  .lu-row .lu-date { grid-column:1; grid-row:2; align-self:center; font-size:13px; color:var(--muted) }
+  .lu-row .lu-ip { grid-column:2/-1; grid-row:2; justify-self:end; font-size:13px }
+  .lu-row .lu-ip:before { content:'IP 在线数'; margin-right:8px }
+  .lu-buttons { grid-column:1/-1; grid-row:3; gap:10px }
+  .lu-buttons .iconbtn { display:flex; flex:1; align-items:center; justify-content:center; gap:7px; height:38px; background:var(--soft); color:var(--ink); font-size:14px }
+  .lu-buttons .iconbtn:after { content:attr(title) }
+  .lu-footer { padding:10px 16px }
+}
+@container llhh-users (max-width:425px) {
+  .lu-row { grid-template-columns:minmax(0,1fr) 40% 23px; gap:12px 6px; padding:15px 12px }
+  .lu-status { margin-left:42px; font-size:12px }
+  .lu-avatar { width:34px; height:34px }
+  .lu-identity { gap:8px }
+  .lu-row .lu-traffic { font-size:12px; letter-spacing:-.2px; overflow:hidden }
+  .lu-traffic span { text-overflow:ellipsis; overflow:hidden }
+  .lu-row .lu-traffic b { font-size:13px }
+  .lu-tools { padding:14px 12px 8px }
+}
+@container llhh-users (max-width:334px) {
+  .lu-tabs span { display:none }
+  .lu-row .lu-avatar { display:none }
+  .lu-status { margin:0 }
+  .lu-row .lu-ip { padding:6px }
+}
+@media (max-width:560px) {
+  .lu-dialog { gap:16px }
+  .lu-dialog .lu-tabs button { padding:0 5px; font-size:13px; gap:3px }
+  .lu-fields { gap:14px 10px }
+  .lu-dialog .field { font-size:13px }
+  .lu-dialog .field input,.lu-dialog .field select { padding:0 8px; font-size:16px }
+  .lu-dialog .field input[readonly] { font-size:13px }
+  .lu-bulk .btn { padding:6px 8px }
+}

@@ -1,3 +1,4 @@
+import {createLineWatch} from '../../../src/line-watch.mjs';
 import{createNodeIPMonitor}from'./online-ip-node.mjs';
 import {readFile,unlink} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
@@ -24,7 +25,15 @@ export async function createHeadlessNode({store,origin,request=agentRequest,tran
  networkIdentity(store);
  const ipMonitor=createNodeIPMonitor({store,request,transport});
  const notices=createNodeNotices(store);
- const runtime=createRuntimeWorker({...runtimeOptions,store,request,controllerTransport:async(_target,report)=>{
+ const watch=createLineWatch({repairGateway:ipMonitor.relisten,...runtimeOptions.lineWatch,store,request});
+ let observed;
+ const monitor={
+  blocked:watch.blocked,
+  observe:system=>{observed=system;},
+  manages:stream=>observed?.desired?.[stream]===true&&observed.autoRepair===true&&
+   store.get('settings').role==='relay'&&!!store.get('relay-config')
+ };
+ const runtime=createRuntimeWorker({...runtimeOptions,store,request,watch:monitor,controllerTransport:async(_target,report)=>{
   const info=await request('inspect'),cert=await request('certificate-status');
   store.set('next-physical-interface',info.physicalInterface||null);
   const network=store.get('network-status'),config=readSecret(store,'network-config');
@@ -38,7 +47,14 @@ export async function createHeadlessNode({store,origin,request=agentRequest,tran
   next.protectiveStops=store.get('protective-stops')||[];
   next.tcp=tcp.status;next.tcpObservedAt=tcp.at;
   next.measurements=nodeMeasurements(store);
-  const envelope=notices.request(worker,{...report,next}),cooldowns=store.get('next-address-cooldowns')||{};
+  if(store.get('settings').role==='relay')next.lineWatch=watch.report();
+  let envelope;
+  try{envelope=notices.request(worker,{...report,next});}
+  catch(error){
+   if(error.status!==413||!next.lineWatch)throw error;
+   delete next.lineWatch;envelope=notices.request(worker,{...report,next});
+  }
+  const cooldowns=store.get('next-address-cooldowns')||{};
   const candidates=[...new Set([...(store.get('next-origins')||[]),origin])],targets=candidates.filter(target=>!(cooldowns[target]>store.clock()));
   if(!targets.length&&candidates.length)targets.push(candidates[0]);
   for(const target of targets){
@@ -51,6 +67,7 @@ export async function createHeadlessNode({store,origin,request=agentRequest,tran
     // A pending exchange can predate this tick. Only accept receipts for the
     // batch actually inside that signed request, after verifying the response.
     notices.acknowledge(envelope.value.report?.nodeEvents,response.value.report.eventAcks);
+    watch.acknowledge(envelope.value.report?.next?.lineWatch?.events,response.value.report);
     const name=response.value.report.serverName;if(typeof name==='string'&&name.trim()&&name.length<=48)store.set('settings',{...store.get('settings'),serverName:name});
     const origins=(response.value.report.origins||[]).filter(value=>{try{const url=new URL(value);return url.protocol==='https:'&&url.origin===value&&!url.username&&!url.password;}catch{return false;}});
     if(origins.length)store.set('next-origins',origins);
@@ -59,7 +76,12 @@ export async function createHeadlessNode({store,origin,request=agentRequest,tran
   }
   throw new Error('总控通信暂时中断，继续沿用最后一次授权');
  }});
- return{async tick(){if(store.get('next-disconnected')||store.get('next-local-stopped'))return;await recoverNodePort({store,request});await ipMonitor.ensure();await runtime.tick();await runtime.close();},async close(){await ipMonitor.close();await runtime.close();}};
+ return{async tick(){if(store.get('next-disconnected')||store.get('next-local-stopped'))return;await recoverNodePort({store,request});await ipMonitor.ensure();
+  observed=null;
+  await runtime.tick();
+  if(observed)void watch.tick(observed);
+  await runtime.close();
+ },async close(){await watch.close();await ipMonitor.close();await runtime.close();}};
 }
 
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){

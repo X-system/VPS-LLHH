@@ -18,14 +18,16 @@ import{observeUpdateNotices}from'./update-notices.mjs';
 import{execFile}from'node:child_process';
 import{promisify}from'node:util';
 
-export function createRuntimeWorker({store,request=agentRequest,collectHy2=readHy2,collectXray=readXray,kick=kickHy2,controllerTransport}){
+export function createRuntimeWorker({store,request=agentRequest,collectHy2=readHy2,collectXray=readXray,kick=kickHy2,controllerTransport,watch}){
  const controller=createControllerNode({store,transport:controllerTransport});
  let busy=false;
  const decode=()=>{const encoded=store.get('relay-config');return encoded?JSON.parse(store.unseal(encoded)):null;};
  async function tick(){
   if(busy)return;busy=true;
   try{
-   const system=await request('status');const {profiles,desired={},certificate,emergencyStop,network:networkStatus,networkDesired,autoRepair,guardPresent,panelUseAcme,maintenance={},protectiveStops=[]}=system;
+   const system=await request('status');
+   watch?.observe(system);
+   const {profiles,desired={},certificate,emergencyStop,network:networkStatus,networkDesired,autoRepair,guardPresent,panelUseAcme,maintenance={},protectiveStops=[]}=system;
    evaluateConnectionAlerts(store,system);
    observeUpdateNotices(store,system.updates);
    store.set('service-status',{at:store.clock(),profiles,desired});store.set('protective-stops',protectiveStops);
@@ -61,7 +63,8 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
     if(!repaired){repairNotice(store,'guard','repair.failed',{body:'线路保护尚未恢复，业务保持停止，后台将继续检查。'});const stopped=await request('protective-stop',{reason:'guard'});store.set('protective-stops',stopped.faults||protectiveStops);store.audit('保护规则尚未恢复，已保护性停止线路');store.set('worker-health',{at:store.clock(),ok:true});return;}
    }
    if(protectiveStops.length&&autoRepair){
-    const recovered=await request('recover-protected');
+    const exclude=watch?streams.filter(watch.blocked):[];
+    const recovered=exclude.length?await request('recover-protected',{exclude}):await request('recover-protected');
     // Do not pair a cleared fault with the previous inactive profile: that
     // would look like an administrator stop and suspend the user's grants.
     if(recovered.faults&&protectiveStops.some(old=>!recovered.faults.some(f=>f.stream===old.stream))){
@@ -72,7 +75,8 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
      Object.assign(profiles,fresh.profiles);
     }else store.set('protective-stops',recovered.faults||protectiveStops);
    }
-   if(networkStatus?.configured&&networkDesired&&(!networkStatus.up||networkStatus.protected===false)){
+   if(networkStatus?.configured&&networkDesired&&(!networkStatus.up||networkStatus.protected===false)&&
+    !streams.some(s=>s.endsWith('.att')&&(watch?.blocked(s)||watch?.manages?.(s)))){
     if(autoRepair)repairNotice(store,'wg','repair.started',{body:'正在自动修复ATT加密隧道及出口保护。'});
     if(autoRepair){try{const result=await request('repair-network');if(result.repaired)repairNotice(store,'wg','repair.succeeded',{body:'ATT隧道接口及出口保护已修复，正在继续确认通信状态。'});}catch{repairNotice(store,'wg','repair.failed',{body:'ATT加密隧道自动修复未完成，请查看诊断日志。'});}}
    }
@@ -81,7 +85,9 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
     const profile=profiles[stream];
     if(protectiveStops.some(f=>f.stream===stream)||!desired[stream]||!profile||profile.active||['activating','deactivating'].includes(profile.state))continue;
     const line=subscriptionSettings(store).names[stream];
-    if(!autoRepair)continue;
+    // A managed line has its own retry clock. The legacy repair loop must
+    // never bypass it or restart a line awaiting manual intervention.
+    if(!autoRepair||watch?.blocked(stream)||watch?.manages?.(stream))continue;
     repairNotice(store,'line:'+stream,'repair.started',{stream,line,body:`正在自动修复“${line}”。`});
     try{
      const repaired=await request('repair-profile',{stream});
@@ -124,10 +130,10 @@ export function createRuntimeWorker({store,request=agentRequest,collectHy2=readH
       catch(error){if(attempt===2)throw error;await new Promise(resolve=>setTimeout(resolve,250));}
      }
      ingestSnapshot(store,{stream,epoch:status.epoch,samples});
-     store.set('collector-health.'+stream,{at:store.clock(),ok:true});
+     store.set('collector-health.'+stream,{at:store.clock(),epoch:status.epoch,ok:true});
     }catch(error){
      const reason=/计数|统计格式|采集包含|精确计数/.test(error.message||'')?'统计数据校验失败':'统计接口连续三次读取失败';
-     store.set('collector-health.'+stream,{at:store.clock(),ok:false,reason});
+     store.set('collector-health.'+stream,{at:store.clock(),epoch:status.epoch,ok:false,reason});
      // Stop an unmetered line if it serves users with an enforced quota.
      const quota=accessUsers(store).some(user=>user.enabled&&user.quota!==null&&allowsLine(user,stream));
      if(quota){const line=subscriptionSettings(store).names[stream];observeIncident(store,'line:'+stream,{failed:true,type:'service.failed',line,body:`“${line}”流量统计异常，为确保流量限制有效，已执行保护性停止，请检查统计服务。`});store.set('fault-stopped-lines',{...store.get('fault-stopped-lines'),[stream]:{at:store.clock(),reason:'流量统计异常，线路已执行保护性停止'}});await stopForFault(stream,'metering');store.audit('额度线路统计失效，已停止受影响线路',{stream,reason});}

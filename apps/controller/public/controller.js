@@ -61,6 +61,12 @@ function shell(){
  const appearance=state.meta.appearance||{};
  const page=root.querySelector('#cc-page');
  if(page){
+  const previous=root.querySelector('.sidebar .nav .active')?.dataset.page;
+  if(previous!==state.page&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+   page.ccEntrance?.cancel();
+   page.ccEntrance=page.animate([{opacity:.56,translate:'0 8px'},{opacity:1,translate:'0 0'}],
+    {duration:320,easing:'cubic-bezier(.18,.77,.22,1)'});
+  }
   // Keep the decoded brand images and navigation controls mounted while pages load.
   for(const button of root.querySelectorAll('.sidebar .nav [data-page],.mobile-bottom-nav [data-page]')){
    button.classList.toggle('active',button.dataset.page===state.page);

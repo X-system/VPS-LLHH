@@ -11,6 +11,7 @@ import {token,digest} from '../../../src/security.mjs';
 import {lineIds} from '../../../src/line-permissions.mjs';
 import {usageDay} from '../../../src/user-ledger.mjs';
 import{userDelta,userPresence}from'../../control-next/src/traffic-perspective.mjs';
+import {readWatch} from '../../control-next/src/line-watch-inbox.mjs';
 import{createSubscriptionAccess,checkedSubscriptionAccess}from'./subscription-access.mjs';
 import{createOnlineIPMonitor}from'./online-ip.mjs';
 import{checkedIPPolicy}from'../../../src/online-ip.mjs';
@@ -63,8 +64,10 @@ export function createControllerModel(store){
    const snapshot=JSON.parse(row.snapshot),pending=!!awaiting?.[row.id],at=row.contact??row.created;
    const exit=store.get('next-job-'+row.id)?.exitNodeId;
    const context={names,paused:!!controls?.[row.id]?.effectivePaused,exitPaused:!!controls?.[exit]?.effectivePaused};
-   return {id:row.id,name:row.name,role:row.role,lines:ordered(snapshot.lines,orders?.[row.id]||[]).map(l=>presentLine(row.id,l,row,snapshot,context)),
-    lastContact:row.contact,online:!pending&&now()>=at&&now()-at<120000,revision:row.revision,appliedRevision:row.applied,awaitingEnrollment:pending,syncing:!pending&&row.applied<row.revision};
+   const lines=ordered(snapshot.lines,orders?.[row.id]||[]).map(l=>presentLine(row.id,l,row,snapshot,context));
+   const online=!pending&&now()>=at&&now()-at<120000;
+   return {id:row.id,name:row.name,role:row.role,lines,...readWatch(store,row.id,lines,online),
+    lastContact:row.contact,online,revision:row.revision,appliedRevision:row.applied,awaitingEnrollment:pending,syncing:!pending&&row.applied<row.revision};
   });
  }
  function enrollmentPlan(snapshot,replaceNodeId){snapshot=checkedSnapshot(snapshot);const awaiting=store.get('cc-awaiting-enrollment')||{};const replacement=replaceNodeId||(awaiting[snapshot.nodeId]?snapshot.nodeId:null);if(replacement){const old=node(replacement);if(!awaiting[replacement]||old.removed!==null||old.role!==snapshot.role)throw new HttpError(409,'请选择同角色、等待重新接入的服务器');}const duplicate=db.prepare('SELECT id FROM cc_nodes WHERE removed IS NULL AND (id=? OR name=?)').all(snapshot.nodeId,snapshot.serverName);if(duplicate.some(n=>n.id!==replacement))throw new HttpError(409,'该服务器已接入，或服务器名称重复，请检查后重试');return replacement;}
@@ -73,6 +76,7 @@ export function createControllerModel(store){
   if(typeof reportToken!=='string'||!/^[A-Za-z0-9_-]{32,128}$/.test(reportToken))throw new HttpError(400,'上报密钥格式不正确');
   return store.transaction(()=>{
    const replaced=enrollmentPlan(snapshot,replaceNodeId);if(replaced&&replaced!==snapshot.nodeId)clearSyncState(db,replaced);if(replaced&&replaced!==snapshot.nodeId)db.prepare('UPDATE cc_nodes SET removed=?,name=? WHERE id=?').run(now(),'replaced-'+replaced,replaced);
+   db.prepare('DELETE FROM config WHERE key=?').run('next-line-watch-'+snapshot.nodeId);
    db.prepare('INSERT INTO cc_nodes(id,name,role,target,report_hash,snapshot,created) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,role=excluded.role,target=excluded.target,report_hash=excluded.report_hash,snapshot=excluded.snapshot,created=excluded.created,removed=NULL,revision=cc_nodes.revision+1,applied=0,contact=NULL,sequence=0,report_digest=NULL').run(snapshot.nodeId,snapshot.serverName,snapshot.role,store.seal(JSON.stringify(target)),digest(reportToken),JSON.stringify(snapshot),now());if(replaced&&replaced!==snapshot.nodeId){db.prepare('UPDATE cc_grants SET node_id=? WHERE node_id=?').run(snapshot.nodeId,replaced);db.prepare('UPDATE cc_suspended_grants SET node_id=? WHERE node_id=?').run(snapshot.nodeId,replaced);const names=store.get('cc-line-names')||{};for(const [key,name]of Object.entries(names))if(key.startsWith(replaced+':')){names[snapshot.nodeId+':'+key.split(':')[1]]=name;delete names[key];}store.set('cc-line-names',names);store.set('cc-node-order',(store.get('cc-node-order')||[]).map(id=>id===replaced?snapshot.nodeId:id));const orders=store.get('cc-line-order')||{};if(orders[replaced]){orders[snapshot.nodeId]=orders[replaced];delete orders[replaced];store.set('cc-line-order',orders);}}const awaiting=store.get('cc-awaiting-enrollment')||{};delete awaiting[replaced];delete awaiting[snapshot.nodeId];store.set('cc-awaiting-enrollment',awaiting);store.audit('总控接入服务器',{id:snapshot.nodeId,role:snapshot.role});return nodes().find(x=>x.id===snapshot.nodeId);
   });
  }

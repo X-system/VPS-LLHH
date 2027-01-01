@@ -66,5 +66,12 @@ export function createNodeIPMonitor({store,request,transport}){
    store.set('online-ip-support',{version:1,gateway:false,at:store.clock()});
   }finally{starting=false;}
  }
- return{ensure,async close(){closed=true;clearInterval(timer);collector?.close();await gateway?.close();}};
+ // Rebind only a missing local listener. Keep existing sockets, leases and
+ // the current authentication policy intact when the gateway is still up.
+ async function relisten(){
+  if(starting||closed)return;
+  if(!gateway)return ensure();
+  if(!gateway.server.listening)await gateway.listen();
+ }
+ return{ensure,relisten,async close(){closed=true;clearInterval(timer);collector?.close();await gateway?.close();}};
 }
