@@ -7,7 +7,7 @@ import {chromium} from 'playwright';
 import {createApp} from '../src/server.mjs';
 const executablePath=process.env.PLAYWRIGHT_EXECUTABLE_PATH||(process.platform==='win32'?'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe':undefined);
 
-test('新总控五部分真实浏览器：无备份恢复高级维护，表单刷新不丢失，手机布局不溢出',async t=>{
+test('新总控六部分真实浏览器：无备份恢复高级维护，表单刷新不丢失，手机布局不溢出',async t=>{
  const directory=mkdtempSync(join(tmpdir(),'llhh-next-ui-')),app=await createApp({directory,controller:true,controlNext:true,password:'fixture-only',healthEnabled:false});
  app.store.set('onboarded',true);app.store.set('notification-ready-at',Date.now()+1500);
  const browser=await chromium.launch({headless:true,executablePath});
@@ -18,12 +18,12 @@ test('新总控五部分真实浏览器：无备份恢复高级维护，表单�
  await page.locator('[name=username]').fill('admin');await page.locator('[name=password]').fill('fixture-only');await page.getByRole('button',{name:'登录',exact:true}).click();
  await page.locator('[data-controller-monitor]').waitFor();
  await page.locator('.sidebar [data-page=settings]').click();await page.locator('[data-next-cf]').waitFor();
- assert.deepEqual(await page.locator('.sidebar .nav [data-page]').allTextContents(),['首页','用户管理','线路管理','Bark推送','面板设置']);
+ assert.deepEqual(await page.locator('.sidebar .nav [data-page]').allTextContents(),['运行总览','用户管理','服务器','线路管理','Bark推送','面板设置']);
  await page.locator('[data-next-cf] input').fill('draft-not-submitted');
  await page.waitForTimeout(3300);assert.equal(await page.locator('[data-next-cf] input').inputValue(),'draft-not-submitted');
  await page.locator('.sidebar [data-page=settings]').click();await page.locator('#cc-settings').waitFor();
  assert.equal(await page.locator('#cc-page').getByText(/备份|导入|恢复|高级设置|系统维护/).count(),0);
- await page.locator('.sidebar [data-page=lines]').click();await page.getByRole('button',{name:'＋ 接入服务器',exact:true}).click();
+ await page.locator('.sidebar [data-page=nodes]').click();await page.getByRole('button',{name:'＋ 接入服务器',exact:true}).click();
  await page.locator('dialog [name=name]').fill('新服务器');assert.equal(await page.locator('dialog [name=role]').inputValue(),'relay');
  await page.locator('dialog [data-close]').click();
  await page.locator('.sidebar [data-page=bark]').click();await page.locator('[data-next-bark]').waitFor();

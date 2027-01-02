@@ -1,5 +1,9 @@
 // Report a stalled first load even when the main module cannot finish loading.
 (() => {
+  if (document.currentScript?.hasAttribute('data-workspace-theme')) {
+    try { if (localStorage.getItem('llhh.workspace.theme') === 'dark') document.documentElement.dataset.llhh = 'dark'; } catch {}
+    return;
+  }
   const root = document.getElementById('app');
   if (!root) return;
   const base = new URL('.', document.currentScript.src);

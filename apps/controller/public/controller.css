@@ -166,3 +166,5 @@ dialog.panel-dialog.cc-subscription-dialog{width:min(520px,calc(100% - 24px))}
 @media(prefers-reduced-motion:no-preference){
  .sidebar .nav button[data-page]{transition:background-color .25s ease,color .21s ease,box-shadow .25s ease}
 }
+
+html[data-llhh=dark],html[data-llhh=dark] .connection-loader{background:#0c1220;color:#edf4ff}

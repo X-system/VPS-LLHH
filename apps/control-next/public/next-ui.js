@@ -11,12 +11,13 @@ export function createNextUI(ctx){
  const card=(title,body,tools='')=>`<section class="cc-card"><header><h2>${title}</h2>${tools}</header>${body}</section>`;
  function initialize(labels){
   if(!active())return;
+  document.documentElement.classList.add('llhh-live');
   for(const key of Object.keys(labels))delete labels[key];
-  Object.assign(labels,{overview:'运行总览',users:'用户管理',lines:'线路管理',bark:'Bark推送',settings:'面板设置'});
+  Object.assign(labels,{overview:'运行总览',users:'用户管理',nodes:'服务器',lines:'线路管理',bark:'Bark推送',settings:'面板设置'});
   if(!labels[state.page])state.page='overview';
   ctx.mobileDefinitions=[['overview','dashboard','首页'],['users','users','用户'],['lines','network','线路'],['bark','bell','通知'],['settings','settings','设置']];
-  ctx.guideDestinations={start:'lines',network:'lines',users:'users',bark:'bark',security:'settings',certificates:'settings',traffic:'overview',maintenance:'settings',tcpAcceleration:'lines'};
-  Object.assign(ctx.guides,{"start": {"title": "开始使用总控", "summary": "先接入服务器，再创建用户。", "steps": [["配置域名授权", "在面板设置中保存Cloudflare API令牌。"], ["接入服务器", "在线路管理生成安装命令，到目标服务器执行。"], ["配置线路", "为中转机选择域名、协议和出口，等待配置成功。"], ["创建用户", "分配线路后，复制订阅链接或扫码导入客户端。"]]}, "network": {"title": "服务器与线路", "summary": "中转接收用户连接，出口负责访问网站。", "steps": [["接入", "运行总控生成的安装命令，服务器会自动上报。"], ["配置", "在服务器配置中选择协议、出口和TCP算法。"], ["启停", "停止单条线路只影响该线路；暂停服务器会暂停它提供的服务。"], ["断开", "从配置窗口断开服务器；确认停服后，它不再连接总控。"]]}, "users": {"title": "用户与订阅", "summary": "每个用户有独立的订阅和使用额度。", "steps": [["添加用户", "填写名称，选择可用线路。"], ["设置额度", "流量按上传和下载合计；有效期控制用户服务。"], ["导入订阅", "点击订阅，复制链接或扫描二维码。"], ["拉取设置", "在编辑窗口切换到拉取设置，可关闭链接、限制次数或重置链接；不会停止已导入的线路。"]]}, "traffic": {"title": "速度与流量", "summary": "速度表示每秒传输量，流量表示累计用量。", "steps": [["用户速度", "上传和下载按用户的使用方向显示。"], ["服务器速度", "按服务器网卡方向显示，和用户方向可能相反。"], ["连接人数", "按用户去重统计，不是设备数量。"], ["带宽监控", "服务器带宽以MB/s填写，只用于计算占用比例，不会限速。"]]}, "certificates": {"title": "域名与证书", "summary": "选择域名后，证书由系统申请和续期。", "steps": [["配置令牌", "令牌需有区域读取、DNS读取和编辑权限。"], ["准备域名", "A记录指向对应服务器，并关闭DNS代理。"], ["选择并应用", "总控只列出指向这台服务器的域名，选择后应用配置。"], ["确认结果", "等待配置成功和证书有效提示；失败时按提示处理。"]]}, "bark": {"title": "Bark推送", "summary": "将重要变化和异常发送到手机。", "steps": [["填写链接", "从Bark复制完整推送链接并粘贴。"], ["测试通道", "测试成功表示推送服务已受理，不保证手机已显示。"], ["选择通知", "勾选需要的事件；带宽总开关决定是否发送高占用通知。"], ["设置监控", "各服务器的带宽比例和持续时间，在服务器配置中设置。新安装的前5分钟暂停自动提醒。"]]}, "security": {"title": "面板账号与访问", "summary": "请收藏包含安全入口的完整地址。", "steps": [["账号密码", "在账户与安全中修改登录信息。"], ["面板入口", "入口定期更换，不改变用户订阅链接。"], ["IP和域名", "在访问设置中选择允许的方式，使用可用地址中的链接。"], ["等待切换", "修改访问方式后，等待配置完成再打开新地址。"]]}, "maintenance": {"title": "遇到异常时", "summary": "先看当前状态和失败原因。", "steps": [["查看状态", "首页状态灯显示服务是否正常；手动停止不算故障。"], ["处理失败", "按弹窗中的具体原因处理，再重新提交。"], ["确认恢复", "状态恢复后，异常提醒会结束。"]]}, "tcpAcceleration": {"title": "TCP算法", "summary": "影响整台服务器的TCP连接，Hy2不受影响。", "steps": [["CUBIC", "常规TCP算法。"], ["BBR", "系统内置的TCP算法。"], ["BBRX", "实验算法，首次可能需要编译；进度和结果在配置窗口显示。"]]}});
+  ctx.guideDestinations={start:'nodes',network:'nodes',users:'users',bark:'bark',security:'settings',certificates:'settings',traffic:'overview',maintenance:'settings',tcpAcceleration:'lines'};
+  Object.assign(ctx.guides,{"start": {"title": "开始使用总控", "summary": "先接入服务器，再创建用户。", "steps": [["配置域名授权", "在面板设置中保存Cloudflare API令牌。"], ["接入服务器", "在服务器页面生成安装命令，到目标服务器执行。"], ["配置线路", "为中转机选择域名、协议和出口，等待配置成功。"], ["创建用户", "分配线路后，复制订阅链接或扫码导入客户端。"]]}, "network": {"title": "服务器与线路", "summary": "中转接收用户连接，出口负责访问网站。", "steps": [["接入", "运行总控生成的安装命令，服务器会自动上报。"], ["配置", "在服务器配置中选择协议、出口和TCP算法。"], ["启停", "停止单条线路只影响该线路；暂停服务器会暂停它提供的服务。"], ["断开", "从配置窗口断开服务器；确认停服后，它不再连接总控。"]]}, "users": {"title": "用户与订阅", "summary": "每个用户有独立的订阅和使用额度。", "steps": [["添加用户", "填写名称，选择可用线路。"], ["设置额度", "流量按上传和下载合计；有效期控制用户服务。"], ["导入订阅", "点击订阅，复制链接或扫描二维码。"], ["拉取设置", "在编辑窗口切换到拉取设置，可关闭链接、限制次数或重置链接；不会停止已导入的线路。"]]}, "traffic": {"title": "速度与流量", "summary": "速度表示每秒传输量，流量表示累计用量。", "steps": [["用户速度", "上传和下载按用户的使用方向显示。"], ["服务器速度", "按服务器网卡方向显示，和用户方向可能相反。"], ["连接人数", "按用户去重统计，不是设备数量。"], ["带宽监控", "服务器带宽以MB/s填写，只用于计算占用比例，不会限速。"]]}, "certificates": {"title": "域名与证书", "summary": "选择域名后，证书由系统申请和续期。", "steps": [["配置令牌", "令牌需有区域读取、DNS读取和编辑权限。"], ["准备域名", "A记录指向对应服务器，并关闭DNS代理。"], ["选择并应用", "总控只列出指向这台服务器的域名，选择后应用配置。"], ["确认结果", "等待配置成功和证书有效提示；失败时按提示处理。"]]}, "bark": {"title": "Bark推送", "summary": "将重要变化和异常发送到手机。", "steps": [["填写链接", "从Bark复制完整推送链接并粘贴。"], ["测试通道", "测试成功表示推送服务已受理，不保证手机已显示。"], ["选择通知", "勾选需要的事件；带宽总开关决定是否发送高占用通知。"], ["设置监控", "各服务器的带宽比例和持续时间，在服务器配置中设置。新安装的前5分钟暂停自动提醒。"]]}, "security": {"title": "面板账号与访问", "summary": "请收藏包含安全入口的完整地址。", "steps": [["账号密码", "在账户与安全中修改登录信息。"], ["面板入口", "入口定期更换，不改变用户订阅链接。"], ["IP和域名", "在访问设置中选择允许的方式，使用可用地址中的链接。"], ["等待切换", "修改访问方式后，等待配置完成再打开新地址。"]]}, "maintenance": {"title": "遇到异常时", "summary": "先看当前状态和失败原因。", "steps": [["查看状态", "首页状态灯显示服务是否正常；手动停止不算故障。"], ["处理失败", "按弹窗中的具体原因处理，再重新提交。"], ["确认恢复", "状态恢复后，异常提醒会结束。"]]}, "tcpAcceleration": {"title": "TCP算法", "summary": "影响整台服务器的TCP连接，Hy2不受影响。", "steps": [["CUBIC", "常规TCP算法。"], ["BBR", "系统内置的TCP算法。"], ["BBRX", "实验算法，首次可能需要编译；进度和结果在配置窗口显示。"]]}});
   if(!document.querySelector('[data-next-style]')){const link=document.createElement('link');link.rel='stylesheet';link.href=new URL('next-ui.css',import.meta.url).href;link.dataset.nextStyle='';document.head.append(link);}
  }
  function cfCard(){return card('域名授权',`<form class="cc-form" data-next-cf data-preserve><label class="field">CF API 令牌<input name="token" type="password" autocomplete="off" required placeholder="${next().cloudflare?'已配置，填写新令牌可替换':'粘贴令牌'}"></label><div class="actions"><button class="primary" type="submit">${next().cloudflare?'更新令牌':'保存并验证'}</button><span class="badge ${next().cloudflare?'ok':'neutral'}">${next().cloudflare?'已配置':'待配置'}</span></div></form>`);}
@@ -49,7 +50,7 @@ export function createNextUI(ctx){
  function overview({metrics,chart}){
   const nodes=state.data.nodes,available=nodes.flatMap(n=>n.lines.filter(l=>n.online&&l.state==='available')).length;
   const header=`<section class="next-overview-banner"><span class="next-symbol">${icon('network')}</span><div><h2>${esc(state.meta.serverName)}</h2><span>${nodes.filter(n=>n.online).length} 台服务器在线 · ${available} 条线路可用</span></div><button type="button" data-go="lines">管理线路</button></section>`;
-  const status=card('服务器状态',`<div class="next-overview-nodes" tabindex="0" role="region" aria-label="服务器状态列表">${nodes.map(n=>`<article class="next-overview-node" data-key="overview-${esc(n.id)}"><span class="server-avatar">${icon('server')}</span><div><strong>${esc(n.name)}</strong><span>${n.role==='relay'?'中转服务器':'出口服务器'}</span></div>${serverStatus(n)}${serverStats(n.id,true)}</article>`).join('')||'<div class="cc-empty">尚未接入服务器</div>'}</div>`,`<button type="button" class="link-button" data-go="lines">管理服务器</button>`).replace('<section class="cc-card">','<section class="cc-card next-overview-status">');
+  const status=card('服务器状态',`<div class="next-overview-nodes" tabindex="0" role="region" aria-label="服务器状态列表">${nodes.map(n=>`<article class="next-overview-node" data-key="overview-${esc(n.id)}"><span class="server-avatar">${icon('server')}</span><div><strong>${esc(n.name)}</strong><span>${n.role==='relay'?'中转服务器':'出口服务器'}</span></div>${serverStatus(n)}${serverStats(n.id,true)}</article>`).join('')||'<div class="cc-empty">尚未接入服务器</div>'}</div>`,`<button type="button" class="link-button" data-go="nodes">管理服务器</button>`).replace('<section class="cc-card">','<section class="cc-card next-overview-status">');
   const empty=!next().cloudflare||!nodes.length||!state.data.totals.users?card('完成初始配置',`<div class="next-start-actions">${!next().cloudflare?'<button type="button" data-go="settings">配置域名授权</button>':''}${!nodes.length?'<button type="button" data-next-connect>接入服务器</button>':''}${!state.data.totals.users?`<button type="button" data-go="users" ${!available?'disabled':''}>创建用户</button>`:''}</div>`):'';
   return header+metrics+empty+`<div class="cc-columns next-overview-columns">${chart}${status}</div>`;
  }
@@ -57,15 +58,52 @@ export function createNextUI(ctx){
   const job=n.job,info=n.info,tcpBusy=['queued','running'].includes(n.tcpJob?.state),service=n.service||{},ip=n.ipv4.split('.'),shown=ip.length===4?`${ip[0]}.*.*.${ip[3]}`:n.ipv4;
   return `<article class="next-server" data-key="server-${esc(n.id)}"><div class="next-server-heading"><span class="server-avatar">${icon('server')}</span><div><strong>${esc(n.name)}</strong><button type="button" class="link-button next-server-rename" data-rename-server="${esc(n.id)}" aria-label="重命名服务器 ${esc(n.name)}">重命名</button><span class="badge neutral">${n.role==='relay'?'中转':'出口'}</span></div>${connectionLamp(n)}</div><div class="next-address"><span>公网 IP</span><span data-ip="${esc(n.ipv4)}">${shown}</span><button class="link-button" type="button" data-show-ip aria-label="显示公网IP">${icon('eye')}</button></div><div class="next-address"><span>隧道 IP</span><strong>${esc(info?.tunnel?.address||'未分配')}</strong></div><div class="next-address"><span>${n.role==='exit'?'用途':'域名'}</span><strong>${esc(n.role==='exit'?'加密出口':info?.certificate?.domain||'待配置')}</strong>${info?.certificate?`<span class="badge ${info.certificate.notAfter>Date.now()?'ok':'danger'}">${info.certificate.notAfter>Date.now()?'证书有效':'证书已过期'}</span>`:''}</div>${serverStats(n.id)}<div class="next-server-footer"><span class="next-job" role="status">${tcpBusy?`<span class="next-spinner"></span>${esc(userMessage(n.tcpJob.label))}`:['queued','running'].includes(n.disconnect?.status)?'<span class="next-spinner"></span>'+(!n.online?'等待上线后断开':'正在断开服务器'):['failed','expired'].includes(n.disconnect?.status)?'<span class="badge danger">断开失败</span>':service.pending?`<span class="next-spinner"></span>${service.state==='waiting'?'等待服务器连接':service.desiredPaused?'正在暂停服务':'正在恢复服务'}`:service.paused?'<span class="badge neutral">服务已暂停</span>':job?.state==='running'?`<span class="next-spinner"></span>${esc(userMessage(job.label))}`:job?.state==='failed'?`<span class="badge danger">配置失败</span>`:job?.state==='succeeded'?'<span class="badge ok">配置完成</span>':n.role==='exit'?`<span class="badge ${info?.tunnel?.up&&info?.tunnel?.protected?'ok':'neutral'}">${info?.tunnel?.up&&info?.tunnel?.protected?'出口已就绪':'已接入'}</span>`:'<span class="badge neutral">等待配置</span>'}</span><div class="next-server-actions"><button type="button" data-configure="${esc(n.id)}" ${!n.online||job?.state==='running'||tcpBusy||service.paused||service.pending?'disabled':''}>${n.role==='relay'?'配置线路':'配置服务器'}</button>${job?.state==='running'||tcpBusy||n.tcpJob?.state==='failed'?`<button type="button" data-config-progress="${esc(n.id)}">查看进度</button>`:''}<button type="button" class="${service.paused?'primary':''}" data-server-service="${esc(n.id)}" ${service.pending||job?.state==='running'?'disabled':''}>${service.paused?'恢复服务':'暂停服务'}</button></div></div>${recentError(n)}</article>`;
  }).join('')||'<div class="cc-empty">还没有接入服务器</div>'}</div>`,`<button class="primary" type="button" data-next-connect>＋ 接入服务器</button>`);}
+const phases = {
+  healthy: ['正常', 'check-circle', 'good', '每 3 分钟检查入口和节点服务，不使用用户账号访问网站。'],
+  retry: ['复检中', 'refresh-cw', 'await', '初检失败后立即复检，仍失败则分别等待 30 秒和 1 分钟再试。'],
+  repair: ['修复中', 'wrench', 'await', '连续复检未通过，正在诊断并尝试修复。'],
+  waiting: ['等待重启', 'timer', 'await', '修复后仍不通，等待 10 分钟再确认。期间恢复会取消重启。'],
+  scheduled: ['待回执', 'clock', 'await', '重启前复检未通过，等待总控接收重启通知。'],
+  rebooting: ['重启中', 'rotate-cw', 'await', '等待服务器确认重启完成，再检查线路。'],
+  verifying: ['复查中', 'refresh-cw', 'blue', '服务器已重启，正在重新检查线路。'],
+  manual: ['需人工', 'alert-triangle', 'bad', '自动修复已停止。仍会定时检查，恢复并连续在线满 2 小时后才重新启用自动修复。'],
+  stabilizing: ['观察中', 'activity', 'blue', '线路已恢复。连续在线满 2 小时后自动解除锁定，期间再次中断则重新计时。'],
+  paused: ['已暂停', 'pause', 'quiet', '线路或服务器已主动停用，自动修复暂停。'],
+  unknown: ['待确认', 'clock', 'quiet', '未收到有效的连通性检查结果。']
+};
+
+ function watchStatus(n,l){
+  const item=next().nodes.find(x=>x.id===n.id)?.lineWatch?.[l.id]??n.lineWatch?.[l.id];
+  const phase=l.paused||l.state==='stopped'?'paused':n.online&&Object.hasOwn(phases,item?.phase)?item.phase:'unknown';
+  const fresh=item?.publicAt&&Date.now()-item.publicAt<=210000&&phase!=='unknown'&&phase!=='paused';
+  return {item,phase,entry:fresh?item.publicOk:null,label:fresh&&item.publicOk===false&&phase==='healthy'?'入口异常':phases[phase][0]};
+ }
+ function openWatch(n,l){
+  const {item,phase,label,entry}=watchStatus(n,l);
+  const time=v=>Number.isFinite(v)&&v>0?new Date(v).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'}):'—';
+  const rows=[['所属服务器',n.name],['自动巡检',label],['公网入口',entry===true?'连通':entry===false?'不通':'待确认'],['最近检查',time(item?.checkedAt)]];
+  if(phase!=='unknown'&&phase!=='paused'){
+   if(item?.nextAt)rows.push(['计划复检',time(item.nextAt)]);
+   if(item?.incidentAt)rows.push(['异常开始',time(item.incidentAt)]);
+   if(item?.stableSince)rows.push(['持续恢复自',time(item.stableSince)]);
+   if(item?.reason)rows.push(['诊断',item.reason]);
+   if(item?.action)rows.push(['处理',item.action]);
+  }
+  ctx.dialog('线路巡检',`<div class="cc-form"><h3>${esc(l.name)}</h3>${rows.map(([k,v])=>`<p class="watch-reading"><span>${k}</span><strong>${esc(v)}</strong></p>`).join('')}<p>${entry===false&&phase==='healthy'?'节点本机正常，总控最近一次公网入口检查失败。':phases[phase][3]}</p></div>`);
+ }
  function lineTools(n,l){const id=n.id+':'+l.id,p=pending.get(id)||l.paused,enabled=l.state!=='stopped';return`<div class="next-line-actions"><button type="button" data-line-toggle="${esc(id)}" data-enabled="${!enabled}" ${p?'disabled':''} class="${enabled?'':'primary'}">${l.paused?'已暂停':enabled?'停止':'启动'}</button><button type="button" data-reset-port="${esc(id)}" title="重置服务端口，用于端口被封或日常修改" ${p?'disabled':''}>重置端口号</button></div>`;}
  function decorateLines(markup){
   const container=document.createElement('div');container.innerHTML=markup;
   container.querySelectorAll('[data-node-line]').forEach(row=>{
    const n=state.data.nodes.find(n=>n.id===row.dataset.nodeLine),l=n?.lines.find(l=>l.id===row.dataset.lineKey);if(!l)return;
    const tools=document.createElement('div');tools.innerHTML=lineTools(n,l);row.lastElementChild.append(tools.firstElementChild);
+   const watch=document.createElement('button'),status=watchStatus(n,l);
+   watch.type='button';watch.dataset.lineWatch='';watch.className='watch-pill';watch.textContent='巡检 · '+status.label;
+   watch.dataset.level=status.entry===false?'bad':phases[status.phase][2];watch.setAttribute('aria-haspopup','dialog');
+   row.querySelector('.cc-line-status').append(watch);
    const name=row.querySelector('strong');if(name){const port=document.createElement('span');port.className='badge neutral';port.textContent=l.port;name.after(port);}
   });
-  return servers()+container.innerHTML;
+  return container.innerHTML;
  }
  function bark(){const until=state.data.bark.initializationUntil||0,left=Math.max(0,until-Date.now()),locked=left>0;
   return card('Bark推送',`<form class="cc-form" data-next-bark data-preserve><label class="field">推送链接<div class="next-input-wrap"><input name="pushUrl" type="password" autocomplete="off" placeholder="${state.data.bark.configured?'已配置，留空保留原链接':'粘贴 Bark 推送链接'}"><span class="next-validation ${state.nextBarkResult==='success'?'ok':'danger'}" data-next-bark-result role="status" ${state.nextBarkResult?'':'hidden'}>${state.nextBarkResult==='success'?'✓':'×'}</span></div></label><div class="actions"><button class="primary" type="submit" ${locked?'disabled':''}>保存链接</button><button type="button" data-next-bark-test ${locked?'disabled':''}>推送测试</button></div><div class="next-bark-state">${locked?`<span class="badge neutral">面板初始化中 ${new Date(left).toISOString().slice(11,19)}</span>`:`<span class="badge ${state.data.bark.configured?'ok':'neutral'}">${state.data.bark.configured?'推送已启用':'尚未配置'}</span>`}</div></form>`)+`<details class="cc-card next-alert-settings" data-key="next-alert-settings" data-preserve><summary><span>${icon('bell')}通知设置</span><span class="badge ${locked?'neutral':'info'}" data-next-alert-summary>${locked?`面板初始化中 ${new Date(left).toISOString().slice(11,19)}`:'事件与阈值'}</span></summary><div class="cc-form" data-next-alerts></div></details>`;
@@ -108,6 +146,32 @@ export function createNextUI(ctx){
  function portDialog(id){const d=dialog('重置端口号',`<div class="next-port-picker"><span>重置服务端口，用于端口被封或日常修改</span><output></output><div class="actions"><button type="button" data-random>再次随机</button><button type="button" class="primary" data-confirm>确认修改</button></div></div>`);let port;const parts=id.split(':'),current=state.data.nodes.find(n=>n.id===parts[0])?.lines.find(l=>l.id===parts[1])?.port;const random=()=>{do{port=1025+crypto.getRandomValues(new Uint32Array(1))[0]%64505;}while(port===current);d.querySelector('output').textContent=port;};random();d.querySelector('[data-random]').onclick=random;d.querySelector('[data-confirm]').onclick=e=>action(e.currentTarget,async()=>{await enqueue(id,'line.reset-port',{port});d.close();});}
  async function update(){if(!active())return;for(const entry of progressWindows.values())renderConfigurationProgress(entry);for(const[id,item]of pending){const task=await api('control-next/tasks/'+item.taskId);if(!['queued','running'].includes(task.status)){pending.delete(id);feedback(document.querySelector('[data-line-toggle="'+id+'"]')||document.querySelector('#refresh'),task.status==='succeeded'?'线路操作已完成':task.result?.message||'操作未完成',task.status!=='succeeded');}}}
  function mount(page){if(!active())return;
+  const bell=document.querySelector('.workspace-notices');
+  if(bell){
+   const alerts=[];
+   for(const n of state.data.nodes){
+    if(!n.online){alerts.push([n.name,'服务器离线',n.id+'-offline']);continue;}
+    for(const l of n.lines){
+     const {item,phase,label,entry}=watchStatus(n,l);
+     if(phase==='paused'||phase==='unknown'||phase==='healthy'&&entry!==false)continue;
+     alerts.push([l.name,label,[n.id,l.id,phase,item?.incidentAt,entry].join('-'),n,l]);
+    }
+   }
+   const key='llhh.read.incidents';
+   let seen=[];try{seen=JSON.parse(sessionStorage.getItem(key)||'[]');if(!Array.isArray(seen))seen=[];}catch{}
+   const save=ids=>{try{sessionStorage.setItem(key,JSON.stringify(ids));}catch{}};
+   const ids=alerts.map(a=>a[2]);save(seen.filter(id=>ids.includes(id)));
+   bell.classList.toggle('unread',ids.some(id=>!seen.includes(id)));
+   bell.onclick=()=>{
+    save(ids);bell.classList.remove('unread');
+    const d=ctx.dialog('巡检通知','<div class="cc-form">'+(alerts.length?alerts.map(([name,label],i)=>`<button class="watch-reading" data-incident="${i}"><span>${esc(name)}</span><strong>${esc(label)}</strong></button>`).join(''):'<p>当前没有已确认的巡检异常</p>')+'</div>');
+    for(const b of d.querySelectorAll('[data-incident]'))b.onclick=()=>{const [,,,n,l]=alerts[Number(b.dataset.incident)];d.close();if(n)openWatch(n,l);else ctx.navigate('nodes').catch(e=>ctx.feedback(bell,e.message,true));};
+   };
+  }
+  for(const b of page.querySelectorAll('[data-line-watch]'))b.onclick=()=>{
+   const row=b.closest('[data-node-line]'),node=state.data.nodes.find(x=>x.id===row.dataset.nodeLine),line=node?.lines.find(l=>l.id===row.dataset.lineKey);
+   if(line)openWatch(node,line);
+  };
   const access=page.querySelector('.cc-access');
   if(access&&!access.dataset.nextPrepared){access.dataset.nextPrepared='true';access.querySelector('.cc-access-steps')?.remove();const form=access.querySelector('[data-certificate]');for(const name of['token','email']){const input=form.elements[name];if(input)input.closest('label').hidden=true;}const input=form.elements.domain,select=document.createElement('select');select.name='domain';select.required=true;select.innerHTML='<option value="">正在匹配本机域名…</option>';input.replaceWith(select);api('control-next/panel/domains').then(data=>{select.innerHTML=data.domains.map(r=>`<option value="${esc(r.domain)}" ${r.proxied?'disabled':''}>${esc(r.domain)}</option>`).join('')||'<option value="">没有指向本机的 A 记录</option>';if(data.currentDomain)select.value=data.currentDomain;}).catch(error=>{select.innerHTML='<option value="">'+esc(userMessage(error))+'</option>';});}
   page.querySelectorAll('[data-next-connect]').forEach(b=>b.onclick=connectDialog);
