@@ -131,3 +131,12 @@ html.llhh-live[data-llhh=dark]{color-scheme:dark;--base:#0c1220;--ink:#edf4ff;--
 .llhh-live .workspace-notices.unread::after{content:"";position:absolute;width:8px;height:8px;background:#f04454;top:5px;right:5px;border-radius:50%;box-shadow:0 0 0 2px var(--paper)}
 .llhh-live button.watch-reading{width:100%;padding-inline:12px}
 @media(max-width:820px),(max-width:1000px) and (hover:none){.llhh-live #app .topbar .workspace-notices{display:none}}
+
+.llhh-live[data-llhh=dark] body :is(.cc-subscription-preview,.cc-subscription-access,.cc-subscription-clock,.cc-subscription-quota,.user-proxy-card,.editor-subnav,.panel-dialog-header,.panel-dialog-footer,.cc-check,fieldset,.cc-subscription-link-card,.cc-user-row,.cc-grant){background:var(--soft);border-color:var(--border);color:var(--ink)}
+.llhh-live[data-llhh=dark] body :is(.cc-check strong,fieldset legend,.panel-dialog-header h2,.cc-subscription-preview strong,.cc-subscription-preview small){color:var(--ink)}
+.llhh-live[data-llhh=dark] #app :is(.cc-node small,.cc-card small,.card small,.presence.offline,.cc-table td>span:not([class]),.cc-subscription-actions,.history-readings small){color:var(--muted)}
+.llhh-live[data-llhh=dark] #app .next-connection.online{color:#50e5b6}
+.llhh-live[data-llhh=dark] #app .next-connection.offline{color:#ff979e}
+
+.llhh-live[data-llhh=dark] #app :is(.cc-table td span:not([class]),.cc-subscription-preview span:not([class])){color:var(--muted)}
+.llhh-live[data-llhh=dark] dialog .cc-check:has(input:checked){background:#174474!important;border-color:#3887dc}
